@@ -71,6 +71,12 @@ class KeyParsingTests(unittest.TestCase):
         self.assertEqual(action.vk, 0x7D)
         self.assertEqual(action.mods, ())
 
+    def test_media_keys(self) -> None:
+        self.assertEqual(parse_key("media_play_pause"), 0xB3)
+        self.assertEqual(parse_key("volume_up"), 0xAF)
+        self.assertEqual(parse_action("nexttrack").vk, 0xB0)
+        self.assertEqual(parse_action("media_next").vk, 0xB0)
+
     def test_bad_modifier(self) -> None:
         with self.assertRaises(ConfigError):
             parse_action("hyper+1")

@@ -165,6 +165,38 @@ KEY_NAMES.update(
         "*": 0x6A,
         "/": 0x6F,
         ".": 0x6E,
+        # Multimedia / browser keys.  These are ordinary keyboard VK codes when
+        # the device reports them through its keyboard collection; a device
+        # that reports them only through a HID consumer collection will not
+        # reach WH_KEYBOARD_LL at all.
+        "volume_mute": 0xAD,
+        "mute": 0xAD,
+        "volume_down": 0xAE,
+        "volumedown": 0xAE,
+        "voldown": 0xAE,
+        "volume_up": 0xAF,
+        "volumeup": 0xAF,
+        "volup": 0xAF,
+        "media_next": 0xB0,
+        "nexttrack": 0xB0,
+        "media_prev": 0xB1,
+        "prevtrack": 0xB1,
+        "media_stop": 0xB2,
+        "media_play_pause": 0xB3,
+        "playpause": 0xB3,
+        "media_play": 0xB3,
+        "play": 0xB3,
+        "launch_mail": 0xB4,
+        "launch_media": 0xB5,
+        "launch_app1": 0xB6,
+        "launch_app2": 0xB7,
+        "browser_back": 0xA6,
+        "browser_forward": 0xA7,
+        "browser_refresh": 0xA8,
+        "browser_stop": 0xA9,
+        "browser_search": 0xAA,
+        "browser_favorites": 0xAB,
+        "browser_home": 0xAC,
     }
 )
 

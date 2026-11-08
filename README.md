@@ -15,6 +15,7 @@ on K1 stay normal.
 - `config.json` — mapping example.
 - `run_remapper.bat` — double-click launcher.
 - `run_example.bat` — launcher for the minimal example.
+- `run_media_probe.bat` — 60-second multimedia-key diagnostic (does not block).
 - `tests/test_keymap.py` — parser, config, and sticky-mode unit tests (no hardware).
 
 No driver, no third-party Python package, no GUI.
@@ -103,7 +104,56 @@ Key names include letters, digits, `F1..F24`, `Enter`, `Esc`, `Tab`, `Space`,
 arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `Backspace`,
 `Ctrl`, `Shift`, `Alt`, `Win`, `num0..num9`, and punctuation names such as
 `comma`, `period`, `slash`, `semicolon`. Hex virtual-key codes such as `0x7D`
-are accepted too.
+are accepted too. Multimedia names are also accepted: `volume_up`,
+`volume_down`, `volume_mute`, `media_play_pause`, `media_next`, `media_prev`,
+`media_stop`, `browser_back`, and similar.
+
+## Multimedia keys (K2 play / next / volume)
+
+K2 exposes more than one HID collection. `GetRawInputDeviceList` shows:
+
+| K2 collection | Usage page / usage | Contents |
+|---|---|---|
+| `MI_02&Col01` | `1 / 6` (keyboard) | normal keyboard keys |
+| `MI_02&Col02` | `12 / 1` (consumer control) | play/pause, next/previous, volume |
+| `MI_03` | mouse | air-mouse pointer |
+| `MI_04` | `0xFF00 / 0` (vendor) | vendor data |
+
+The current `RawListener` registers only usage page `1/6`, and
+`WH_KEYBOARD_LL` only receives keyboard-class events. Therefore multimedia
+keys may be completely invisible to both layers: Raw Input never sees them,
+and the hook never gets a VK to block.
+
+There is an important distinction:
+
+- If K2 sends a media key as an ordinary keyboard VK (`0xB0`–`0xB3`,
+  `0xAD`–`0xAF`), the hook can block it and the mapping works. `probe_media.py`
+  will print a `HOOK vk=0xB3 ...` line.
+- If K2 sends it only as a HID consumer report, the hook does not see it. Raw
+  Input can identify K2 from the consumer collection, but Raw Input cannot
+  suppress the original action. Pure Python + no driver cannot block it.
+
+Run the diagnostic before changing config:
+
+```text
+run_media_probe.bat
+```
+
+Press K2 Play/Pause, Next, Previous, Vol+/Vol-/Mute once each. The probe does
+not block anything. It prints:
+
+- `HOOK vk=...` — the keyboard hook saw the key (blockable);
+- `RAW-HID ...` — a consumer report arrived (identifiable, but not blockable by
+  Raw Input alone).
+
+If only `RAW-HID` appears, the honest options are:
+
+1. Accept the original media action and send an **additional** shortcut from a
+   consumer Raw Input listener (the original still happens).
+2. Reconfigure the remote in its vendor software/firmware so the button sends a
+   keyboard key instead of a consumer usage.
+3. Install a real interception driver / HID filter (excluded by this project).
+4. Use a different remote whose media buttons are keyboard keys.
 
 ## Run
 

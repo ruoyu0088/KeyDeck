@@ -314,14 +314,19 @@ class PythonHandlerTests(unittest.TestCase):
     def test_allkeys_config_loads(self) -> None:
         project = Path(__file__).resolve().parents[1]
         cfg = Config.load(project / "config.allkeys.json")
-        self.assertIsInstance(cfg.mappings[0x31], PythonAction)
-        self.assertEqual(cfg.mappings[0x08].label, "self")
+        self.assertIsInstance(cfg.mappings[0x31], SelfAction)
+        self.assertIsInstance(cfg.default_action, SelfAction)
+        self.assertIsInstance(cfg.action_for(0x41), SelfAction)
         self.assertIsInstance(cfg.media_action, NoAction)
         self.assertIsInstance(cfg.action_for(0xAE), NoAction)
 
+        py_cfg = Config.load(project / "config.python.json")
+        self.assertIsInstance(py_cfg.default_action, PythonAction)
+        self.assertIsInstance(py_cfg.action_for(0x41), PythonAction)
+
     def test_actual_smart_handler(self) -> None:
         project = Path(__file__).resolve().parents[1]
-        cfg = Config.load(project / "config.allkeys.json")
+        cfg = Config.load(project / "config.python.json")
         action = cfg.mappings[0x31]
         self.assertIsInstance(action, PythonAction)
         ctx = KeyContext(

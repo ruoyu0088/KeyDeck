@@ -13,16 +13,18 @@ on K1 stay normal.
   It has been physically tested and works.
 - `keyboard_remapper.py` — config-driven production version.
 - `config.json` — mapping example.
-- `config.allkeys.json` — full-key example: every unlisted key defaults to
-  itself, media keys send nothing, and several keys call a Python function.
+- `config.allkeys.json` — strict full-key config: every key in the added set is
+  `self` (send itself), media keys send nothing.
+- `config.python.json` — routes every remote key through `handlers.smart`, so
+  the foreground window decides the output; media keys stay silent.
 - `handlers.py` — window-aware Python handler example.
-- `run_remapper.bat` — double-click launcher.
-- `run_remapper_python.bat` — launcher using `config.allkeys.json`.
+- `run_remapper.bat` — double-click launcher (digit example).
+- `run_remapper_python.bat` — launcher using `config.python.json`.
 - `run_example.bat` — launcher for the minimal example.
 - `run_media_probe.bat` — 60-second multimedia-key diagnostic (does not block).
 - `run_media_suppress_test.bat` — foreground APPCOMMAND sink + hidden blocking
   probe; verifies that suppressing a media VK also suppresses the action.
-- `config.media.json` — example config that remaps K2 media keys to `F16..F21`.
+- `config.media.json` — example config for remapping K2 media keys.
 - `run_remapper_media.bat` — launcher using `config.media.json`.
 - `tests/test_keymap.py` — parser, config, sticky-mode, and Python-handler unit
   tests (no hardware); currently 24 tests.
@@ -139,10 +141,14 @@ as `comma`, `period`, `slash`, `semicolon`. Hex virtual-key codes such as
 `volume_down`, `volume_mute`, `media_play_pause`, `media_next`, `media_prev`,
 `media_stop`, `browser_back`, `browser_home`, and similar.
 
-`config.allkeys.json` is the full-key example: `default_action` is `self`, so
-any key you do not list behaves normally; `media_action` is `none`, so media keys
-are silent for now. It also lists the keys from `Browser_Back` through `AppKey`
-and gives several of them a Python handler.
+`config.allkeys.json` is the strict full-key config: every key in the added set
+is explicitly `self`, `default_action` is `self`, and `media_action` is `none`,
+so media keys are silent. It is the config to use when you want "every key sends
+itself except media".
+
+`config.python.json` is the window-aware variant: its `default_action` is
+`py:handlers.smart`, so **every** remote key calls the Python function, and the
+function decides whether to pass it, block it, or send something else.
 
 ## Per-key Python functions (window-aware output)
 
@@ -211,8 +217,9 @@ Rules and failure behavior:
 - `"self"` cannot be mixed with other actions in one list.
 - A handler cannot return another `py:` action (no recursion).
 - Config files are trusted executable input: `py:` imports Python code.
-- `config.allkeys.json` uses `handlers.smart` for the number row, browser keys,
-  arrows/PageUp/PageDown, and `AppKey`; `handlers.py` is the editable example.
+- `config.python.json` uses `handlers.smart` as `default_action`, so every remote
+  key goes through it; `handlers.py` is the editable example. `config.allkeys.json`
+  is the same key set but with fixed `self` actions.
 
 ## Multimedia keys (K2 play / next / volume)
 
@@ -317,11 +324,15 @@ Double-click:
 run_remapper.bat
 ```
 
-For the full-key / Python-handler config use:
+For the all-key `self` config use:
 
 ```text
 run_remapper_python.bat
 ```
+
+`run_remapper_python.bat` uses `config.python.json`, where every remote key goes
+through `handlers.smart`. To test the strict all-`self` config instead, run
+`keyboard_remapper.py --config config.allkeys.json`.
 
 For the media-key mappings use:
 
@@ -333,8 +344,10 @@ or:
 
 ```powershell
 cd C:\Users\ruoyu\workspace\keyboard
-C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.allkeys.json
+C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.python.json
 ```
+
+For strict pass-through, replace `config.python.json` with `config.allkeys.json`.
 
 Useful options:
 
@@ -378,14 +391,15 @@ devices, `q` quit.
    Press a harmless K2 key to enter remote mode, then Play/Next/Volume. The log
    should show `CONSUMER` and `REMAP vk=0xB3 ...`, and Windows' own media action
    should not happen. The first media key after switching to K2 leaks.
-8. For the full-key / Python-handler config:
+8. For the all-key Python handler config:
    ```powershell
-   C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.allkeys.json --verbose
+   C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.python.json --verbose
    ```
    Press a harmless K2 key, then `1` in Notepad. The log should show
    `REMAP ... (python)` and send `ctrl+1`. In a normal window the same key should
    pass through because `handlers.smart` returns `"self"`. Press `AppKey` to see
-   `shift+f10`. Media keys show `-> none` and send nothing.
+   `shift+f10`. Media keys show `-> none` and send nothing. For the strict
+   all-`self` behavior use `config.allkeys.json` instead.
 
 ## Limitations
 

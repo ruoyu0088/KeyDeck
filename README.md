@@ -16,6 +16,10 @@ on K1 stay normal.
 - `run_remapper.bat` — double-click launcher.
 - `run_example.bat` — launcher for the minimal example.
 - `run_media_probe.bat` — 60-second multimedia-key diagnostic (does not block).
+- `run_media_suppress_test.bat` — foreground APPCOMMAND sink + hidden blocking
+  probe; verifies that suppressing a media VK also suppresses the action.
+- `config.media.json` — example config that remaps K2 media keys to `F16..F21`.
+- `run_remapper_media.bat` — launcher using `config.media.json`.
 - `tests/test_keymap.py` — parser, config, and sticky-mode unit tests (no hardware).
 
 No driver, no third-party Python package, no GUI.
@@ -119,41 +123,89 @@ K2 exposes more than one HID collection. `GetRawInputDeviceList` shows:
 | `MI_03` | mouse | air-mouse pointer |
 | `MI_04` | `0xFF00 / 0` (vendor) | vendor data |
 
-The current `RawListener` registers only usage page `1/6`, and
-`WH_KEYBOARD_LL` only receives keyboard-class events. Therefore multimedia
-keys may be completely invisible to both layers: Raw Input never sees them,
-and the hook never gets a VK to block.
+On this K2, `WH_KEYBOARD_LL` **does see** media keys, but they arrive marked
+`LLKHF_INJECTED` (`flags=0x11`): Windows first decodes the consumer report and
+then synthesizes a keyboard VK. The consumer HID report arrives about 20 ms
+later and carries the real K2 device path. The keyboard Raw Input event for the
+injected VK has `hDevice == 0`, so the consumer collection is the only reliable
+device signal for these keys.
 
-There is an important distinction:
+Observed mapping:
 
-- If K2 sends a media key as an ordinary keyboard VK (`0xB0`–`0xB3`,
-  `0xAD`–`0xAF`), the hook can block it and the mapping works. `probe_media.py`
-  will print a `HOOK vk=0xB3 ...` line.
-- If K2 sends it only as a HID consumer report, the hook does not see it. Raw
-  Input can identify K2 from the consumer collection, but Raw Input cannot
-  suppress the original action. Pure Python + no driver cannot block it.
+| K2 button | Hook VK | Consumer usage |
+|---|---|---|
+| Play/Pause | `0xB3` | `0x00CD` |
+| Next | `0xB0` | `0x00B5` |
+| Previous | `0xB1` | `0x00B6` |
+| Volume Up | `0xAF` | `0x00E9` |
+| Volume Down | `0xAE` | `0x00EA` |
+| Mute | `0xAD` | `0x00E2` |
 
-Run the diagnostic before changing config:
+### Does blocking the VK stop the original action?
+
+Yes, when the hook actually sees the VK. We verified this with
+`tools/appcommand_sink.py`: a separate foreground window logs `WM_APPCOMMAND`
+while a hidden probe blocks the injected VK.
+
+- Without blocking: sink receives `APPCOMMAND cmd=0x0E MEDIA_PLAY_PAUSE`.
+- With blocking: probe logs `BLOCK injected media vk=0xB3`, sink receives
+  **zero** `APPCOMMAND`s.
+- With the **physical K2**, the hidden probe logged `BLOCK` for Volume Up/Down
+  while a foreground sink received zero `APPCOMMAND`s. The production remapper
+  then logged `REMAP vk=0xAE -> F20` and `SEND F20`, and the original volume
+  action did not occur.
+
+An earlier visible probe appeared to show no `HOOK`/`BLOCK` at all. That probe
+was invalid: when the probe's own window is foreground, Windows delivers
+`WM_APPCOMMAND` directly to it and the media VK does not pass through
+`WH_KEYBOARD_LL`. The remapper has no visible foreground window, so this is not
+a problem in normal use.
+
+Run the verification:
 
 ```text
-run_media_probe.bat
+run_media_suppress_test.bat
 ```
 
-Press K2 Play/Pause, Next, Previous, Vol+/Vol-/Mute once each. The probe does
-not block anything. It prints:
+Click the sink window once, then press K2 media keys. Expected: `[probe] BLOCK`
+lines and `done count=0`. The `count` is the number of original media actions
+that still reached the foreground window.
 
-- `HOOK vk=...` — the keyboard hook saw the key (blockable);
-- `RAW-HID ...` — a consumer report arrived (identifiable, but not blockable by
-  Raw Input alone).
+### How the remapper handles them
 
-If only `RAW-HID` appears, the honest options are:
+The production engine now:
 
-1. Accept the original media action and send an **additional** shortcut from a
-   consumer Raw Input listener (the original still happens).
-2. Reconfigure the remote in its vendor software/firmware so the button sends a
-   keyboard key instead of a consumer usage.
-3. Install a real interception driver / HID filter (excluded by this project).
-4. Use a different remote whose media buttons are keyboard keys.
+- accepts injected events for media VKs (`0xAD..0xB7`) instead of skipping all
+  injected input;
+- registers a second Raw Input collection, consumer page `0x0C/1`, and uses a
+  non-zero report from K2 `MI_02&Col02` to enter sticky remote mode;
+- swallows both the injected media key-down and key-up, then sends the mapped
+  replacement.
+
+Add mappings to `config.json` (or use `config.media.json`):
+
+```json
+"media_play_pause": "F16",
+"media_next": "F17",
+"media_prev": "F18",
+"volume_up": "F19",
+"volume_down": "F20",
+"volume_mute": "F21"
+```
+
+Source keys are the **hook VK names** in the table above. Do not use the
+consumer usage names: K2 "Next" reports usage `0xB5` (Media Select) and
+"Previous" reports `0xB6` (App1), but both still arrive as VK `0xB0` / `0xB1`.
+
+Sticky mode applies here too: the first media key after switching to K2 is
+still leaked, and it is the consumer report that enters remote mode. Press a
+harmless K2 key first, or accept that one media action. While remote mode is
+active, an injected media VK from **any** keyboard is treated as K2; this is
+the same sticky-mode compromise as ordinary keys.
+
+The old `run_media_block_probe.bat` remains as a diagnostic, but its visible
+window takes the `WM_APPCOMMAND` path and bypasses the hook; use
+`run_media_suppress_test.bat` for a meaningful result.
 
 ## Run
 
@@ -161,6 +213,12 @@ Double-click:
 
 ```text
 run_remapper.bat
+```
+
+For the media-key mappings use:
+
+```text
+run_remapper_media.bat
 ```
 
 or:
@@ -186,7 +244,8 @@ devices, `q` quit.
 
 1. Start the program; verify:
    ```text
-   RAW    register -> True
+   RAW    keyboard register -> True
+   RAW    consumer register -> True
    HOOK   install -> True
    ```
 2. Press a harmless K2 key. The log should show the remote path and:
@@ -204,6 +263,13 @@ devices, `q` quit.
 5. Press K1 `1`. It may be wrongly remapped once; release it, then press K1 `1`
    again — it should type `1` normally.
 6. If the mode does not return, press `Shift` on K1, or wait 5 seconds.
+7. For media keys, use the media config:
+   ```powershell
+   C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.media.json
+   ```
+   Press a harmless K2 key to enter remote mode, then Play/Next/Volume. The log
+   should show `CONSUMER` and `REMAP vk=0xB3 ...`, and Windows' own media action
+   should not happen. The first media key after switching to K2 leaks.
 
 ## Limitations
 
@@ -211,8 +277,11 @@ devices, `q` quit.
   pure-Python hook: the key must pass before Raw Input can identify the device.
 - **One mistaken key when returning to K1** if the first K1 key is a mapped
   digit. Its key-up should switch back immediately; a timeout is the fallback.
-- **Key-up is passed through** for swallowed keys, so the target may receive a
-  key-up without a key-down. Most applications ignore it.
+- **First media key also leaks** after switching to K2. The consumer report
+  enters remote mode; subsequent mapped media keys are blocked.
+- **Ordinary key-up is passed through** for swallowed keys, so the target may
+  receive a key-up without a key-down. Most applications ignore it. Media
+  key-up is swallowed together with its key-down.
 - **Elevated foreground windows** (UAC, Task Manager, some installers) bypass a
   non-elevated low-level hook (UIPI). Run as administrator if you need those.
 - **Secure desktop** (UAC prompt, lock screen) cannot be reached by this method.

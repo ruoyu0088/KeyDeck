@@ -24,6 +24,23 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 WM_INPUT = 0x00FF
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
+WM_APPCOMMAND = 0x0319
+
+WS_OVERLAPPEDWINDOW = 0x00CF0000
+WS_VISIBLE = 0x10000000
+SW_SHOW = 5
+COLOR_WINDOW = 5
+IDC_ARROW = 32512
+
+APPCOMMAND_NAMES = {
+    0x08: "VOLUME_MUTE",
+    0x09: "VOLUME_DOWN",
+    0x0A: "VOLUME_UP",
+    0x0B: "MEDIA_NEXT",
+    0x0C: "MEDIA_PREV",
+    0x0D: "MEDIA_STOP",
+    0x0E: "MEDIA_PLAY_PAUSE",
+}
 
 RIDEV_INPUTSINK = 0x00000100
 RIDEV_DEVNOTIFY = 0x00020000
@@ -156,6 +173,15 @@ user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
 user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
 user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
 user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wt.BOOL
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.SetForegroundWindow.restype = wt.BOOL
+user32.GetForegroundWindow.restype = wt.HWND
+user32.SetFocus.argtypes = [wt.HWND]
+user32.SetFocus.restype = wt.HWND
+user32.LoadCursorW.argtypes = [wt.HINSTANCE, ctypes.c_void_p]
+user32.LoadCursorW.restype = wt.HANDLE
 kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wt.HMODULE
 
@@ -210,13 +236,15 @@ def decode_consumer(data: bytes) -> list[str]:
 
 
 class Probe:
-    def __init__(self) -> None:
+    def __init__(self, visible: bool = False, block: bool = False) -> None:
         self.hwnd = wt.HWND()
         self.hook = wt.HHOOK()
         self.hook_proc = None
         self.wnd_proc = None
         self.lock = threading.Lock()
         self.start = time.perf_counter()
+        self.visible = visible
+        self.block = block
 
     def log(self, msg: str) -> None:
         t = time.perf_counter() - self.start
@@ -226,6 +254,14 @@ class Probe:
     def wndproc(self, hwnd, msg, wparam, lparam):
         if msg == WM_INPUT:
             self.on_raw(lparam)
+            return 0
+        if msg == WM_APPCOMMAND:
+            cmd = (int(lparam) >> 16) & 0x0FFF
+            device = int(lparam) & 0xFFFF
+            self.log(
+                f"APPCOMMAND cmd=0x{cmd:02X} "
+                f"{APPCOMMAND_NAMES.get(cmd, '?')} device=0x{device:04X}"
+            )
             return 0
         if msg == WM_CLOSE:
             user32.DestroyWindow(hwnd)
@@ -275,11 +311,20 @@ class Probe:
         if ncode == HC_ACTION:
             kb = KBDLLHOOKSTRUCT.from_address(lparam)
             name = VK_NAMES.get(kb.vkCode, "")
+            is_up = bool(kb.flags & 0x80)
             if kb.vkCode >= 0xAD or name:
                 self.log(
                     f"HOOK vk=0x{kb.vkCode:02X} {name} scan=0x{kb.scanCode:02X} "
                     f"flags=0x{kb.flags:02X} inj={bool(kb.flags & LLKHF_INJECTED)}"
                 )
+            if (
+                self.block
+                and 0xAD <= kb.vkCode <= 0xB7
+                and (kb.flags & LLKHF_INJECTED)
+                and not is_up
+            ):
+                self.log(f"BLOCK injected media vk=0x{kb.vkCode:02X}")
+                return 1
         return user32.CallNextHookEx(self.hook, ncode, wparam, lparam)
 
     def run(self, duration: float) -> None:
@@ -288,17 +333,36 @@ class Probe:
         wc = WNDCLASSW()
         wc.lpfnWndProc = self.wnd_proc
         wc.hInstance = hinst
+        wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
+        wc.hbrBackground = ctypes.c_void_p(COLOR_WINDOW + 1)
         wc.lpszClassName = "KbMediaProbe"
         if not user32.RegisterClassW(ctypes.byref(wc)):
             err = ctypes.get_last_error()
             if err not in (1410,):  # class already exists
                 raise OSError(err, "RegisterClassW")
-        self.hwnd = user32.CreateWindowExW(
-            0, wc.lpszClassName, "KbMediaProbe", 0,
-            0, 0, 0, 0, wt.HWND(-3), None, hinst, None,
-        )
+        if self.visible:
+            style = WS_OVERLAPPEDWINDOW | WS_VISIBLE
+            parent = None
+            self.hwnd = user32.CreateWindowExW(
+                0, wc.lpszClassName,
+                "K2 media probe - press media keys here",
+                style, 120, 120, 760, 320, parent, None, hinst, None,
+            )
+        else:
+            self.hwnd = user32.CreateWindowExW(
+                0, wc.lpszClassName, "KbMediaProbe", 0,
+                0, 0, 0, 0, wt.HWND(-3), None, hinst, None,
+            )
         if not self.hwnd:
             raise OSError(ctypes.get_last_error(), "CreateWindowExW")
+        if self.visible:
+            user32.ShowWindow(self.hwnd, SW_SHOW)
+            user32.SetForegroundWindow(self.hwnd)
+            user32.SetFocus(self.hwnd)
+            self.log(
+                f"window=0x{int(self.hwnd):X} "
+                f"foreground=0x{int(user32.GetForegroundWindow()):X}"
+            )
 
         self.hook_proc = HOOKPROC(self.hook_callback)
         self.hook = user32.SetWindowsHookExW(
@@ -340,10 +404,23 @@ class Probe:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--duration", type=float, default=60.0)
+    ap.add_argument(
+        "--visible", action="store_true",
+        help="show a foreground window that logs WM_APPCOMMAND",
+    )
+    ap.add_argument(
+        "--block", action="store_true",
+        help="block injected media VKs at WH_KEYBOARD_LL",
+    )
     args = ap.parse_args()
     print("Press K2 media keys: Play/Pause, Next, Previous, Vol+/Vol-/Mute.")
-    print("This probe does NOT block anything.")
-    Probe().run(args.duration)
+    if args.block:
+        print("BLOCKING injected media VKs; watch whether APPCOMMAND still arrives.")
+    else:
+        print("This probe does NOT block anything.")
+    if args.visible:
+        print("Click the probe window first so it is the foreground window.")
+    Probe(visible=args.visible, block=args.block).run(args.duration)
 
 
 if __name__ == "__main__":

@@ -41,8 +41,14 @@ class FakeSender:
         self.actions.append(action)
 
 
-def hook(vk: int, down: bool) -> HookKey:
-    return HookKey(vk=vk, scan=0, flags=0, down=down, extra=0)
+def hook(vk: int, down: bool, injected: bool = False) -> HookKey:
+    return HookKey(
+        vk=vk,
+        scan=0,
+        flags=0x10 if injected else 0,
+        down=down,
+        extra=0,
+    )
 
 
 def raw(vk: int, down: bool, name: str) -> RawKey:
@@ -156,6 +162,46 @@ class StickyEngineTests(unittest.TestCase):
         engine.on_raw(raw(0x32, True, K2))
         self.assertTrue(engine.mode.is_remote())
         self.assertFalse(engine.on_key(hook(0x32, True)))
+        self.assertEqual(sender.actions, [])
+
+    def test_consumer_report_enters_remote_mode(self) -> None:
+        engine, _ = self.make_engine()
+        changed = engine.mode.note_consumer(K2, b"\x03\xcd\x00")
+        self.assertEqual(changed, "remote")
+        self.assertTrue(engine.mode.is_remote())
+
+        # A release report (all zero payload) must not count.
+        engine.mode.reset()
+        self.assertIsNone(engine.mode.note_consumer(K2, b"\x03\x00\x00"))
+        self.assertFalse(engine.mode.is_remote())
+
+        # A report from K1 must not enter remote mode.
+        self.assertIsNone(engine.mode.note_consumer(K1, b"\x03\xe9\x00"))
+
+    def test_injected_media_vk_is_remapped_only_in_remote_mode(self) -> None:
+        cfg = Config(
+            remote_match=("VID_4842&PID_0001",),
+            mappings={0xB3: parse_action("F14")},
+            timeout=5.0,
+            log_keys=False,
+        )
+        sender = FakeSender()
+        engine = RemapEngine(cfg, sender)
+
+        # Local: Windows' injected media VK passes through.
+        self.assertFalse(engine.on_key(hook(0xB3, True, injected=True)))
+
+        engine.mode.note_consumer(K2, b"\x03\xcd\x00")
+        self.assertTrue(engine.on_key(hook(0xB3, True, injected=True)))
+        self.assertEqual(sender.actions[0].vk, 0x7D)
+        # Media key-up is swallowed too; no stray up reaches the application.
+        self.assertTrue(engine.on_key(hook(0xB3, False, injected=True)))
+        self.assertTrue(engine.mode.is_remote())
+
+    def test_non_media_injected_key_is_ignored(self) -> None:
+        engine, sender = self.make_engine()
+        engine.mode.note_consumer(K2, b"\x03\xcd\x00")
+        self.assertFalse(engine.on_key(hook(0x31, True, injected=True)))
         self.assertEqual(sender.actions, [])
 
 

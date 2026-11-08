@@ -54,7 +54,11 @@ RIDEV_INPUTSINK = 0x00000100
 RID_INPUT = 0x10000003
 HWND_MESSAGE = -3
 RIM_TYPEKEYBOARD = 1
+RIM_TYPEHID = 2
 RIDI_DEVICENAME = 0x20000007
+# Media keys arrive at WH_KEYBOARD_LL as injected VKs (Windows translates the
+# HID consumer report first), so they need an explicit exception below.
+MEDIA_VKS = frozenset(range(0xAD, 0xB8))
 KEYEVENTF_KEYUP = 0x0002
 INPUT_KEYBOARD = 1
 ERROR_ALREADY_EXISTS = 183
@@ -165,10 +169,9 @@ KEY_NAMES.update(
         "*": 0x6A,
         "/": 0x6F,
         ".": 0x6E,
-        # Multimedia / browser keys.  These are ordinary keyboard VK codes when
-        # the device reports them through its keyboard collection; a device
-        # that reports them only through a HID consumer collection will not
-        # reach WH_KEYBOARD_LL at all.
+        # Multimedia / browser keys.  Windows may synthesize these VKs from a
+        # HID consumer report; such events reach WH_KEYBOARD_LL with
+        # LLKHF_INJECTED set, which on_key() explicitly allows for MEDIA_VKS.
         "volume_mute": 0xAD,
         "mute": 0xAD,
         "volume_down": 0xAE,
@@ -313,9 +316,14 @@ class RAWKEYBOARD(ctypes.Structure):
     ]
 
 
+class RAWHID(ctypes.Structure):
+    # Variable-length payload follows this header; read it by offset.
+    _fields_ = [("dwSizeHid", wt.DWORD), ("dwCount", wt.DWORD)]
+
+
 class RAWINPUT(ctypes.Structure):
     class _U(ctypes.Union):
-        _fields_ = [("keyboard", RAWKEYBOARD)]
+        _fields_ = [("keyboard", RAWKEYBOARD), ("hid", RAWHID)]
 
     _anonymous_ = ("u",)
     _fields_ = [("header", RAWINPUTHEADER), ("u", _U)]
@@ -453,9 +461,10 @@ def log(source: str, msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 class RawListener(threading.Thread):
-    def __init__(self, on_key) -> None:
+    def __init__(self, on_key, on_consumer=None) -> None:
         super().__init__(name="raw-input", daemon=True)
         self.on_key = on_key
+        self.on_consumer = on_consumer
         self.hwnd = None
         self.ok = False
         self.ready = threading.Event()
@@ -500,22 +509,35 @@ class RawListener(threading.Thread):
         ) != size.value:
             return
         raw = ctypes.cast(buf, POINTER(RAWINPUT)).contents
-        if raw.header.dwType != RIM_TYPEKEYBOARD:
-            return
-        kb = raw.keyboard
         hdevice = int(raw.header.hDevice or 0)
-        event = RawKey(
-            vk=kb.VKey,
-            scan=kb.MakeCode,
-            down=not bool(kb.Flags & 0x01),
-            hdevice=hdevice,
-            name=self.device_name(hdevice) if hdevice else "",
-            extra=kb.ExtraInformation,
-        )
-        try:
-            self.on_key(event)
-        except Exception as exc:
-            log("RAW!", f"callback failed: {exc!r}")
+        if raw.header.dwType == RIM_TYPEKEYBOARD:
+            kb = raw.keyboard
+            event = RawKey(
+                vk=kb.VKey,
+                scan=kb.MakeCode,
+                down=not bool(kb.Flags & 0x01),
+                hdevice=hdevice,
+                name=self.device_name(hdevice) if hdevice else "",
+                extra=kb.ExtraInformation,
+            )
+            try:
+                self.on_key(event)
+            except Exception as exc:
+                log("RAW!", f"key callback failed: {exc!r}")
+                return
+        elif raw.header.dwType == RIM_TYPEHID and self.on_consumer is not None:
+            hid = RAWHID.from_buffer(buf, sizeof(RAWINPUTHEADER))
+            data_off = sizeof(RAWINPUTHEADER) + sizeof(RAWHID)
+            avail = max(0, size.value - data_off)
+            data_len = min(hid.dwSizeHid * hid.dwCount, avail)
+            data = bytes(buf[data_off:data_off + data_len])
+            try:
+                self.on_consumer(
+                    self.device_name(hdevice) if hdevice else "",
+                    data,
+                )
+            except Exception as exc:
+                log("RAW!", f"consumer callback failed: {exc!r}")
 
     def run(self) -> None:
         hinst = kernel32.GetModuleHandleW(None)
@@ -539,7 +561,18 @@ class RawListener(threading.Thread):
         self.ok = bool(
             user32.RegisterRawInputDevices(byref(rid), 1, sizeof(RAWINPUTDEVICE))
         )
-        log("RAW", f"register -> {self.ok} err={ctypes.get_last_error()}")
+        log("RAW", f"keyboard register -> {self.ok} err={ctypes.get_last_error()}")
+
+        consumer = RAWINPUTDEVICE(0x0C, 0x01, RIDEV_INPUTSINK, self.hwnd)
+        consumer_ok = bool(
+            user32.RegisterRawInputDevices(
+                byref(consumer), 1, sizeof(RAWINPUTDEVICE)
+            )
+        )
+        log(
+            "RAW",
+            f"consumer register -> {consumer_ok} err={ctypes.get_last_error()}",
+        )
         self.ready.set()
         if not self.ok:
             return
@@ -729,6 +762,25 @@ class StickyMode:
                 return "remote" if self._remote else "local"
         return None
 
+    def note_consumer(self, name: str, data: bytes) -> str | None:
+        """A consumer-control report from the remote also enters remote mode.
+
+        Media keys never appear as keyboard Raw Input (hDevice is 0), so this is
+        the only device signal for them.  Only non-zero payloads count; release
+        reports are all zero and must not extend the mode forever.
+        """
+        if not data or not any(data[1:]):
+            return None
+        if not self.name_is_remote(name):
+            return None
+        with self._lock:
+            old = self._remote
+            self._remote = True
+            self._deadline = (
+                time.monotonic() + self.timeout if self.timeout else 0.0
+            )
+            return "remote" if not old else None
+
     def is_remote(self) -> bool:
         with self._lock:
             if self._remote and self.timeout and time.monotonic() > self._deadline:
@@ -831,8 +883,20 @@ class RemapEngine:
             # Synthetic keys have hDevice == 0; nothing to learn from them.
             self.mode.note_raw(event)
 
+    def on_consumer(self, name: str, data: bytes) -> None:
+        if self.config.log_keys:
+            log("CONSUMER", f"data={data.hex(' ')} dev={name}")
+        change = self.mode.note_consumer(name, data)
+        if change:
+            log("MODE", f"-> {change} (from consumer device)")
+
     def on_key(self, event: HookKey) -> bool:
-        if event.injected or event.extra == MAGIC:
+        # Our own synthesized input must never be remapped again.
+        if event.extra == MAGIC:
+            return False
+        # Media keys are injected by Windows after it decodes the HID consumer
+        # report.  They are still physical user input for our purposes.
+        if event.injected and event.vk not in MEDIA_VKS:
             return False
 
         if event.down:
@@ -864,8 +928,15 @@ class RemapEngine:
                 )
             return False
 
-        # Key-up is always passed through.  Raw Input then sees the device even
-        # when the key-down was swallowed, which is how the mode switches back.
+        # Media keys have no keyboard Raw Input device to learn from, so their
+        # key-up can simply be swallowed as well.  Normal keys must pass their
+        # key-up through: that is how Raw Input learns the device after we
+        # swallowed the key-down, and how sticky mode switches back.
+        if event.vk in MEDIA_VKS and event.vk in self.blocked_down:
+            self.blocked_down.discard(event.vk)
+            if self.config.log_keys:
+                log("HOOK", f"swallow UP vk=0x{event.vk:02X} (media)")
+            return True
         if event.vk in self.blocked_down:
             self.blocked_down.discard(event.vk)
             if self.config.log_keys:
@@ -957,7 +1028,7 @@ def main() -> int:
     sender = ActionSender()
     sender.start()
     engine = RemapEngine(config, sender)
-    raw = RawListener(engine.on_raw)
+    raw = RawListener(engine.on_raw, engine.on_consumer)
     hook = KeyboardHook(engine.on_key)
 
     raw.start()

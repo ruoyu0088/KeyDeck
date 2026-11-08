@@ -35,11 +35,11 @@
 
     "volume_mute": "none",
     "volume_down": "none",
-    "volume_up": "py:handlers.media",
-    "media_next": "py:handlers.media",
+    "volume_up": "none",
+    "media_next": "py:handlers.voice_chat",
     "media_prev": "none",
     "media_stop": "none",
-    "media_play_pause": "win+h",
+    "media_play_pause": "py:handlers.voice_chat",
     "launch_mail": "none",
     "launch_media": "none",
     "launch_app1": "none",
@@ -47,7 +47,7 @@
   },
   "consumer_mappings": {
     "ok": "enter",
-    "voice": "win+h"
+    "voice": "py:handlers:voice_chat"
   },
   "suppress_unmapped": false,
   "ignore_repeat": true,

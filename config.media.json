@@ -10,8 +10,8 @@
     "media_play_pause": "F16",
     "media_next": "F17",
     "media_prev": "F18",
-    "volume_up": "F19",
-    "volume_down": "F20",
+    "volume_up": "a",
+    "volume_down": "b",
     "volume_mute": "F21"
   },
   "suppress_unmapped": false,

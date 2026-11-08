@@ -83,7 +83,7 @@ def smart(ctx: KeyContext) -> str | list[str]:
     return "self"
 
 
-def media(ctx: KeyContext) -> str | list[str]:
+def voice_chat(ctx: KeyContext) -> str | list[str]:
     """Window-aware media handler.
 
     In Chrome, Edge, or Brave, when the active tab title contains
@@ -95,6 +95,12 @@ def media(ctx: KeyContext) -> str | list[str]:
     if _is_deepseek(ctx):
         if ctx.name == "media_next":
             return "ctrl+enter"
-        if ctx.name == "volume_up":
+        if ctx.name == "media_play_pause":
             return "ctrl+alt+p"
+        if ctx.name == "voice":
+            return ["ctrl+/", "win+h"]
+            
+    if ctx.name == "voice":
+        return "win+h"
+        
     return "none"

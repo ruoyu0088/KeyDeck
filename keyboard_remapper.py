@@ -35,7 +35,7 @@ import sys
 import threading
 import time
 from ctypes import POINTER, byref, sizeof
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -221,6 +221,51 @@ def key_name(vk: int) -> str:
     return VK_TO_NAME.get(vk, f"0x{vk:02X}")
 
 
+# Consumer-control usages are not virtual-key codes.  K2's OK button is HID
+# consumer usage 0x41 ("Menu Pick"); Windows does not turn it into a keyboard
+# VK, so it must be mapped from the HID report instead.
+CONSUMER_NAMES: dict[str, int] = {
+    "ok": 0x41,
+    "menu_pick": 0x41,
+    "menupick": 0x41,
+    "select": 0x41,
+}
+
+
+def parse_consumer_key(token: str) -> int:
+    t = token.strip().lower()
+    if not t:
+        raise ConfigError("empty consumer usage")
+    if t in CONSUMER_NAMES:
+        return CONSUMER_NAMES[t]
+    try:
+        value = int(t, 16) if t.startswith("0x") else int(t, 10)
+    except ValueError as exc:
+        raise ConfigError(f"unknown consumer usage: {token!r}") from exc
+    if 0 < value <= 0xFFFF:
+        return value
+    raise ConfigError(f"consumer usage out of range: {token!r}")
+
+
+def consumer_usage(data: bytes) -> int:
+    """Decode a one-usage consumer report.
+
+    Reports observed from K2 are ``03 41 00``: report id 03, then a little-
+    endian 16-bit usage.  Two-byte reports without a report id are accepted too.
+    """
+    if len(data) >= 3:
+        return data[1] | (data[2] << 8)
+    if len(data) == 2:
+        return data[0] | (data[1] << 8)
+    if len(data) == 1:
+        return data[0]
+    return 0
+
+
+def consumer_usage_name(usage: int) -> str:
+    return "ok" if usage == 0x41 else f"0x{usage:04X}"
+
+
 class ConfigError(ValueError):
     pass
 
@@ -392,10 +437,11 @@ class KeyContext:
     """Passed to a ``py:module.function`` handler.
 
     ``name`` is the canonical key name from ``VK_TO_NAME`` (for example
-    ``"1"``, ``"browser_back"``, ``"appkey"``).  ``device`` is the last device
-    Raw Input reported; in sticky mode it is the best available guess, not a
-    per-event guarantee.  ``foreground`` is captured immediately before the
-    handler runs.
+    ``"1"``, ``"browser_back"``, ``"appkey"``).  For a handler reached through
+    ``consumer_mappings`` it is the consumer name (for example ``"ok"``) and
+    ``vk`` is 0.  ``device`` is the last device Raw Input reported; in sticky
+    mode it is the best available guess, not a per-event guarantee.
+    ``foreground`` is captured immediately before the handler runs.
     """
 
     vk: int
@@ -991,6 +1037,7 @@ class Config:
     log_keys: bool = True
     default_action: Action | None = None
     media_action: Action | None = None
+    consumer_mappings: dict[int, Action] = field(default_factory=dict)
 
     def action_for(self, vk: int) -> Action | None:
         """Explicit mapping first, then the media/default fallbacks."""
@@ -1000,6 +1047,9 @@ class Config:
         if vk in MEDIA_VKS and self.media_action is not None:
             return self.media_action
         return self.default_action
+
+    def action_for_consumer(self, usage: int) -> Action | None:
+        return self.consumer_mappings.get(usage)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -1033,6 +1083,22 @@ class Config:
                 raise ConfigError(f"duplicate source key: {source!r}")
             mappings[vk] = parse_action(target, base_dir=path.parent)
 
+        raw_consumer = data.get("consumer_mappings", {})
+        if raw_consumer is None:
+            raw_consumer = {}
+        if not isinstance(raw_consumer, dict):
+            raise ConfigError("consumer_mappings must be an object")
+        consumer_mappings: dict[int, Action] = {}
+        for source, target in raw_consumer.items():
+            if not isinstance(target, str):
+                raise ConfigError(
+                    f"consumer mapping {source!r}: target must be a string"
+                )
+            usage = parse_consumer_key(str(source))
+            if usage in consumer_mappings:
+                raise ConfigError(f"duplicate consumer usage: {source!r}")
+            consumer_mappings[usage] = parse_action(target, base_dir=path.parent)
+
         def optional_action(key: str) -> Action | None:
             value = data.get(key)
             if value is None:
@@ -1056,6 +1122,7 @@ class Config:
             log_keys=bool(data.get("log_keys", True)),
             default_action=optional_action("default_action"),
             media_action=optional_action("media_action"),
+            consumer_mappings=consumer_mappings,
         )
 
 
@@ -1114,6 +1181,7 @@ class RemapEngine:
         self.sender = sender
         self.mode = StickyMode(config.remote_match, config.timeout)
         self.blocked_down: set[int] = set()
+        self.consumer_down: set[tuple[str, int]] = set()
         self.foreground_provider = foreground_provider or foreground_info
         self.last_device = ""
 
@@ -1140,16 +1208,42 @@ class RemapEngine:
     def on_consumer(self, name: str, data: bytes) -> None:
         if name:
             self.last_device = name
+        usage = consumer_usage(data)
         if self.config.log_keys:
-            log("CONSUMER", f"data={data.hex(' ')} dev={name}")
+            log(
+                "CONSUMER",
+                f"data={data.hex(' ')} usage=0x{usage:04X} "
+                f"({consumer_usage_name(usage)}) dev={name}",
+            )
         change = self.mode.note_consumer(name, data)
         if change:
             log("MODE", f"-> {change} (from consumer device)")
 
-    def _context(self, event: HookKey) -> KeyContext:
+        if not usage:
+            owner = name.casefold()
+            self.consumer_down = {
+                item for item in self.consumer_down if item[0] != owner
+            }
+            return
+        consumer_key = (name.casefold(), usage)
+        if consumer_key in self.consumer_down:
+            return
+        self.consumer_down.add(consumer_key)
+        if not self.mode.is_remote():
+            return
+
+        action = self.config.action_for_consumer(usage)
+        if action is None:
+            return
+        # Fake HookKey: consumer buttons have no VK.  The name override gives
+        # Python handlers ctx.name == "ok" and keeps logs readable.
+        event = HookKey(vk=0, scan=0, flags=0, down=True, extra=0)
+        self._apply_action(event, action, consumer_usage_name(usage))
+
+    def _context(self, event: HookKey, name_override: str | None = None) -> KeyContext:
         return KeyContext(
             vk=event.vk,
-            name=key_name(event.vk),
+            name=name_override or key_name(event.vk),
             scan=event.scan,
             device=self.last_device,
             remote=self.mode.is_remote(),
@@ -1157,11 +1251,14 @@ class RemapEngine:
         )
 
     def _call_python(
-        self, action: PythonAction, event: HookKey
+        self,
+        action: PythonAction,
+        event: HookKey,
+        name_override: str | None = None,
     ) -> list[Action] | None:
         """Return actions, or None on handler failure (fail-open)."""
         try:
-            ctx = self._context(event)
+            ctx = self._context(event, name_override)
             started = time.perf_counter()
             raw_result = action.func(ctx)
             elapsed_ms = (time.perf_counter() - started) * 1000
@@ -1175,25 +1272,32 @@ class RemapEngine:
             )
             return None
 
-    def _apply_action(self, event: HookKey, action: Action) -> bool:
+    def _apply_action(
+        self,
+        event: HookKey,
+        action: Action,
+        name_override: str | None = None,
+    ) -> bool:
+        label = name_override or f"vk=0x{event.vk:02X}"
         if isinstance(action, SelfAction):
             if self.config.log_keys:
-                log("PASS", f"vk=0x{event.vk:02X} self")
+                log("PASS", f"{label} self")
             return False
 
         if isinstance(action, NoAction):
-            self.blocked_down.add(event.vk)
+            if event.vk:
+                self.blocked_down.add(event.vk)
             if self.config.log_keys:
-                log("BLOCK", f"vk=0x{event.vk:02X} -> none")
+                log("BLOCK", f"{label} -> none")
             return True
 
         if isinstance(action, PythonAction):
-            actions = self._call_python(action, event)
+            actions = self._call_python(action, event, name_override)
             if actions is None:
                 # A broken handler must not make the keyboard unusable.
                 self.blocked_down.discard(event.vk)
                 if self.config.log_keys:
-                    log("PASS", f"vk=0x{event.vk:02X} handler failed, fail-open")
+                    log("PASS", f"{label} handler failed, fail-open")
                 return False
             if not actions:
                 actions = [NoAction()]
@@ -1206,21 +1310,22 @@ class RemapEngine:
                     self.blocked_down.discard(event.vk)
                     return False
                 if self.config.log_keys:
-                    log("PASS", f"vk=0x{event.vk:02X} self (python)")
+                    log("PASS", f"{label} self (python)")
                 return False
             if any(isinstance(a, PythonAction) for a in actions):
                 log("PY!", f"{action.label}: nested py: action is not allowed")
                 self.blocked_down.discard(event.vk)
                 return False
-            self.blocked_down.add(event.vk)
+            if event.vk:
+                self.blocked_down.add(event.vk)
             for item in actions:
                 if isinstance(item, NoAction):
                     if self.config.log_keys:
-                        log("BLOCK", f"vk=0x{event.vk:02X} -> none (python)")
+                        log("BLOCK", f"{label} -> none (python)")
                 elif isinstance(item, KeyAction):
                     log(
                         "REMAP",
-                        f"vk=0x{event.vk:02X} -> {item.label} (python)",
+                        f"{label} -> {item.label} (python)",
                     )
                     self.sender.submit(item)
                 else:
@@ -1228,10 +1333,11 @@ class RemapEngine:
             return True
 
         if isinstance(action, KeyAction):
-            self.blocked_down.add(event.vk)
+            if event.vk:
+                self.blocked_down.add(event.vk)
             log(
                 "REMAP",
-                f"vk=0x{event.vk:02X} -> {action.label} (swallow down)",
+                f"{label} -> {action.label} (swallow down)",
             )
             self.sender.submit(action)
             return True
@@ -1396,6 +1502,12 @@ def main() -> int:
         log("MAIN", f"default action -> {config.default_action.label}")
     if config.media_action is not None:
         log("MAIN", f"media action   -> {config.media_action.label}")
+    for usage, action in sorted(config.consumer_mappings.items()):
+        log(
+            "MAIN",
+            f"consumer 0x{usage:04X} ({consumer_usage_name(usage)}) "
+            f"-> {action.label}",
+        )
     for vk, action in sorted(config.mappings.items()):
         log("MAIN", f"map 0x{vk:02X} -> {action.label}")
     log("MAIN", "press a remote key once to enter remote mode")

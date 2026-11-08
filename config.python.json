@@ -11,6 +11,9 @@
     "5": "py:handlers.smart",
     "appkey": "py:handlers.smart"
   },
+  "consumer_mappings": {
+    "ok": "enter"
+  },
   "suppress_unmapped": false,
   "ignore_repeat": true,
   "log_keys": true

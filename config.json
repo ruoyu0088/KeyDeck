@@ -27,6 +27,9 @@
     "backspace": "self",
     "appkey": "self"
   },
+  "consumer_mappings": {
+    "ok": "enter"
+  },
   "suppress_unmapped": false,
   "ignore_repeat": true,
   "log_keys": true

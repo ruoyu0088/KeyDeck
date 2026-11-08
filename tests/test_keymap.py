@@ -24,6 +24,7 @@ from keyboard_remapper import (  # noqa: E402
     SelfAction,
     WindowInfo,
     coerce_handler_result,
+    consumer_usage,
     parse_action,
     parse_key,
 )
@@ -381,6 +382,38 @@ class PythonHandlerTests(unittest.TestCase):
             ),
             "none",
         )
+
+    def test_consumer_ok_mapping(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        cfg = Config.load(project / "config.allkeys.json")
+        action = cfg.action_for_consumer(0x41)
+        self.assertIsInstance(action, KeyAction)
+        self.assertEqual(action.label, "enter")  # type: ignore[union-attr]
+
+        sender = FakeSender()
+        engine = RemapEngine(
+            cfg,
+            sender,  # type: ignore[arg-type]
+            foreground_provider=lambda: WindowInfo(
+                1, "DeepSeek - Google Chrome", "Chrome_WidgetWin_1", 7, "chrome.exe"
+            ),
+        )
+        self.assertEqual(consumer_usage(bytes.fromhex("03 41 00")), 0x41)
+        self.assertEqual(consumer_usage(bytes.fromhex("03 00 00")), 0)
+
+        # K1 also has consumer collections; the same usage must not fire from it.
+        engine.on_consumer(K1, bytes.fromhex("03 41 00"))
+        self.assertEqual(sender.actions, [])
+
+        # One OK press: one Enter.  A repeated held report must not auto-repeat;
+        # the all-zero release report re-arms the button.
+        engine.on_consumer(K2, bytes.fromhex("03 41 00"))
+        self.assertEqual([a.label for a in sender.actions], ["enter"])
+        engine.on_consumer(K2, bytes.fromhex("03 41 00"))
+        self.assertEqual([a.label for a in sender.actions], ["enter"])
+        engine.on_consumer(K2, bytes.fromhex("03 00 00"))
+        engine.on_consumer(K2, bytes.fromhex("03 41 00"))
+        self.assertEqual([a.label for a in sender.actions], ["enter", "enter"])
 
     def test_actual_smart_handler(self) -> None:
         project = Path(__file__).resolve().parents[1]

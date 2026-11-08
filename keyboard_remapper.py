@@ -1,0 +1,983 @@
+"""Device-aware keyboard remapper (pure Python, no driver).
+
+The trick
+---------
+Windows gives us two different views of a key:
+
+  * WH_KEYBOARD_LL can *block* a key, but cannot tell which keyboard sent it.
+  * Raw Input (WM_INPUT) can tell which keyboard sent it, but arrives after the
+    key has already been delivered to the foreground application.
+
+Waiting inside the hook for Raw Input does not work: the application receives
+the key before Raw Input arrives.  See tools/probe_delayed_console.py.
+
+This program therefore uses a *sticky device mode*:
+
+  1. Raw Input continuously reports which device sent the last key.
+  2. The first key from the remote only switches the mode; that one key leaks.
+  3. While the mode is "remote", configured keys are swallowed and replaced.
+  4. Key-up is allowed through, so Raw Input can still see the device even when
+     the key-down was swallowed.  A key from the normal keyboard switches the
+     mode back.  A timeout is a fallback if a key-up is not reported.
+
+No driver, no GUI, no third-party packages.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import ctypes.wintypes as wt
+import json
+import queue
+import sys
+import threading
+import time
+from ctypes import POINTER, byref, sizeof
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# ---------------------------------------------------------------------------
+# Win32 constants
+# ---------------------------------------------------------------------------
+
+WM_INPUT = 0x00FF
+WM_QUIT = 0x0012
+WH_KEYBOARD_LL = 13
+HC_ACTION = 0
+LLKHF_INJECTED = 0x10
+RIDEV_INPUTSINK = 0x00000100
+RID_INPUT = 0x10000003
+HWND_MESSAGE = -3
+RIM_TYPEKEYBOARD = 1
+RIDI_DEVICENAME = 0x20000007
+KEYEVENTF_KEYUP = 0x0002
+INPUT_KEYBOARD = 1
+ERROR_ALREADY_EXISTS = 183
+MAGIC = 0x4B424D50  # "KBMP", marks our own synthetic input
+
+ULONG_PTR = ctypes.c_size_t
+LRESULT = ctypes.c_ssize_t
+
+VK_LCONTROL = 0xA2
+VK_LSHIFT = 0xA0
+VK_LMENU = 0xA4
+VK_LWIN = 0x5B
+
+# ---------------------------------------------------------------------------
+# Key-name parsing
+# ---------------------------------------------------------------------------
+
+MODIFIERS: dict[str, int] = {
+    "ctrl": VK_LCONTROL,
+    "control": VK_LCONTROL,
+    "lctrl": VK_LCONTROL,
+    "rctrl": 0xA3,
+    "shift": VK_LSHIFT,
+    "lshift": VK_LSHIFT,
+    "rshift": 0xA1,
+    "alt": VK_LMENU,
+    "lalt": VK_LMENU,
+    "ralt": 0xA5,
+    "win": VK_LWIN,
+    "lwin": VK_LWIN,
+    "rwin": 0x5C,
+    "cmd": VK_LWIN,
+}
+
+KEY_NAMES: dict[str, int] = {
+    "backspace": 0x08,
+    "back": 0x08,
+    "tab": 0x09,
+    "enter": 0x0D,
+    "return": 0x0D,
+    "shift": VK_LSHIFT,
+    "ctrl": VK_LCONTROL,
+    "control": VK_LCONTROL,
+    "alt": VK_LMENU,
+    "menu": VK_LMENU,
+    "pause": 0x13,
+    "capslock": 0x14,
+    "caps": 0x14,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "space": 0x20,
+    "pageup": 0x21,
+    "pgup": 0x21,
+    "pagedown": 0x22,
+    "pgdn": 0x22,
+    "end": 0x23,
+    "home": 0x24,
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
+    "printscreen": 0x2C,
+    "prtsc": 0x2C,
+    "insert": 0x2D,
+    "ins": 0x2D,
+    "delete": 0x2E,
+    "del": 0x2E,
+    "win": VK_LWIN,
+    "lwin": VK_LWIN,
+    "rwin": 0x5C,
+    "apps": 0x5D,
+    "sleep": 0x5F,
+    "numlock": 0x90,
+    "scrolllock": 0x91,
+    "scroll": 0x91,
+    "multiply": 0x6A,
+    "add": 0x6B,
+    "separator": 0x6C,
+    "subtract": 0x6D,
+    "decimal": 0x6E,
+    "divide": 0x6F,
+    "backtick": 0xC0,
+    "grave": 0xC0,
+    "semicolon": 0xBA,
+    "equals": 0xBB,
+    "comma": 0xBC,
+    "minus": 0xBD,
+    "period": 0xBE,
+    "slash": 0xBF,
+    "lbracket": 0xDB,
+    "backslash": 0xDC,
+    "rbracket": 0xDD,
+    "quote": 0xDE,
+}
+for _c in "abcdefghijklmnopqrstuvwxyz":
+    KEY_NAMES[_c] = ord(_c.upper())
+for _d in "0123456789":
+    KEY_NAMES[_d] = ord(_d)
+for _i in range(1, 25):
+    KEY_NAMES[f"f{_i}"] = 0x70 + _i - 1
+for _i in range(10):
+    KEY_NAMES[f"num{_i}"] = 0x60 + _i
+    KEY_NAMES[f"numpad{_i}"] = 0x60 + _i
+KEY_NAMES.update(
+    {
+        "+": 0x6B,
+        "-": 0x6D,
+        "*": 0x6A,
+        "/": 0x6F,
+        ".": 0x6E,
+    }
+)
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def parse_key(token: str) -> int:
+    t = token.strip().lower()
+    if not t:
+        raise ConfigError("empty key name")
+    if t in KEY_NAMES:
+        return KEY_NAMES[t]
+    if t.startswith("0x"):
+        try:
+            value = int(t, 16)
+        except ValueError as exc:
+            raise ConfigError(f"bad hex key {token!r}") from exc
+        if 0 < value <= 0xFE:
+            return value
+        raise ConfigError(f"key out of range: {token!r}")
+    if len(t) == 1:
+        return ord(t.upper())
+    raise ConfigError(f"unknown key name: {token!r}")
+
+
+def parse_action(spec: str) -> "KeyAction":
+    raw = spec.strip()
+    if not raw:
+        raise ConfigError("empty action")
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    if not parts:
+        raise ConfigError(f"bad action: {spec!r}")
+    mods: list[int] = []
+    for p in parts[:-1]:
+        vk = MODIFIERS.get(p.lower())
+        if vk is None:
+            raise ConfigError(
+                f"unknown modifier {p!r} in {spec!r}; use ctrl/shift/alt/win"
+            )
+        if vk not in mods:
+            mods.append(vk)
+    key = parse_key(parts[-1])
+    if key in mods:
+        raise ConfigError(f"action {spec!r} uses its key as a modifier")
+    return KeyAction(vk=key, mods=tuple(mods), label=raw)
+
+
+@dataclass(frozen=True)
+class KeyAction:
+    vk: int
+    mods: tuple[int, ...]
+    label: str
+
+
+@dataclass(frozen=True)
+class RawKey:
+    vk: int
+    scan: int
+    down: bool
+    hdevice: int
+    name: str
+    extra: int
+
+
+@dataclass(frozen=True)
+class HookKey:
+    vk: int
+    scan: int
+    flags: int
+    down: bool
+    extra: int
+
+    @property
+    def injected(self) -> bool:
+        return bool(self.flags & LLKHF_INJECTED)
+
+
+# ---------------------------------------------------------------------------
+# Win32 structures
+# ---------------------------------------------------------------------------
+
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+
+
+class RAWINPUTDEVICE(ctypes.Structure):
+    _fields_ = [
+        ("usUsagePage", wt.USHORT),
+        ("usUsage", wt.USHORT),
+        ("dwFlags", wt.DWORD),
+        ("hwndTarget", wt.HWND),
+    ]
+
+
+class RAWINPUTHEADER(ctypes.Structure):
+    _fields_ = [
+        ("dwType", wt.DWORD),
+        ("dwSize", wt.DWORD),
+        ("hDevice", wt.HANDLE),
+        ("wParam", wt.WPARAM),
+    ]
+
+
+class RAWKEYBOARD(ctypes.Structure):
+    _fields_ = [
+        ("MakeCode", wt.USHORT),
+        ("Flags", wt.USHORT),
+        ("Reserved", wt.USHORT),
+        ("VKey", wt.USHORT),
+        ("Message", wt.UINT),
+        ("ExtraInformation", wt.ULONG),
+    ]
+
+
+class RAWINPUT(ctypes.Structure):
+    class _U(ctypes.Union):
+        _fields_ = [("keyboard", RAWKEYBOARD)]
+
+    _anonymous_ = ("u",)
+    _fields_ = [("header", RAWINPUTHEADER), ("u", _U)]
+
+
+class RAWINPUTDEVICELIST(ctypes.Structure):
+    _fields_ = [("hDevice", wt.HANDLE), ("dwType", wt.DWORD)]
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wt.DWORD),
+        ("scanCode", wt.DWORD),
+        ("flags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wt.WORD),
+        ("wScan", wt.WORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wt.LONG),
+        ("dy", wt.LONG),
+        ("mouseData", wt.DWORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+
+class INPUT(ctypes.Structure):
+    class _U(ctypes.Union):
+        _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT), ("hi", HARDWAREINPUT)]
+
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wt.DWORD), ("u", _U)]
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wt.UINT),
+        ("lpfnWndProc", WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wt.HINSTANCE),
+        ("hIcon", ctypes.c_void_p),
+        ("hCursor", ctypes.c_void_p),
+        ("hbrBackground", ctypes.c_void_p),
+        ("lpszMenuName", wt.LPCWSTR),
+        ("lpszClassName", wt.LPCWSTR),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Win32 prototypes
+# ---------------------------------------------------------------------------
+
+user32.RegisterClassW.argtypes = [POINTER(WNDCLASSW)]
+user32.RegisterClassW.restype = wt.ATOM
+user32.CreateWindowExW.argtypes = [
+    wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID,
+]
+user32.CreateWindowExW.restype = wt.HWND
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DefWindowProcW.restype = LRESULT
+user32.GetMessageW.argtypes = [POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = [POINTER(wt.MSG)]
+user32.DispatchMessageW.argtypes = [POINTER(wt.MSG)]
+user32.DispatchMessageW.restype = LRESULT
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.PostMessageW.restype = wt.BOOL
+user32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.PostThreadMessageW.restype = wt.BOOL
+user32.RegisterRawInputDevices.argtypes = [POINTER(RAWINPUTDEVICE), wt.UINT, wt.UINT]
+user32.RegisterRawInputDevices.restype = wt.BOOL
+user32.GetRawInputData.argtypes = [wt.HANDLE, wt.UINT, wt.LPVOID, POINTER(wt.UINT), wt.UINT]
+user32.GetRawInputData.restype = wt.UINT
+user32.GetRawInputDeviceInfoW.argtypes = [wt.HANDLE, wt.UINT, wt.LPVOID, POINTER(wt.UINT)]
+user32.GetRawInputDeviceInfoW.restype = wt.UINT
+user32.GetRawInputDeviceList.argtypes = [
+    POINTER(RAWINPUTDEVICELIST), POINTER(wt.UINT), wt.UINT
+]
+user32.GetRawInputDeviceList.restype = wt.UINT
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HINSTANCE, wt.DWORD]
+user32.SetWindowsHookExW.restype = wt.HHOOK
+user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
+user32.UnhookWindowsHookEx.restype = wt.BOOL
+user32.SendInput.argtypes = [wt.UINT, POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wt.UINT
+user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+user32.GetAsyncKeyState.restype = wt.SHORT
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wt.HMODULE
+kernel32.GetCurrentThreadId.restype = wt.DWORD
+kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
+kernel32.CreateMutexW.restype = wt.HANDLE
+kernel32.CloseHandle.argtypes = [wt.HANDLE]
+kernel32.CloseHandle.restype = wt.BOOL
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+
+_T0 = time.perf_counter_ns()
+_log_lock = threading.Lock()
+
+
+def log(source: str, msg: str) -> None:
+    ms = (time.perf_counter_ns() - _T0) / 1_000_000
+    with _log_lock:
+        print(f"{ms:9.3f} ms  {source:<6} {msg}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Raw Input listener
+# ---------------------------------------------------------------------------
+
+class RawListener(threading.Thread):
+    def __init__(self, on_key) -> None:
+        super().__init__(name="raw-input", daemon=True)
+        self.on_key = on_key
+        self.hwnd = None
+        self.ok = False
+        self.ready = threading.Event()
+        self.device_names: dict[int, str] = {}
+        self._wndproc = WNDPROC(self._wndproc_impl)
+
+    def _wndproc_impl(self, hwnd, msg, wparam, lparam):
+        if msg == WM_INPUT:
+            try:
+                self._read(lparam)
+            except Exception as exc:  # never let an exception escape a callback
+                log("RAW!", f"read failed: {exc!r}")
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def device_name(self, hdevice: int) -> str:
+        if hdevice in self.device_names:
+            return self.device_names[hdevice]
+        size = wt.UINT(0)
+        user32.GetRawInputDeviceInfoW(hdevice, RIDI_DEVICENAME, None, byref(size))
+        name = "?"
+        if size.value:
+            buf = ctypes.create_unicode_buffer(size.value + 1)
+            got = user32.GetRawInputDeviceInfoW(
+                hdevice, RIDI_DEVICENAME, buf, byref(size)
+            )
+            if got not in (0, 0xFFFFFFFF):
+                name = buf.value
+        self.device_names[hdevice] = name
+        return name
+
+    def _read(self, lparam) -> None:
+        size = wt.UINT(0)
+        user32.GetRawInputData(
+            lparam, RID_INPUT, None, byref(size), sizeof(RAWINPUTHEADER)
+        )
+        if not size.value:
+            return
+        buf = ctypes.create_string_buffer(size.value)
+        if user32.GetRawInputData(
+            lparam, RID_INPUT, buf, byref(size), sizeof(RAWINPUTHEADER)
+        ) != size.value:
+            return
+        raw = ctypes.cast(buf, POINTER(RAWINPUT)).contents
+        if raw.header.dwType != RIM_TYPEKEYBOARD:
+            return
+        kb = raw.keyboard
+        hdevice = int(raw.header.hDevice or 0)
+        event = RawKey(
+            vk=kb.VKey,
+            scan=kb.MakeCode,
+            down=not bool(kb.Flags & 0x01),
+            hdevice=hdevice,
+            name=self.device_name(hdevice) if hdevice else "",
+            extra=kb.ExtraInformation,
+        )
+        try:
+            self.on_key(event)
+        except Exception as exc:
+            log("RAW!", f"callback failed: {exc!r}")
+
+    def run(self) -> None:
+        hinst = kernel32.GetModuleHandleW(None)
+        cls = f"KbRemapRaw_{id(self)}"
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = cls
+        if not user32.RegisterClassW(byref(wc)):
+            log("RAW", f"RegisterClassW failed err={ctypes.get_last_error()}")
+            self.ready.set()
+            return
+        self.hwnd = user32.CreateWindowExW(
+            0, cls, "raw", 0, 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None
+        )
+        if not self.hwnd:
+            log("RAW", f"CreateWindowExW failed err={ctypes.get_last_error()}")
+            self.ready.set()
+            return
+        rid = RAWINPUTDEVICE(1, 6, RIDEV_INPUTSINK, self.hwnd)
+        self.ok = bool(
+            user32.RegisterRawInputDevices(byref(rid), 1, sizeof(RAWINPUTDEVICE))
+        )
+        log("RAW", f"register -> {self.ok} err={ctypes.get_last_error()}")
+        self.ready.set()
+        if not self.ok:
+            return
+        msg = wt.MSG()
+        while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(byref(msg))
+            user32.DispatchMessageW(byref(msg))
+
+    def stop(self) -> None:
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_QUIT, 0, 0)
+
+
+def list_raw_keyboards() -> list[tuple[int, str]]:
+    count = wt.UINT(0)
+    if user32.GetRawInputDeviceList(
+        None, byref(count), sizeof(RAWINPUTDEVICELIST)
+    ) == 0xFFFFFFFF:
+        return []
+    devices = (RAWINPUTDEVICELIST * count.value)()
+    if user32.GetRawInputDeviceList(
+        devices, byref(count), sizeof(RAWINPUTDEVICELIST)
+    ) == 0xFFFFFFFF:
+        return []
+    helper = RawListener(lambda e: None)
+    result: list[tuple[int, str]] = []
+    for i in range(count.value):
+        if devices[i].dwType != RIM_TYPEKEYBOARD:
+            continue
+        h = int(devices[i].hDevice or 0)
+        if h:
+            result.append((h, helper.device_name(h)))
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Keyboard hook
+# ---------------------------------------------------------------------------
+
+class KeyboardHook(threading.Thread):
+    def __init__(self, on_key) -> None:
+        super().__init__(name="keyboard-hook", daemon=True)
+        self.on_key = on_key
+        self.ok = False
+        self.ready = threading.Event()
+        self.thread_id = 0
+        self.hook = None
+        self._proc = HOOKPROC(self._hook_impl)
+
+    def _hook_impl(self, ncode, wparam, lparam):
+        if ncode == HC_ACTION:
+            kb = ctypes.cast(lparam, POINTER(KBDLLHOOKSTRUCT)).contents
+            event = HookKey(
+                vk=kb.vkCode,
+                scan=kb.scanCode,
+                flags=kb.flags,
+                down=wparam in (0x100, 0x104),
+                extra=int(kb.dwExtraInfo),
+            )
+            try:
+                if self.on_key(event):
+                    return 1
+            except Exception as exc:
+                log("HOOK!", f"callback failed: {exc!r}")
+        return user32.CallNextHookEx(None, ncode, wparam, lparam)
+
+    def run(self) -> None:
+        self.thread_id = kernel32.GetCurrentThreadId()
+        self.hook = user32.SetWindowsHookExW(
+            WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0
+        )
+        self.ok = bool(self.hook)
+        log("HOOK", f"install -> {self.ok} err={ctypes.get_last_error()}")
+        self.ready.set()
+        if not self.ok:
+            return
+        msg = wt.MSG()
+        while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(byref(msg))
+            user32.DispatchMessageW(byref(msg))
+
+    def stop(self) -> None:
+        if self.hook:
+            user32.UnhookWindowsHookEx(self.hook)
+            self.hook = None
+        if self.thread_id:
+            user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+
+
+# ---------------------------------------------------------------------------
+# Sending replacement keys
+# ---------------------------------------------------------------------------
+
+def _key_input(vk: int, up: bool) -> INPUT:
+    item = INPUT()
+    item.type = INPUT_KEYBOARD
+    item.ki = KEYBDINPUT(
+        wVk=vk,
+        wScan=0,
+        dwFlags=KEYEVENTF_KEYUP if up else 0,
+        time=0,
+        dwExtraInfo=MAGIC,
+    )
+    return item
+
+
+class ActionSender:
+    def __init__(self) -> None:
+        self.q: queue.Queue[KeyAction | None] = queue.Queue()
+        self.thread = threading.Thread(target=self._run, name="sender", daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def submit(self, action: KeyAction) -> None:
+        self.q.put(action)
+
+    def stop(self) -> None:
+        self.q.put(None)
+        self.thread.join(timeout=1)
+
+    def _run(self) -> None:
+        while True:
+            action = self.q.get()
+            if action is None:
+                return
+            try:
+                self._send(action)
+            except Exception as exc:
+                log("SEND!", f"{action.label}: {exc!r}")
+
+    def _send(self, action: KeyAction) -> None:
+        # Do not release modifiers the user is already physically holding.
+        held: list[int] = []
+        for mod in action.mods:
+            if not (user32.GetAsyncKeyState(mod) & 0x8000):
+                held.append(mod)
+
+        seq: list[tuple[int, bool]] = []
+        seq.extend((mod, False) for mod in held)
+        seq.append((action.vk, False))
+        seq.append((action.vk, True))
+        seq.extend((mod, True) for mod in reversed(held))
+
+        events = (INPUT * len(seq))()
+        for i, (vk, up) in enumerate(seq):
+            events[i] = _key_input(vk, up)
+        sent = user32.SendInput(len(seq), events, sizeof(INPUT))
+        if sent != len(seq):
+            log(
+                "SEND",
+                f"{action.label}: SendInput {sent}/{len(seq)} err={ctypes.get_last_error()}",
+            )
+        else:
+            log("SEND", f"{action.label} (vk=0x{action.vk:02X})")
+
+
+# ---------------------------------------------------------------------------
+# Sticky device mode
+# ---------------------------------------------------------------------------
+
+class StickyMode:
+    def __init__(self, remote_matches: tuple[str, ...], timeout: float) -> None:
+        self.remote_matches = tuple(m.casefold() for m in remote_matches)
+        self.timeout = timeout
+        self._lock = threading.RLock()
+        self._remote = False
+        self._deadline = 0.0
+
+    def name_is_remote(self, name: str) -> bool:
+        folded = name.casefold()
+        return any(m in folded for m in self.remote_matches)
+
+    def note_raw(self, event: RawKey) -> str | None:
+        if not event.hdevice or event.extra == MAGIC:
+            return None
+        with self._lock:
+            old = self._remote
+            if self.name_is_remote(event.name):
+                self._remote = True
+                self._deadline = (
+                    time.monotonic() + self.timeout if self.timeout else 0.0
+                )
+            else:
+                self._remote = False
+            if old != self._remote:
+                return "remote" if self._remote else "local"
+        return None
+
+    def is_remote(self) -> bool:
+        with self._lock:
+            if self._remote and self.timeout and time.monotonic() > self._deadline:
+                self._remote = False
+            return self._remote
+
+    def reset(self) -> None:
+        with self._lock:
+            self._remote = False
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Config:
+    remote_match: tuple[str, ...]
+    mappings: dict[int, KeyAction]
+    timeout: float = 5.0
+    suppress_unmapped: bool = False
+    ignore_repeat: bool = True
+    log_keys: bool = True
+
+    @classmethod
+    def load(cls, path: Path) -> "Config":
+        try:
+            data: Any = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise ConfigError(f"config not found: {path}") from exc
+        except json.JSONDecodeError as exc:
+            raise ConfigError(f"invalid JSON in {path}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ConfigError("config root must be a JSON object")
+
+        remote = data.get("remote_match", data.get("remote", []))
+        if isinstance(remote, str):
+            remote = [remote]
+        if not isinstance(remote, list) or not remote:
+            raise ConfigError("remote_match must be a non-empty string or list")
+        remote_match = tuple(str(x).strip() for x in remote if str(x).strip())
+        if not remote_match:
+            raise ConfigError("remote_match is empty")
+
+        raw_mappings = data.get("mappings")
+        if not isinstance(raw_mappings, dict) or not raw_mappings:
+            raise ConfigError("mappings must be a non-empty object")
+        mappings: dict[int, KeyAction] = {}
+        for source, target in raw_mappings.items():
+            if not isinstance(target, str):
+                raise ConfigError(f"mapping {source!r}: target must be a string")
+            vk = parse_key(str(source))
+            if vk in mappings:
+                raise ConfigError(f"duplicate source key: {source!r}")
+            mappings[vk] = parse_action(target)
+
+        try:
+            timeout = float(data.get("mode_timeout_sec", 5.0))
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("mode_timeout_sec must be a number") from exc
+        if timeout < 0:
+            raise ConfigError("mode_timeout_sec must be >= 0")
+        return cls(
+            remote_match=remote_match,
+            mappings=mappings,
+            timeout=timeout,
+            suppress_unmapped=bool(data.get("suppress_unmapped", False)),
+            ignore_repeat=bool(data.get("ignore_repeat", True)),
+            log_keys=bool(data.get("log_keys", True)),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Remap engine
+# ---------------------------------------------------------------------------
+
+class RemapEngine:
+    def __init__(self, config: Config, sender: ActionSender) -> None:
+        self.config = config
+        self.sender = sender
+        self.mode = StickyMode(config.remote_match, config.timeout)
+        self.blocked_down: set[int] = set()
+
+    def on_raw(self, event: RawKey) -> None:
+        if event.hdevice and event.extra != MAGIC:
+            if self.config.log_keys:
+                log(
+                    "RAW",
+                    f"{'DOWN' if event.down else 'UP  '} vk=0x{event.vk:02X} "
+                    f"scan=0x{event.scan:02X} dev={event.name}",
+                )
+            change = self.mode.note_raw(event)
+            if change:
+                if change == "local":
+                    # A key-up may have been lost; don't leave a key stuck in
+                    # blocked_down and then swallow its next real press.
+                    self.blocked_down.clear()
+                log("MODE", f"-> {change} (from raw device)")
+        else:
+            # Synthetic keys have hDevice == 0; nothing to learn from them.
+            self.mode.note_raw(event)
+
+    def on_key(self, event: HookKey) -> bool:
+        if event.injected or event.extra == MAGIC:
+            return False
+
+        if event.down:
+            if not self.mode.is_remote() and self.blocked_down:
+                # Mode timed out; discard stale key-down bookkeeping.
+                self.blocked_down.clear()
+            if self.mode.is_remote():
+                action = self.config.mappings.get(event.vk)
+                if action is not None:
+                    if self.config.ignore_repeat and event.vk in self.blocked_down:
+                        return True
+                    self.blocked_down.add(event.vk)
+                    log(
+                        "REMAP",
+                        f"vk=0x{event.vk:02X} -> {action.label} (swallow down)",
+                    )
+                    self.sender.submit(action)
+                    return True
+                if self.config.suppress_unmapped:
+                    self.blocked_down.add(event.vk)
+                    if self.config.log_keys:
+                        log("BLOCK", f"vk=0x{event.vk:02X} (unmapped remote key)")
+                    return True
+            if self.config.log_keys:
+                log(
+                    "HOOK",
+                    f"pass DOWN vk=0x{event.vk:02X} "
+                    f"mode={'remote' if self.mode.is_remote() else 'local'}",
+                )
+            return False
+
+        # Key-up is always passed through.  Raw Input then sees the device even
+        # when the key-down was swallowed, which is how the mode switches back.
+        if event.vk in self.blocked_down:
+            self.blocked_down.discard(event.vk)
+            if self.config.log_keys:
+                log("HOOK", f"pass UP   vk=0x{event.vk:02X} (for Raw Input)")
+        elif self.config.log_keys:
+            log("HOOK", f"pass UP   vk=0x{event.vk:02X}")
+        return False
+
+    def reset(self) -> None:
+        self.mode.reset()
+        self.blocked_down.clear()
+
+
+# ---------------------------------------------------------------------------
+# Single instance / privilege helpers
+# ---------------------------------------------------------------------------
+
+def acquire_single_instance(name: str = "Local\\KeyboardRemapper") -> int | None:
+    handle = kernel32.CreateMutexW(None, False, name)
+    if not handle:
+        return None
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        kernel32.CloseHandle(handle)
+        return None
+    return int(handle)
+
+
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def _print_devices() -> None:
+    devices = list_raw_keyboards()
+    if not devices:
+        print("No Raw Input keyboard devices found.")
+        return
+    for handle, name in devices:
+        print(f"0x{handle:08X}  {name}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Device-aware keyboard remapper")
+    parser.add_argument(
+        "--config",
+        default=str(Path(__file__).with_name("config.json")),
+        help="JSON config path (default: config.json next to this script)",
+    )
+    parser.add_argument(
+        "--duration", type=float, default=0.0,
+        help="run for N seconds, then exit (0 = interactive console)",
+    )
+    parser.add_argument(
+        "--list-devices", action="store_true",
+        help="print Raw Input keyboard device paths and exit",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true",
+        help="log every key, even unmapped ones",
+    )
+    args = parser.parse_args()
+
+    if args.list_devices:
+        _print_devices()
+        return 0
+
+    try:
+        config = Config.load(Path(args.config).expanduser().resolve())
+    except ConfigError as exc:
+        print(f"Config error: {exc}", file=sys.stderr)
+        return 2
+    if args.verbose:
+        config.log_keys = True
+
+    if not is_admin():
+        log("MAIN", "warning: not elevated; elevated foreground windows will bypass the hook")
+
+    mutex = acquire_single_instance()
+    if mutex is None:
+        log("MAIN", "another instance is already running")
+        return 2
+
+    sender = ActionSender()
+    sender.start()
+    engine = RemapEngine(config, sender)
+    raw = RawListener(engine.on_raw)
+    hook = KeyboardHook(engine.on_key)
+
+    raw.start()
+    raw.ready.wait(3)
+    hook.start()
+    hook.ready.wait(3)
+    time.sleep(0.3)
+
+    if not raw.ok or not hook.ok:
+        log("MAIN", "startup failed (raw input or hook)")
+        hook.stop()
+        raw.stop()
+        sender.stop()
+        kernel32.CloseHandle(mutex)
+        return 3
+
+    log("MAIN", f"remote match: {', '.join(config.remote_match)}")
+    for vk, action in sorted(config.mappings.items()):
+        log("MAIN", f"map 0x{vk:02X} -> {action.label}")
+    log("MAIN", "press a remote key once to enter remote mode")
+    log("MAIN", "any normal-keyboard key returns to local mode")
+    log("MAIN", "commands: r=reset s=status l=list-devices q=quit")
+
+    try:
+        if args.duration:
+            log("MAIN", f"test window: {args.duration:.0f}s")
+            time.sleep(args.duration)
+        else:
+            for line in sys.stdin:
+                cmd = line.strip().lower()
+                if cmd in ("q", "quit", "exit"):
+                    break
+                if cmd in ("r", "reset"):
+                    engine.reset()
+                    log("MAIN", "mode reset to local")
+                elif cmd in ("s", "status"):
+                    log(
+                        "MAIN",
+                        f"mode={'remote' if engine.mode.is_remote() else 'local'}",
+                    )
+                elif cmd in ("l", "list-devices"):
+                    _print_devices()
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+    hook.stop()
+    raw.stop()
+    sender.stop()
+    kernel32.CloseHandle(mutex)
+    log("MAIN", "done")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

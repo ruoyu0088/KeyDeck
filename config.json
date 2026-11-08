@@ -1,0 +1,14 @@
+{
+  "remote_match": ["VID_4842&PID_0001"],
+  "mode_timeout_sec": 5.0,
+  "mappings": {
+    "1": "ctrl+1",
+    "2": "F14",
+    "3": "ctrl+shift+3",
+    "4": "win+h",
+    "5": "F15"
+  },
+  "suppress_unmapped": false,
+  "ignore_repeat": true,
+  "log_keys": true
+}

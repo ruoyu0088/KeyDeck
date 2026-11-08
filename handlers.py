@@ -19,7 +19,28 @@ for a key, then let it act normally in windows where it has no special meaning.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from keyboard_remapper import KeyContext
+
+# Chromium-based browsers where DeepSeek may be open.  The process name is the
+# executable basename without .exe after Path(...).stem below.
+DEEPSEEK_BROWSERS = frozenset(
+    {"chrome", "msedge", "edge", "brave", "brave-browser"}
+)
+
+
+def _is_deepseek(ctx: KeyContext) -> bool:
+    """True for a DeepSeek tab in Chrome, Edge, or Brave.
+
+    The title check accepts both common forms: "DeepSeek - Google Chrome" and
+    "Chat - DeepSeek".  Whitespace is collapsed so multiple spaces still match.
+    """
+    process = Path(ctx.foreground.process).stem.casefold()
+    title = " ".join(ctx.foreground.title.casefold().split())
+    return process in DEEPSEEK_BROWSERS and (
+        "deepseek -" in title or "- deepseek" in title
+    )
 
 
 def smart(ctx: KeyContext) -> str | list[str]:
@@ -63,9 +84,17 @@ def smart(ctx: KeyContext) -> str | list[str]:
 
 
 def media(ctx: KeyContext) -> str | list[str]:
-    """Example media handler: silence media keys for now.
+    """Window-aware media handler.
 
-    If you later want window-specific media behavior, replace this with a
-    mapping.  Returning "none" swallows the key and sends nothing.
+    In Chrome, Edge, or Brave, when the active tab title contains
+    "DeepSeek -" or "- DeepSeek":
+        media_next -> Ctrl+Enter
+        volume_up  -> Ctrl+Alt+P
+    Everywhere else, and for every other media key, swallow the key.
     """
+    if _is_deepseek(ctx):
+        if ctx.name == "media_next":
+            return "ctrl+enter"
+        if ctx.name == "volume_up":
+            return "ctrl+alt+p"
     return "none"

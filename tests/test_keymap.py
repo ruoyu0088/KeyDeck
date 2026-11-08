@@ -324,6 +324,64 @@ class PythonHandlerTests(unittest.TestCase):
         self.assertIsInstance(py_cfg.default_action, PythonAction)
         self.assertIsInstance(py_cfg.action_for(0x41), PythonAction)
 
+    def test_deepseek_media_handler(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        cfg = Config.load(project / "config.allkeys.json")
+        next_action = cfg.action_for(0xB0)
+        volume_action = cfg.action_for(0xAF)
+        self.assertIsInstance(next_action, PythonAction)
+        self.assertIsInstance(volume_action, PythonAction)
+
+        def ctx(name: str, vk: int, process: str, title: str) -> KeyContext:
+            return KeyContext(
+                vk=vk,
+                name=name,
+                scan=0,
+                device=K2,
+                remote=True,
+                foreground=WindowInfo(1, title, "Chrome_WidgetWin_1", 7, process),
+            )
+
+        # Both accepted title forms, all three supported browsers.
+        self.assertEqual(
+            next_action.func(  # type: ignore[union-attr]
+                ctx("media_next", 0xB0, "chrome.exe", "DeepSeek - Google Chrome")
+            ),
+            "ctrl+enter",
+        )
+        self.assertEqual(
+            volume_action.func(  # type: ignore[union-attr]
+                ctx("volume_up", 0xAF, "msedge.exe", "Chat - DeepSeek")
+            ),
+            "ctrl+alt+p",
+        )
+        self.assertEqual(
+            next_action.func(  # type: ignore[union-attr]
+                ctx("media_next", 0xB0, "brave.exe", "DeepSeek - Brave")
+            ),
+            "ctrl+enter",
+        )
+
+        # Wrong browser, wrong title, and wrong media key must all stay silent.
+        self.assertEqual(
+            next_action.func(  # type: ignore[union-attr]
+                ctx("media_next", 0xB0, "firefox.exe", "DeepSeek - Firefox")
+            ),
+            "none",
+        )
+        self.assertEqual(
+            volume_action.func(  # type: ignore[union-attr]
+                ctx("volume_up", 0xAF, "chrome.exe", "DeepSeek")
+            ),
+            "none",
+        )
+        self.assertEqual(
+            volume_action.func(  # type: ignore[union-attr]
+                ctx("media_prev", 0xB1, "chrome.exe", "DeepSeek - Google Chrome")
+            ),
+            "none",
+        )
+
     def test_actual_smart_handler(self) -> None:
         project = Path(__file__).resolve().parents[1]
         cfg = Config.load(project / "config.python.json")

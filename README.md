@@ -14,7 +14,9 @@ on K1 stay normal.
 - `keyboard_remapper.py` — config-driven production version.
 - `config.json` — mapping example.
 - `config.allkeys.json` — strict full-key config: every key in the added set is
-  `self` (send itself), media keys send nothing.
+  `self` (send itself); media keys are silent except the explicit
+  `media_play_pause: win+h` mapping and the DeepSeek-window rules for
+  `media_next` / `volume_up`.
 - `config.python.json` — routes every remote key through `handlers.smart`, so
   the foreground window decides the output; media keys stay silent.
 - `handlers.py` — window-aware Python handler example.
@@ -27,7 +29,7 @@ on K1 stay normal.
 - `config.media.json` — example config for remapping K2 media keys.
 - `run_remapper_media.bat` — launcher using `config.media.json`.
 - `tests/test_keymap.py` — parser, config, sticky-mode, and Python-handler unit
-  tests (no hardware); currently 24 tests.
+  tests (no hardware); currently 25 tests.
 
 No driver, no third-party Python package, no GUI.
 
@@ -142,9 +144,23 @@ as `comma`, `period`, `slash`, `semicolon`. Hex virtual-key codes such as
 `media_stop`, `browser_back`, `browser_home`, and similar.
 
 `config.allkeys.json` is the strict full-key config: every key in the added set
-is explicitly `self`, `default_action` is `self`, and `media_action` is `none`,
-so media keys are silent. It is the config to use when you want "every key sends
-itself except media".
+is explicitly `self`, `default_action` is `self`, and `media_action` is `none`.
+`media_next` and `volume_up` are routed to `py:handlers.media` for the DeepSeek
+browser shortcut described below; the remaining media keys are silent.
+
+### DeepSeek browser shortcut
+
+In `config.allkeys.json`, `media_next` and `volume_up` use
+`py:handlers.media`. When the foreground process is Chrome, Edge, or Brave and
+the window title contains `DeepSeek -` or `- DeepSeek`:
+
+| K2 key | Sends |
+|---|---|
+| `media_next` | `Ctrl+Enter` |
+| `volume_up` | `Ctrl+Alt+P` |
+
+Everywhere else — and for every other media key — the handler returns `none`,
+so the key is swallowed and nothing is sent.
 
 `config.python.json` is the window-aware variant: its `default_action` is
 `py:handlers.smart`, so **every** remote key calls the Python function, and the
@@ -219,7 +235,7 @@ Rules and failure behavior:
 - Config files are trusted executable input: `py:` imports Python code.
 - `config.python.json` uses `handlers.smart` as `default_action`, so every remote
   key goes through it; `handlers.py` is the editable example. `config.allkeys.json`
-  is the same key set but with fixed `self` actions.
+  uses fixed `self` actions except for the two conditional DeepSeek media keys.
 
 ## Multimedia keys (K2 play / next / volume)
 

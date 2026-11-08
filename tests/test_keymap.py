@@ -16,8 +16,14 @@ from keyboard_remapper import (  # noqa: E402
     ConfigError,
     HookKey,
     KeyAction,
+    KeyContext,
+    NoAction,
+    PythonAction,
     RawKey,
     RemapEngine,
+    SelfAction,
+    WindowInfo,
+    coerce_handler_result,
     parse_action,
     parse_key,
 )
@@ -203,6 +209,143 @@ class StickyEngineTests(unittest.TestCase):
         engine.mode.note_consumer(K2, b"\x03\xcd\x00")
         self.assertFalse(engine.on_key(hook(0x31, True, injected=True)))
         self.assertEqual(sender.actions, [])
+
+
+class PythonHandlerTests(unittest.TestCase):
+    def make_engine(
+        self,
+        func,
+        window: WindowInfo | None = None,
+    ) -> tuple[RemapEngine, FakeSender]:
+        cfg = Config(
+            remote_match=("VID_4842&PID_0001",),
+            mappings={0x31: PythonAction(func=func, label="test")},
+            timeout=5.0,
+            log_keys=False,
+        )
+        sender = FakeSender()
+        engine = RemapEngine(
+            cfg,
+            sender,
+            foreground_provider=lambda: window
+            or WindowInfo(1, "Terminal", "ConsoleWindowClass", 1, "cmd.exe"),
+        )
+        engine.mode.note_consumer(K2, b"\x03\xcd\x00")
+        return engine, sender
+
+    def test_none_and_self_actions(self) -> None:
+        self.assertIsInstance(parse_action("none"), NoAction)
+        self.assertIsInstance(parse_action("self"), SelfAction)
+        self.assertIsInstance(parse_action("block"), NoAction)
+        self.assertIsInstance(parse_action("pass"), SelfAction)
+
+    def test_appkey_and_page_aliases(self) -> None:
+        self.assertEqual(parse_key("AppKey"), 0x5D)
+        self.assertEqual(parse_key("apps"), 0x5D)
+        self.assertEqual(parse_key("PageUp"), 0x21)
+        self.assertEqual(parse_key("page_up"), 0x21)
+        self.assertEqual(parse_key("Browser_Home"), 0xAC)
+
+    def test_default_and_media_fallbacks(self) -> None:
+        cfg = Config(
+            remote_match=("VID_4842&PID_0001",),
+            mappings={0x31: parse_action("self")},
+            default_action=parse_action("F14"),
+            media_action=parse_action("none"),
+        )
+        self.assertIsInstance(cfg.action_for(0x32), KeyAction)
+        self.assertEqual(cfg.action_for(0x32).vk, 0x7D)
+        self.assertIsInstance(cfg.action_for(0xAD), NoAction)
+
+    def test_handler_uses_foreground_window(self) -> None:
+        def handler(ctx: KeyContext) -> str:
+            if "notepad" in ctx.foreground.title.casefold():
+                return "ctrl+1"
+            return "self"
+
+        engine, sender = self.make_engine(
+            handler,
+            WindowInfo(7, "Untitled - Notepad", "Notepad", 42, "notepad.exe"),
+        )
+        self.assertTrue(engine.on_key(hook(0x31, True)))
+        self.assertEqual(len(sender.actions), 1)
+        self.assertEqual(sender.actions[0].label, "ctrl+1")
+        self.assertFalse(engine.on_key(hook(0x31, False)))
+
+    def test_handler_self_passes_through(self) -> None:
+        engine, sender = self.make_engine(lambda ctx: "self")
+        self.assertFalse(engine.on_key(hook(0x31, True)))
+        self.assertEqual(sender.actions, [])
+        self.assertFalse(engine.on_key(hook(0x31, False)))
+
+    def test_handler_none_blocks_without_sending(self) -> None:
+        engine, sender = self.make_engine(lambda ctx: None)
+        self.assertTrue(engine.on_key(hook(0x31, True)))
+        self.assertEqual(sender.actions, [])
+        self.assertIn(0x31, engine.blocked_down)
+
+    def test_handler_returns_sequence(self) -> None:
+        engine, sender = self.make_engine(lambda ctx: ["ctrl+c", "alt+tab"])
+        self.assertTrue(engine.on_key(hook(0x31, True)))
+        self.assertEqual([a.label for a in sender.actions], ["ctrl+c", "alt+tab"])
+
+    def test_handler_failure_fails_open(self) -> None:
+        def broken(ctx: KeyContext) -> str:
+            raise RuntimeError("boom")
+
+        engine, sender = self.make_engine(broken)
+        self.assertFalse(engine.on_key(hook(0x31, True)))
+        self.assertEqual(sender.actions, [])
+        self.assertNotIn(0x31, engine.blocked_down)
+
+    def test_coerce_handler_result(self) -> None:
+        self.assertEqual(coerce_handler_result(None), [])
+        self.assertEqual(coerce_handler_result(""), [])
+        self.assertIsInstance(coerce_handler_result("self")[0], SelfAction)
+        self.assertEqual(
+            [a.label for a in coerce_handler_result(["F14", "none"])],
+            ["F14", "none"],
+        )
+        with self.assertRaises(ConfigError):
+            coerce_handler_result(123)
+        with self.assertRaises(ConfigError):
+            coerce_handler_result("py:handlers.smart")
+
+    def test_allkeys_config_loads(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        cfg = Config.load(project / "config.allkeys.json")
+        self.assertIsInstance(cfg.mappings[0x31], PythonAction)
+        self.assertEqual(cfg.mappings[0x08].label, "self")
+        self.assertIsInstance(cfg.media_action, NoAction)
+        self.assertIsInstance(cfg.action_for(0xAE), NoAction)
+
+    def test_actual_smart_handler(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        cfg = Config.load(project / "config.allkeys.json")
+        action = cfg.mappings[0x31]
+        self.assertIsInstance(action, PythonAction)
+        ctx = KeyContext(
+            vk=0x31,
+            name="1",
+            scan=0,
+            device=K2,
+            remote=True,
+            foreground=WindowInfo(
+                7, "Untitled - Notepad", "Notepad", 42, "notepad.exe"
+            ),
+        )
+        self.assertEqual(action.func(ctx), "ctrl+1")  # type: ignore[union-attr]
+        ctx_other = KeyContext(
+            vk=0x31,
+            name="1",
+            scan=0,
+            device=K2,
+            remote=True,
+            foreground=WindowInfo(
+                8, "Terminal", "ConsoleWindowClass", 43, "cmd.exe"
+            ),
+        )
+        self.assertEqual(action.func(ctx_other), "self")  # type: ignore[union-attr]
 
 
 if __name__ == "__main__":

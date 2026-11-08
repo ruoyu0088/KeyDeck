@@ -1,0 +1,51 @@
+{
+  "remote_match": ["VID_4842&PID_0001"],
+  "mode_timeout_sec": 5.0,
+  "default_action": "self",
+  "media_action": "none",
+  "mappings": {
+    "browser_back": "py:handlers.smart",
+    "browser_home": "py:handlers.smart",
+    "browser_forward": "self",
+    "browser_refresh": "self",
+    "browser_stop": "self",
+    "browser_search": "self",
+    "browser_favorites": "self",
+
+    "pageup": "py:handlers.smart",
+    "pagedown": "py:handlers.smart",
+    "up": "py:handlers.smart",
+    "down": "py:handlers.smart",
+    "left": "py:handlers.smart",
+    "right": "py:handlers.smart",
+
+    "0": "self",
+    "1": "py:handlers.smart",
+    "2": "py:handlers.smart",
+    "3": "py:handlers.smart",
+    "4": "py:handlers.smart",
+    "5": "py:handlers.smart",
+    "6": "self",
+    "7": "self",
+    "8": "self",
+    "9": "self",
+
+    "backspace": "self",
+    "appkey": "py:handlers.smart",
+
+    "volume_mute": "none",
+    "volume_down": "none",
+    "volume_up": "none",
+    "media_next": "none",
+    "media_prev": "none",
+    "media_stop": "none",
+    "media_play_pause": "none",
+    "launch_mail": "none",
+    "launch_media": "none",
+    "launch_app1": "none",
+    "launch_app2": "none"
+  },
+  "suppress_unmapped": false,
+  "ignore_repeat": true,
+  "log_keys": true
+}

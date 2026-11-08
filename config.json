@@ -1,12 +1,31 @@
 {
   "remote_match": ["VID_4842&PID_0001"],
   "mode_timeout_sec": 5.0,
+  "default_action": "self",
+  "media_action": "none",
   "mappings": {
     "1": "ctrl+1",
     "2": "F14",
     "3": "ctrl+shift+3",
     "4": "win+h",
-    "5": "F15"
+    "5": "F15",
+
+    "0": "self",
+    "6": "self",
+    "7": "self",
+    "8": "self",
+    "9": "self",
+
+    "browser_back": "self",
+    "browser_home": "self",
+    "pageup": "self",
+    "pagedown": "self",
+    "up": "self",
+    "down": "self",
+    "left": "self",
+    "right": "self",
+    "backspace": "self",
+    "appkey": "self"
   },
   "suppress_unmapped": false,
   "ignore_repeat": true,

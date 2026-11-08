@@ -13,14 +13,19 @@ on K1 stay normal.
   It has been physically tested and works.
 - `keyboard_remapper.py` — config-driven production version.
 - `config.json` — mapping example.
+- `config.allkeys.json` — full-key example: every unlisted key defaults to
+  itself, media keys send nothing, and several keys call a Python function.
+- `handlers.py` — window-aware Python handler example.
 - `run_remapper.bat` — double-click launcher.
+- `run_remapper_python.bat` — launcher using `config.allkeys.json`.
 - `run_example.bat` — launcher for the minimal example.
 - `run_media_probe.bat` — 60-second multimedia-key diagnostic (does not block).
 - `run_media_suppress_test.bat` — foreground APPCOMMAND sink + hidden blocking
   probe; verifies that suppressing a media VK also suppresses the action.
 - `config.media.json` — example config that remaps K2 media keys to `F16..F21`.
 - `run_remapper_media.bat` — launcher using `config.media.json`.
-- `tests/test_keymap.py` — parser, config, and sticky-mode unit tests (no hardware).
+- `tests/test_keymap.py` — parser, config, sticky-mode, and Python-handler unit
+  tests (no hardware); currently 24 tests.
 
 No driver, no third-party Python package, no GUI.
 
@@ -81,12 +86,29 @@ Practical behavior:
 {
   "remote_match": ["VID_4842&PID_0001"],
   "mode_timeout_sec": 5.0,
+  "default_action": "self",
+  "media_action": "none",
   "mappings": {
     "1": "ctrl+1",
     "2": "F14",
     "3": "ctrl+shift+3",
     "4": "win+h",
-    "5": "F15"
+    "5": "F15",
+    "0": "self",
+    "6": "self",
+    "7": "self",
+    "8": "self",
+    "9": "self",
+    "browser_back": "self",
+    "browser_home": "self",
+    "pageup": "self",
+    "pagedown": "self",
+    "up": "self",
+    "down": "self",
+    "left": "self",
+    "right": "self",
+    "backspace": "self",
+    "appkey": "self"
   },
   "suppress_unmapped": false,
   "ignore_repeat": true,
@@ -98,7 +120,12 @@ Practical behavior:
   case-insensitive. Use `--list-devices` to print the real paths.
 - `mappings` — source key -> replacement. Source keys are matched by virtual-key
   code. Replacement supports `ctrl`, `shift`, `alt`, `win` plus one key.
-- `suppress_unmapped` — if `true`, every remote key not in `mappings` is also
+- `default_action` — fallback for every remote key not listed in `mappings`.
+  `"self"` means "let the original key through". Omit it (or use `null`) to keep
+  the old behavior: unmapped keys pass unless `suppress_unmapped` is true.
+- `media_action` — fallback for media VKs (`0xAD..0xB7`) that are not listed
+  explicitly. `"none"` swallows them and sends nothing.
+- `suppress_unmapped` — if `true`, every remote key with no action is also
   swallowed. Default `false`.
 - `ignore_repeat` — hold a mapped key: send the replacement only once instead of
   repeating it. Default `true`.
@@ -106,11 +133,86 @@ Practical behavior:
 
 Key names include letters, digits, `F1..F24`, `Enter`, `Esc`, `Tab`, `Space`,
 arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `Delete`, `Backspace`,
-`Ctrl`, `Shift`, `Alt`, `Win`, `num0..num9`, and punctuation names such as
-`comma`, `period`, `slash`, `semicolon`. Hex virtual-key codes such as `0x7D`
-are accepted too. Multimedia names are also accepted: `volume_up`,
+`Ctrl`, `Shift`, `Alt`, `Win`, `AppKey`, `num0..num9`, and punctuation names such
+as `comma`, `period`, `slash`, `semicolon`. Hex virtual-key codes such as
+`0x7D` are accepted too. Multimedia names are also accepted: `volume_up`,
 `volume_down`, `volume_mute`, `media_play_pause`, `media_next`, `media_prev`,
-`media_stop`, `browser_back`, and similar.
+`media_stop`, `browser_back`, `browser_home`, and similar.
+
+`config.allkeys.json` is the full-key example: `default_action` is `self`, so
+any key you do not list behaves normally; `media_action` is `none`, so media keys
+are silent for now. It also lists the keys from `Browser_Back` through `AppKey`
+and gives several of them a Python handler.
+
+## Per-key Python functions (window-aware output)
+
+Any source key can run a Python function instead of a fixed replacement:
+
+```json
+{
+  "default_action": "self",
+  "media_action": "none",
+  "mappings": {
+    "1": "py:handlers.smart",
+    "browser_back": "py:handlers.smart",
+    "appkey": "py:handlers.smart"
+  }
+}
+```
+
+`py:handlers.smart` means: import `handlers.py` from the config file's directory,
+then call `smart`. `py:package.module.function` and
+`py:package.module:function` are also accepted.
+
+To route **every** remote key through Python without listing each one, set
+`"default_action": "py:handlers.smart"` (and optionally `"media_action"` too);
+explicit `mappings` still take precedence. This is the clean way to implement
+"all keys call a function that looks at the foreground window and decides".
+
+The function receives a `KeyContext` and runs in the keyboard-hook thread at the
+moment of the key-down:
+
+```python
+from keyboard_remapper import KeyContext
+
+def smart(ctx: KeyContext) -> str | list[str]:
+    if "notepad" in ctx.foreground.process.casefold():
+        return {"1": "ctrl+1", "2": "ctrl+2"}.get(ctx.name, "self")
+    if ctx.name == "appkey":
+        return "shift+f10"
+    return "self"
+```
+
+`KeyContext` fields:
+
+- `vk` — virtual-key code (`0x31` for `1`);
+- `name` — canonical name (`"1"`, `"browser_back"`, `"appkey"`, ...);
+- `scan` — scan code;
+- `device` — last device path Raw Input reported (sticky-mode best guess);
+- `remote` — whether sticky remote mode is active;
+- `foreground` — `WindowInfo(hwnd, title, class_name, pid, process)`, captured
+  immediately before the function runs. `process` is the executable basename,
+  such as `notepad.exe`.
+
+Return values:
+
+- `"self"` — pass the physical key through unchanged (most common fallback);
+- `"none"` — swallow it and send nothing;
+- `"ctrl+1"`, `"F14"`, ... — swallow it and send that chord;
+- `["ctrl+c", "alt+tab"]` — send several chords in order;
+- `None` or `""` — swallow it and send nothing.
+
+Rules and failure behavior:
+
+- Keep the function fast (well under 50 ms). It is called inside
+  `WH_KEYBOARD_LL`; sleeping or waiting there delays every key.
+- If the function raises, the remapper logs `PY!` and **passes the original key**
+  (fail-open), so a typo cannot lock the keyboard.
+- `"self"` cannot be mixed with other actions in one list.
+- A handler cannot return another `py:` action (no recursion).
+- Config files are trusted executable input: `py:` imports Python code.
+- `config.allkeys.json` uses `handlers.smart` for the number row, browser keys,
+  arrows/PageUp/PageDown, and `AppKey`; `handlers.py` is the editable example.
 
 ## Multimedia keys (K2 play / next / volume)
 
@@ -215,6 +317,12 @@ Double-click:
 run_remapper.bat
 ```
 
+For the full-key / Python-handler config use:
+
+```text
+run_remapper_python.bat
+```
+
 For the media-key mappings use:
 
 ```text
@@ -225,7 +333,7 @@ or:
 
 ```powershell
 cd C:\Users\ruoyu\workspace\keyboard
-C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.json
+C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.allkeys.json
 ```
 
 Useful options:
@@ -270,6 +378,14 @@ devices, `q` quit.
    Press a harmless K2 key to enter remote mode, then Play/Next/Volume. The log
    should show `CONSUMER` and `REMAP vk=0xB3 ...`, and Windows' own media action
    should not happen. The first media key after switching to K2 leaks.
+8. For the full-key / Python-handler config:
+   ```powershell
+   C:\pixi_env\.pixi\envs\default\python.exe keyboard_remapper.py --config config.allkeys.json --verbose
+   ```
+   Press a harmless K2 key, then `1` in Notepad. The log should show
+   `REMAP ... (python)` and send `ctrl+1`. In a normal window the same key should
+   pass through because `handlers.smart` returns `"self"`. Press `AppKey` to see
+   `shift+f10`. Media keys show `-> none` and send nothing.
 
 ## Limitations
 

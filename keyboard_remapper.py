@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import ctypes.wintypes as wt
+import importlib
 import json
 import queue
 import sys
@@ -36,7 +37,7 @@ import time
 from ctypes import POINTER, byref, sizeof
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -112,8 +113,10 @@ KEY_NAMES: dict[str, int] = {
     "space": 0x20,
     "pageup": 0x21,
     "pgup": 0x21,
+    "page_up": 0x21,
     "pagedown": 0x22,
     "pgdn": 0x22,
+    "page_down": 0x22,
     "end": 0x23,
     "home": 0x24,
     "left": 0x25,
@@ -130,6 +133,9 @@ KEY_NAMES: dict[str, int] = {
     "lwin": VK_LWIN,
     "rwin": 0x5C,
     "apps": 0x5D,
+    "appkey": 0x5D,
+    "applications": 0x5D,
+    "contextmenu": 0x5D,
     "sleep": 0x5F,
     "numlock": 0x90,
     "scrolllock": 0x91,
@@ -203,6 +209,17 @@ KEY_NAMES.update(
     }
 )
 
+# Canonical name for a VK, for KeyContext.name.  The first alias inserted above
+# wins; a few names are overridden to the spelling the config uses.
+VK_TO_NAME: dict[int, str] = {}
+for _name, _vk in KEY_NAMES.items():
+    VK_TO_NAME.setdefault(_vk, _name)
+VK_TO_NAME[0x5D] = "appkey"
+
+
+def key_name(vk: int) -> str:
+    return VK_TO_NAME.get(vk, f"0x{vk:02X}")
+
 
 class ConfigError(ValueError):
     pass
@@ -227,10 +244,24 @@ def parse_key(token: str) -> int:
     raise ConfigError(f"unknown key name: {token!r}")
 
 
-def parse_action(spec: str) -> "KeyAction":
+def parse_action(spec: str, base_dir: Path | None = None) -> "Action":
+    """Parse an action string.
+
+    Special values:
+      none / block     -> swallow the physical key, send nothing
+      self / pass      -> let the physical key through unchanged
+      py:module.func   -> call a Python function for every key-down
+    """
     raw = spec.strip()
     if not raw:
         raise ConfigError("empty action")
+    low = raw.lower()
+    if low in {"none", "block", "nothing", "null"}:
+        return NoAction()
+    if low in {"self", "same", "pass", "passthrough"}:
+        return SelfAction()
+    if low.startswith("py:"):
+        return _load_python_action(raw[3:].strip(), base_dir)
     parts = [p.strip() for p in raw.split("+") if p.strip()]
     if not parts:
         raise ConfigError(f"bad action: {spec!r}")
@@ -249,11 +280,77 @@ def parse_action(spec: str) -> "KeyAction":
     return KeyAction(vk=key, mods=tuple(mods), label=raw)
 
 
+def _load_python_action(spec: str, base_dir: Path | None) -> "PythonAction":
+    """Resolve ``module.function`` (or ``module:function``) from the config dir.
+
+    Config files are executable trusted input: importing a handler runs Python
+    code.  Keep this in mind when sharing a config with someone else.
+    """
+    if not spec:
+        raise ConfigError("py: action needs module.function")
+    if ":" in spec:
+        module_name, func_name = spec.rsplit(":", 1)
+    elif "." in spec:
+        module_name, func_name = spec.rsplit(".", 1)
+    else:
+        raise ConfigError(
+            f"bad Python action {spec!r}; use py:module.function"
+        )
+    module_name = module_name.strip()
+    func_name = func_name.strip()
+    if not module_name or not func_name:
+        raise ConfigError(f"bad Python action {spec!r}")
+
+    if base_dir is not None:
+        base = str(base_dir)
+        if base not in sys.path:
+            sys.path.insert(0, base)
+    importlib.invalidate_caches()
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as exc:
+        raise ConfigError(
+            f"cannot import Python handler module {module_name!r}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    func = getattr(module, func_name, None)
+    if not callable(func):
+        raise ConfigError(
+            f"Python handler {module_name}.{func_name} not found or not callable"
+        )
+    return PythonAction(func=func, label=f"py:{module_name}.{func_name}")
+
+
 @dataclass(frozen=True)
 class KeyAction:
     vk: int
     mods: tuple[int, ...]
     label: str
+
+
+@dataclass(frozen=True)
+class NoAction:
+    """Swallow the physical key and send nothing."""
+
+    label: str = "none"
+
+
+@dataclass(frozen=True)
+class SelfAction:
+    """Let the physical key through unchanged."""
+
+    label: str = "self"
+
+
+@dataclass(frozen=True)
+class PythonAction:
+    """Call a user function to decide what to send for this key-down."""
+
+    func: Callable[..., Any]
+    label: str
+
+
+Action = KeyAction | NoAction | SelfAction | PythonAction
 
 
 @dataclass(frozen=True)
@@ -277,6 +374,74 @@ class HookKey:
     @property
     def injected(self) -> bool:
         return bool(self.flags & LLKHF_INJECTED)
+
+
+@dataclass(frozen=True)
+class WindowInfo:
+    """The foreground window at the moment a key was pressed."""
+
+    hwnd: int
+    title: str
+    class_name: str
+    pid: int
+    process: str
+
+
+@dataclass(frozen=True)
+class KeyContext:
+    """Passed to a ``py:module.function`` handler.
+
+    ``name`` is the canonical key name from ``VK_TO_NAME`` (for example
+    ``"1"``, ``"browser_back"``, ``"appkey"``).  ``device`` is the last device
+    Raw Input reported; in sticky mode it is the best available guess, not a
+    per-event guarantee.  ``foreground`` is captured immediately before the
+    handler runs.
+    """
+
+    vk: int
+    name: str
+    scan: int
+    device: str
+    remote: bool
+    foreground: WindowInfo
+
+
+def foreground_info() -> WindowInfo:
+    """Read the current foreground window without third-party packages."""
+    hwnd = int(user32.GetForegroundWindow() or 0)
+    if not hwnd:
+        return WindowInfo(0, "", "", 0, "")
+
+    length = max(0, int(user32.GetWindowTextLengthW(hwnd)))
+    title_buf = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, title_buf, length + 1)
+
+    class_buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, class_buf, 256)
+
+    pid = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, byref(pid))
+    process = ""
+    if pid.value:
+        handle = kernel32.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED
+        if handle:
+            try:
+                path_buf = ctypes.create_unicode_buffer(1024)
+                size = wt.DWORD(len(path_buf))
+                if kernel32.QueryFullProcessImageNameW(
+                    handle, 0, path_buf, byref(size)
+                ):
+                    process = Path(path_buf.value).name
+            finally:
+                kernel32.CloseHandle(handle)
+
+    return WindowInfo(
+        hwnd=hwnd,
+        title=title_buf.value,
+        class_name=class_buf.value,
+        pid=int(pid.value),
+        process=process,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -441,6 +606,22 @@ kernel32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
 kernel32.CreateMutexW.restype = wt.HANDLE
 kernel32.CloseHandle.argtypes = [wt.HANDLE]
 kernel32.CloseHandle.restype = wt.BOOL
+user32.GetForegroundWindow.argtypes = []
+user32.GetForegroundWindow.restype = wt.HWND
+user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, POINTER(wt.DWORD)]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wt.HANDLE, wt.DWORD, wt.LPWSTR, POINTER(wt.DWORD)
+]
+kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -558,20 +739,24 @@ class RawListener(threading.Thread):
             self.ready.set()
             return
         rid = RAWINPUTDEVICE(1, 6, RIDEV_INPUTSINK, self.hwnd)
+        ctypes.set_last_error(0)
         self.ok = bool(
             user32.RegisterRawInputDevices(byref(rid), 1, sizeof(RAWINPUTDEVICE))
         )
-        log("RAW", f"keyboard register -> {self.ok} err={ctypes.get_last_error()}")
+        err = 0 if self.ok else ctypes.get_last_error()
+        log("RAW", f"keyboard register -> {self.ok} err={err}")
 
         consumer = RAWINPUTDEVICE(0x0C, 0x01, RIDEV_INPUTSINK, self.hwnd)
+        ctypes.set_last_error(0)
         consumer_ok = bool(
             user32.RegisterRawInputDevices(
                 byref(consumer), 1, sizeof(RAWINPUTDEVICE)
             )
         )
+        err = 0 if consumer_ok else ctypes.get_last_error()
         log(
             "RAW",
-            f"consumer register -> {consumer_ok} err={ctypes.get_last_error()}",
+            f"consumer register -> {consumer_ok} err={err}",
         )
         self.ready.set()
         if not self.ok:
@@ -799,11 +984,22 @@ class StickyMode:
 @dataclass
 class Config:
     remote_match: tuple[str, ...]
-    mappings: dict[int, KeyAction]
+    mappings: dict[int, Action]
     timeout: float = 5.0
     suppress_unmapped: bool = False
     ignore_repeat: bool = True
     log_keys: bool = True
+    default_action: Action | None = None
+    media_action: Action | None = None
+
+    def action_for(self, vk: int) -> Action | None:
+        """Explicit mapping first, then the media/default fallbacks."""
+        action = self.mappings.get(vk)
+        if action is not None:
+            return action
+        if vk in MEDIA_VKS and self.media_action is not None:
+            return self.media_action
+        return self.default_action
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -828,14 +1024,22 @@ class Config:
         raw_mappings = data.get("mappings")
         if not isinstance(raw_mappings, dict) or not raw_mappings:
             raise ConfigError("mappings must be a non-empty object")
-        mappings: dict[int, KeyAction] = {}
+        mappings: dict[int, Action] = {}
         for source, target in raw_mappings.items():
             if not isinstance(target, str):
                 raise ConfigError(f"mapping {source!r}: target must be a string")
             vk = parse_key(str(source))
             if vk in mappings:
                 raise ConfigError(f"duplicate source key: {source!r}")
-            mappings[vk] = parse_action(target)
+            mappings[vk] = parse_action(target, base_dir=path.parent)
+
+        def optional_action(key: str) -> Action | None:
+            value = data.get(key)
+            if value is None:
+                return None
+            if not isinstance(value, str):
+                raise ConfigError(f"{key} must be a string")
+            return parse_action(value, base_dir=path.parent)
 
         try:
             timeout = float(data.get("mode_timeout_sec", 5.0))
@@ -850,6 +1054,8 @@ class Config:
             suppress_unmapped=bool(data.get("suppress_unmapped", False)),
             ignore_repeat=bool(data.get("ignore_repeat", True)),
             log_keys=bool(data.get("log_keys", True)),
+            default_action=optional_action("default_action"),
+            media_action=optional_action("media_action"),
         )
 
 
@@ -857,15 +1063,63 @@ class Config:
 # Remap engine
 # ---------------------------------------------------------------------------
 
+def _parse_handler_action(text: str) -> Action:
+    """Parse a handler result without allowing recursive ``py:`` actions."""
+    if text.strip().lower().startswith("py:"):
+        raise ConfigError("a Python handler cannot return another py: action")
+    return parse_action(text)
+
+
+def coerce_handler_result(result: Any) -> list[Action]:
+    """Normalize what a Python handler returned into a list of actions.
+
+    Accepted: None/"" (block, send nothing), an action string, a KeyAction /
+    NoAction / SelfAction, or a list/tuple of those.  Nested py: actions are
+    rejected so a handler cannot recurse into another handler.
+    """
+    if result is None:
+        return []
+    if isinstance(result, str):
+        text = result.strip()
+        return [_parse_handler_action(text)] if text else []
+    if isinstance(result, (KeyAction, NoAction, SelfAction)):
+        return [result]
+    if isinstance(result, (list, tuple)):
+        actions: list[Action] = []
+        for item in result:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    actions.append(_parse_handler_action(text))
+            elif isinstance(item, (KeyAction, NoAction, SelfAction)):
+                actions.append(item)
+            else:
+                raise ConfigError(
+                    f"handler returned unsupported item {item!r}"
+                )
+        return actions
+    raise ConfigError(
+        f"handler returned unsupported type {type(result).__name__}"
+    )
+
+
 class RemapEngine:
-    def __init__(self, config: Config, sender: ActionSender) -> None:
+    def __init__(
+        self,
+        config: Config,
+        sender: ActionSender,
+        foreground_provider: Callable[[], WindowInfo] | None = None,
+    ) -> None:
         self.config = config
         self.sender = sender
         self.mode = StickyMode(config.remote_match, config.timeout)
         self.blocked_down: set[int] = set()
+        self.foreground_provider = foreground_provider or foreground_info
+        self.last_device = ""
 
     def on_raw(self, event: RawKey) -> None:
         if event.hdevice and event.extra != MAGIC:
+            self.last_device = event.name
             if self.config.log_keys:
                 log(
                     "RAW",
@@ -884,11 +1138,106 @@ class RemapEngine:
             self.mode.note_raw(event)
 
     def on_consumer(self, name: str, data: bytes) -> None:
+        if name:
+            self.last_device = name
         if self.config.log_keys:
             log("CONSUMER", f"data={data.hex(' ')} dev={name}")
         change = self.mode.note_consumer(name, data)
         if change:
             log("MODE", f"-> {change} (from consumer device)")
+
+    def _context(self, event: HookKey) -> KeyContext:
+        return KeyContext(
+            vk=event.vk,
+            name=key_name(event.vk),
+            scan=event.scan,
+            device=self.last_device,
+            remote=self.mode.is_remote(),
+            foreground=self.foreground_provider(),
+        )
+
+    def _call_python(
+        self, action: PythonAction, event: HookKey
+    ) -> list[Action] | None:
+        """Return actions, or None on handler failure (fail-open)."""
+        try:
+            ctx = self._context(event)
+            started = time.perf_counter()
+            raw_result = action.func(ctx)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            if elapsed_ms > 50:
+                log("PY", f"{action.label} slow: {elapsed_ms:.1f} ms")
+            return coerce_handler_result(raw_result)
+        except Exception as exc:
+            log(
+                "PY!",
+                f"{action.label} failed: {type(exc).__name__}: {exc}",
+            )
+            return None
+
+    def _apply_action(self, event: HookKey, action: Action) -> bool:
+        if isinstance(action, SelfAction):
+            if self.config.log_keys:
+                log("PASS", f"vk=0x{event.vk:02X} self")
+            return False
+
+        if isinstance(action, NoAction):
+            self.blocked_down.add(event.vk)
+            if self.config.log_keys:
+                log("BLOCK", f"vk=0x{event.vk:02X} -> none")
+            return True
+
+        if isinstance(action, PythonAction):
+            actions = self._call_python(action, event)
+            if actions is None:
+                # A broken handler must not make the keyboard unusable.
+                self.blocked_down.discard(event.vk)
+                if self.config.log_keys:
+                    log("PASS", f"vk=0x{event.vk:02X} handler failed, fail-open")
+                return False
+            if not actions:
+                actions = [NoAction()]
+            if any(isinstance(a, SelfAction) for a in actions):
+                if len(actions) != 1:
+                    log(
+                        "PY!",
+                        f"{action.label}: 'self' cannot be mixed with other actions",
+                    )
+                    self.blocked_down.discard(event.vk)
+                    return False
+                if self.config.log_keys:
+                    log("PASS", f"vk=0x{event.vk:02X} self (python)")
+                return False
+            if any(isinstance(a, PythonAction) for a in actions):
+                log("PY!", f"{action.label}: nested py: action is not allowed")
+                self.blocked_down.discard(event.vk)
+                return False
+            self.blocked_down.add(event.vk)
+            for item in actions:
+                if isinstance(item, NoAction):
+                    if self.config.log_keys:
+                        log("BLOCK", f"vk=0x{event.vk:02X} -> none (python)")
+                elif isinstance(item, KeyAction):
+                    log(
+                        "REMAP",
+                        f"vk=0x{event.vk:02X} -> {item.label} (python)",
+                    )
+                    self.sender.submit(item)
+                else:
+                    log("PY!", f"{action.label}: unsupported action {item!r}")
+            return True
+
+        if isinstance(action, KeyAction):
+            self.blocked_down.add(event.vk)
+            log(
+                "REMAP",
+                f"vk=0x{event.vk:02X} -> {action.label} (swallow down)",
+            )
+            self.sender.submit(action)
+            return True
+
+        log("PY!", f"unsupported action type {type(action).__name__}")
+        return False
 
     def on_key(self, event: HookKey) -> bool:
         # Our own synthesized input must never be remapped again.
@@ -904,17 +1253,14 @@ class RemapEngine:
                 # Mode timed out; discard stale key-down bookkeeping.
                 self.blocked_down.clear()
             if self.mode.is_remote():
-                action = self.config.mappings.get(event.vk)
+                action = self.config.action_for(event.vk)
                 if action is not None:
-                    if self.config.ignore_repeat and event.vk in self.blocked_down:
+                    if (
+                        self.config.ignore_repeat
+                        and event.vk in self.blocked_down
+                    ):
                         return True
-                    self.blocked_down.add(event.vk)
-                    log(
-                        "REMAP",
-                        f"vk=0x{event.vk:02X} -> {action.label} (swallow down)",
-                    )
-                    self.sender.submit(action)
-                    return True
+                    return self._apply_action(event, action)
                 if self.config.suppress_unmapped:
                     self.blocked_down.add(event.vk)
                     if self.config.log_keys:
@@ -1046,6 +1392,10 @@ def main() -> int:
         return 3
 
     log("MAIN", f"remote match: {', '.join(config.remote_match)}")
+    if config.default_action is not None:
+        log("MAIN", f"default action -> {config.default_action.label}")
+    if config.media_action is not None:
+        log("MAIN", f"media action   -> {config.media_action.label}")
     for vk, action in sorted(config.mappings.items()):
         log("MAIN", f"map 0x{vk:02X} -> {action.label}")
     log("MAIN", "press a remote key once to enter remote mode")
@@ -1083,4 +1433,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Let a handler module do ``from keyboard_remapper import KeyContext`` even
+    # when this file is launched as a script (module name __main__).
+    sys.modules.setdefault("keyboard_remapper", sys.modules[__name__])
     raise SystemExit(main())

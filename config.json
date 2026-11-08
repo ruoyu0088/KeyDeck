@@ -28,7 +28,8 @@
     "appkey": "self"
   },
   "consumer_mappings": {
-    "ok": "enter"
+    "ok": "enter",
+    "voice": "win+h"
   },
   "suppress_unmapped": false,
   "ignore_repeat": true,

@@ -222,13 +222,17 @@ def key_name(vk: int) -> str:
 
 
 # Consumer-control usages are not virtual-key codes.  K2's OK button is HID
-# consumer usage 0x41 ("Menu Pick"); Windows does not turn it into a keyboard
-# VK, so it must be mapped from the HID report instead.
+# consumer usage 0x41 ("Menu Pick") and its Voice button is 0xCF ("Voice
+# Command"); Windows does not turn them into keyboard VKs, so they must be
+# mapped from the HID report instead.
 CONSUMER_NAMES: dict[str, int] = {
     "ok": 0x41,
     "menu_pick": 0x41,
     "menupick": 0x41,
     "select": 0x41,
+    "voice": 0xCF,
+    "voice_command": 0xCF,
+    "voicecommand": 0xCF,
 }
 
 
@@ -263,7 +267,7 @@ def consumer_usage(data: bytes) -> int:
 
 
 def consumer_usage_name(usage: int) -> str:
-    return "ok" if usage == 0x41 else f"0x{usage:04X}"
+    return {0x41: "ok", 0xCF: "voice"}.get(usage, f"0x{usage:04X}")
 
 
 class ConfigError(ValueError):

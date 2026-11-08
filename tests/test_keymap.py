@@ -415,6 +415,32 @@ class PythonHandlerTests(unittest.TestCase):
         engine.on_consumer(K2, bytes.fromhex("03 41 00"))
         self.assertEqual([a.label for a in sender.actions], ["enter", "enter"])
 
+    def test_consumer_voice_mapping(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        for name in ("config.json", "config.python.json", "config.allkeys.json"):
+            cfg = Config.load(project / name)
+            action = cfg.action_for_consumer(0xCF)
+            self.assertIsInstance(action, KeyAction)
+            self.assertEqual(action.label, "win+h")  # type: ignore[union-attr]
+
+        cfg = Config.load(project / "config.allkeys.json")
+        sender = FakeSender()
+        engine = RemapEngine(cfg, sender)  # type: ignore[arg-type]
+        self.assertEqual(consumer_usage(bytes.fromhex("03 cf 00")), 0xCF)
+
+        # A K1 consumer report with the same usage must not fire.
+        engine.on_consumer(K1, bytes.fromhex("03 cf 00"))
+        self.assertEqual(sender.actions, [])
+
+        # One Voice press sends one Win+H; repeat/held and release behave like OK.
+        engine.on_consumer(K2, bytes.fromhex("03 cf 00"))
+        self.assertEqual([a.label for a in sender.actions], ["win+h"])
+        engine.on_consumer(K2, bytes.fromhex("03 cf 00"))
+        self.assertEqual([a.label for a in sender.actions], ["win+h"])
+        engine.on_consumer(K2, bytes.fromhex("03 00 00"))
+        engine.on_consumer(K2, bytes.fromhex("03 cf 00"))
+        self.assertEqual([a.label for a in sender.actions], ["win+h", "win+h"])
+
     def test_actual_smart_handler(self) -> None:
         project = Path(__file__).resolve().parents[1]
         cfg = Config.load(project / "config.python.json")

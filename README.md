@@ -17,7 +17,7 @@ on K1 stay normal.
   `self` (send itself); media keys are silent except the explicit
   `media_play_pause: win+h` mapping and the DeepSeek-window rules for
   `media_next` / `volume_up`; `consumer_mappings` maps the K2 OK button to
-  `Enter`.
+  `Enter` and the Voice button to `Win+H`.
 - `config.python.json` — routes every remote key through `handlers.smart`, so
   the foreground window decides the output; media keys stay silent.
 - `handlers.py` — window-aware Python handler example.
@@ -30,7 +30,7 @@ on K1 stay normal.
 - `config.media.json` — example config for remapping K2 media keys.
 - `run_remapper_media.bat` — launcher using `config.media.json`.
 - `tests/test_keymap.py` — parser, config, sticky-mode, and Python-handler unit
-  tests (no hardware); currently 26 tests.
+  tests (no hardware); currently 27 tests.
 
 No driver, no third-party Python package, no GUI.
 
@@ -163,26 +163,29 @@ the window title contains `DeepSeek -` or `- DeepSeek`:
 Everywhere else — and for every other media key — the handler returns `none`,
 so the key is swallowed and nothing is sent.
 
-### Consumer-only buttons (OK)
+### Consumer-only buttons (OK / Voice)
 
 Some remote buttons are HID **consumer-control** usages and never become a
-keyboard VK. K2's OK button reports:
+keyboard VK. K2 reports:
 
-```text
-CONSUMER data=03 41 00
-```
+| Button | Report | Usage | Default |
+|---|---|---|---|
+| OK | `CONSUMER data=03 41 00` | `0x41` (`Menu Pick`) | `Enter` |
+| Voice | `CONSUMER data=03 cf 00` | `0xCF` (`Voice Command`) | `Win+H` |
 
-That is consumer usage `0x41` (`Menu Pick`). Because there is no VK, it cannot
-go in `mappings`; use a separate `consumer_mappings` section instead:
+Because there is no VK, they cannot go in `mappings`; use a separate
+`consumer_mappings` section instead:
 
 ```json
 "consumer_mappings": {
-  "ok": "enter"
+  "ok": "enter",
+  "voice": "win+h"
 }
 ```
 
-`ok`, `menu_pick`, `menupick`, and `select` all mean usage `0x41`; raw numbers
-such as `"0x41"` are accepted too. The action uses the same grammar as a normal
+`ok`, `menu_pick`, `menupick`, and `select` all mean usage `0x41`; `voice`,
+`voice_command`, and `voicecommand` mean `0xCF`; raw numbers such as `"0x41"`
+or `"0xcf"` are accepted too. The action uses the same grammar as a normal
 mapping (`enter`, `ctrl+enter`, `none`, or `py:handlers.func`). One action is
 sent per press; the all-zero release report re-arms the button.
 

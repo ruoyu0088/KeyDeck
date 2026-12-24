@@ -3,10 +3,14 @@ main-keyboard debouncer, G20S remote remapper, key capture, and recent window tr
 
 from __future__ import annotations
 
+import json
 import queue
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from .debouncer import DebouncerEngine
@@ -28,10 +32,10 @@ from .remapper import CompiledProfile, RemapEngine
 from .toml_config import RemapperProfile
 from .win32_input import (
     ActionSender,
+    KeyboardHook,
     MAGIC,
     MouseHook,
     RawDeviceInfo,
-    UnifiedInputThread,
     extract_vid_pid,
     foreground_info,
     is_admin,
@@ -95,8 +99,11 @@ class KeyboardEngine:
             on_log=self._emit_log,
         )
 
-        self.input_thread: UnifiedInputThread | None = None
+        self.hook: KeyboardHook | None = None
         self.mouse_hook: MouseHook | None = None
+        self._raw_proc: subprocess.Popen[str] | None = None
+        self._raw_reader: threading.Thread | None = None
+        self._raw_ready = threading.Event()
         self.running = False
         self.admin = is_admin()
         self.raw_ok = False
@@ -127,19 +134,14 @@ class KeyboardEngine:
 
         self.own_pid = os.getpid()
         self.sender.start()
-        self.input_thread = UnifiedInputThread(
-            on_hook_key=self._on_hook_key,
-            on_raw_key=self._on_raw_key,
-            on_raw_consumer=self._on_raw_consumer,
-            on_log=self._emit_log,
-        )
-        self.input_thread.start()
+        self.hook = KeyboardHook(self._on_hook_key, on_log=self._emit_log)
+        self.hook.start()
+        self._start_raw_worker()
         if self._enable_ime_thread:
             self.ime_indicator.start()
-        self.input_thread.ready.wait(2.0)
-        self.raw_ok = bool(self.input_thread.raw_ok)
-        self.consumer_ok = bool(self.input_thread.consumer_ok)
-        self.hook_ok = bool(self.input_thread.hook_ok)
+        self.hook.ready.wait(2.0)
+        self._raw_ready.wait(2.0)
+        self.hook_ok = bool(self.hook.ok)
         self.running = True
         self._sync_mouse_hook(foreground_info())
         if not self.admin:
@@ -149,16 +151,82 @@ class KeyboardEngine:
                 "当前为标准权限运行；管理员权限窗口（如任务管理器）会绕过低级钩子。",
             )
 
+    def _start_raw_worker(self) -> None:
+        self._raw_ready.clear()
+        worker_script = Path(__file__).with_name("raw_worker.py")
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(worker_script)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                creationflags=creation_flags,
+            )
+        except Exception as exc:
+            self._emit_log("err", "RAW!", f"启动 Raw Input 独立进程失败: {exc!r}")
+            self._raw_ready.set()
+            return
+        self._raw_proc = proc
+
+        def _reader() -> None:
+            assert proc.stdout is not None
+            try:
+                for line in proc.stdout:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        msg = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    t = msg.get("t")
+                    if t == "ready":
+                        self.raw_ok = bool(msg.get("raw_ok"))
+                        self.consumer_ok = bool(msg.get("consumer_ok"))
+                        self._emit_log("ok" if self.raw_ok else "err", "RAW", f"独立进程 Raw Input 注册 -> {self.raw_ok}")
+                        self._emit_log("ok" if self.consumer_ok else "warn", "RAW", f"独立进程 Consumer HID 注册 -> {self.consumer_ok}")
+                        self._raw_ready.set()
+                    elif t == "k":
+                        self._on_raw_key(
+                            RawKey(
+                                vk=int(msg["vk"]),
+                                scan=int(msg["scan"]),
+                                down=bool(msg["down"]),
+                                hdevice=int(msg["h"]),
+                                name=str(msg["dev"]),
+                                extra=int(msg["ex"]),
+                            )
+                        )
+                    elif t == "c":
+                        self._on_raw_consumer(str(msg["dev"]), bytes.fromhex(str(msg["hex"])))
+            finally:
+                self._raw_ready.set()
+
+        self._raw_reader = threading.Thread(target=_reader, name="raw-pipe", daemon=True)
+        self._raw_reader.start()
+
     def stop(self) -> None:
         if not self.running:
             return
         self.running = False
-        if self.input_thread is not None:
-            self.input_thread.stop()
-            self.input_thread = None
+        if self.hook is not None:
+            self.hook.stop()
+            self.hook = None
         if self.mouse_hook is not None:
             self.mouse_hook.stop()
             self.mouse_hook = None
+        if self._raw_proc is not None:
+            try:
+                if self._raw_proc.stdin:
+                    self._raw_proc.stdin.close()
+                self._raw_proc.terminate()
+                self._raw_proc.wait(timeout=1.0)
+            except Exception:
+                pass
+            self._raw_proc = None
         self.ime_indicator.stop()
         self.sender.stop()
 

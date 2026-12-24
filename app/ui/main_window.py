@@ -60,12 +60,14 @@ class KeyboardStudioApp(DesktopApp):
         self._start_in_tray = start_in_tray
         self._tray_deferred_done = False
 
+        icon_png = Path(__file__).resolve().parents[2] / "assets" / "keyboard.png"
         super().__init__(
             app_id=APP_ID,
             title=APP_TITLE,
             window_title=APP_TITLE,
             size=(1240, 790),
             min_size=(940, 620),
+            icon_path=str(icon_png) if icon_png.exists() else "",
             default_theme=initial_theme or "dark",
             settings_path=default_settings_path("KeyboardStudio"),
             single_instance=single_instance,

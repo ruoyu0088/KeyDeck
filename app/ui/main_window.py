@@ -69,6 +69,8 @@ class KeyboardStudioApp(DesktopApp):
         self.enhancements_cfg: EnhancementsConfig = load_enhancements_toml(self.enhancements_toml_path)
         self._start_in_tray = start_in_tray
         self._tray_deferred_done = False
+        self._want_listener = start_listener
+        self._startup_frame = 0
 
         icon_png = Path(__file__).resolve().parents[2] / "assets" / "keyboard.png"
         super().__init__(
@@ -96,8 +98,6 @@ class KeyboardStudioApp(DesktopApp):
             debouncer_enabled=self.app_cfg.debouncer_enabled,
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
         )
-        if start_listener:
-            self.engine.start()
 
         # Widgets
         self.console = LogConsole(
@@ -455,6 +455,10 @@ class KeyboardStudioApp(DesktopApp):
         ]
 
     def on_pre_new_frame(self) -> None:
+        self._startup_frame += 1
+        if self._want_listener and not self.engine.running and self._startup_frame >= 2:
+            self.engine.start()
+
         self._btn_remap.variant = "accent" if self.engine.remapper.enabled else "default"
         self._btn_deb.variant = "accent" if self.engine.debouncer.suppress_enabled else "default"
         if self._start_in_tray and not self._tray_deferred_done:

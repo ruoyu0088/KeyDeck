@@ -268,8 +268,10 @@ class MainKeyboardEnhancer:
                     self._j_down = False
                     self._j_used = False
                     if not was_used and elapsed_ms < cfg.j_tap_ms:
-                        ch = "J" if self._shift_down() else "j"
-                        self.sender.submit_text(ch)
+                        shift = self._shift_down()
+                        ch = "J" if shift else "j"
+                        # Use VK keystroke (with hardware scan code) so Chinese/Japanese IME receives it
+                        self.sender.submit(KeyAction(VK_J, (VK_LSHIFT,) if shift else (), ch))
                         self._append_hotstring_char(ch)
                     return True
             elif self._j_down:
@@ -418,7 +420,9 @@ class MainKeyboardEnhancer:
         elif vk == 0x71:  # F2
             self.sender.submit(KeyAction(0x71, (VK_LCONTROL, VK_LMENU), "ctrl+alt+f2"))
         elif vk in _J_PASSTHROUGH_LETTERS:
-            self.sender.submit_text(_J_PASSTHROUGH_LETTERS[vk])
+            # Send as real VK keystrokes so Chinese IME composition (e.g. jia/jiu/ju) works
+            self.sender.submit(KeyAction(VK_J, (), "j"))
+            self.sender.submit(KeyAction(vk, (), chr(vk).lower()))
         else:
             return False
 

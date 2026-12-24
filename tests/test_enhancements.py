@@ -104,12 +104,12 @@ class MainKeyboardEnhancerTests(unittest.TestCase):
 
     def test_j_tap_and_hold_macros(self) -> None:
         _, sender, _, toggled, _, enh = self._make()
-        # Tap j -> emits 'j'
+        # Tap j -> emits VK 'j' (works with Chinese/Japanese IME)
         self.assertTrue(enh.on_hook_key(hk(ord("J"), True), is_remote=False, now=1.0))
         self.assertTrue(enh.on_hook_key(hk(ord("J"), False), is_remote=False, now=1.08))
-        self.assertEqual(sender.events, [("text", "j")])
+        self.assertEqual(sender.events, [("chord", "j")])
 
-        # Hold j + r -> (){left}, j + 1 -> layout 0804, j + a -> 'ja'
+        # Hold j + r -> (){left}, j + 1 -> layout 0804, j + a -> VK 'j' then VK 'a'
         sender.events.clear()
         enh.on_hook_key(hk(ord("J"), True), is_remote=False, now=2.0)
         enh.on_hook_key(hk(ord("R"), True), is_remote=False, now=2.05)
@@ -117,7 +117,8 @@ class MainKeyboardEnhancerTests(unittest.TestCase):
         enh.on_hook_key(hk(ord("A"), True), is_remote=False, now=2.10)
         enh.on_hook_key(hk(ord("J"), False), is_remote=False, now=2.15)
         self.assertIn(("rich", "(){left}"), sender.events)
-        self.assertIn(("text", "ja"), sender.events)
+        self.assertIn(("chord", "j"), sender.events)
+        self.assertIn(("chord", "a"), sender.events)
         self.assertEqual(toggled["layouts"], ["0804"])
 
     def test_hotstrings_expansion(self) -> None:

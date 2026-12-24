@@ -31,9 +31,17 @@ HWND_MESSAGE = -3
 RIM_TYPEKEYBOARD = 1
 RIM_TYPEHID = 2
 RIDI_DEVICENAME = 0x20000007
+KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 KEYEVENTF_SCANCODE = 0x0008
+
+_EXTENDED_VKS = frozenset({
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,  # PgUp..Down
+    0x2D, 0x2E,                                      # Ins, Del
+    0x5B, 0x5C, 0x5D,                                # LWin, RWin, Apps
+    0x6F, 0xA3, 0xA5,                                # NumpadDiv, RCtrl, RAlt
+})
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 MOUSEEVENTF_LEFTDOWN = 0x0002
@@ -188,6 +196,8 @@ user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
 user32.UnhookWindowsHookEx.restype = wt.BOOL
 user32.SendInput.argtypes = [wt.UINT, POINTER(INPUT), ctypes.c_int]
 user32.SendInput.restype = wt.UINT
+user32.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+user32.MapVirtualKeyW.restype = wt.UINT
 user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
 user32.GetAsyncKeyState.restype = wt.SHORT
 kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
@@ -493,12 +503,16 @@ class KeyboardHook(threading.Thread):
 
 
 def _key_input(vk: int, up: bool) -> INPUT:
+    flags = KEYEVENTF_KEYUP if up else 0
+    if vk in _EXTENDED_VKS:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    scan = int(user32.MapVirtualKeyW(vk, 0))
     item = INPUT()
     item.type = INPUT_KEYBOARD
     item.ki = KEYBDINPUT(
         wVk=vk,
-        wScan=0,
-        dwFlags=KEYEVENTF_KEYUP if up else 0,
+        wScan=scan,
+        dwFlags=flags,
         time=0,
         dwExtraInfo=MAGIC,
     )

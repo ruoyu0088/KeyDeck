@@ -1,0 +1,149 @@
+"""Unit tests for main-keyboard enhancements, hotstrings, and enhancements TOML config."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.core.enhancements_config import (  # noqa: E402
+    EnhancementsConfig,
+    load_enhancements_toml,
+    save_enhancements_toml,
+)
+from app.core.keymap import HookKey, KeyAction, WindowInfo  # noqa: E402
+from app.core.main_kb_enhancer import LLKHF_EXTENDED, MainKeyboardEnhancer  # noqa: E402
+
+
+class RecordingSender:
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+
+    def submit(self, action: KeyAction) -> None:
+        self.events.append(("chord", action.label))
+
+    def submit_text(self, text: str) -> None:
+        self.events.append(("text", text))
+
+    def submit_rich(self, template: str) -> None:
+        self.events.append(("rich", template))
+
+    def submit_backspaces(self, count: int) -> None:
+        self.events.append(("bs", count))
+
+    def submit_scancode(self, scan: int, mods: tuple[int, ...] = ()) -> None:
+        self.events.append(("scan", scan, mods))
+
+    def submit_sleep_ms(self, ms: int) -> None:
+        self.events.append(("sleep", ms))
+
+    def submit_mouse_dblclick(self) -> None:
+        self.events.append(("dblclick",))
+
+    def submit_fn(self, fn) -> None:
+        fn()
+        self.events.append(("fn",))
+
+
+def hk(vk: int, down: bool, *, ext: bool = False, scan: int = 0) -> HookKey:
+    return HookKey(vk=vk, scan=scan, flags=LLKHF_EXTENDED if ext else 0, down=down, extra=0)
+
+
+class EnhancementsConfigTests(unittest.TestCase):
+    def test_toml_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "enhancements.toml"
+            cfg = EnhancementsConfig()
+            self.assertFalse(cfg.japanese_layout_enabled)  # Default OFF
+            cfg.j_macro_enabled = False
+            cfg.ime.transparency = 180
+            save_enhancements_toml(cfg, p)
+            loaded = load_enhancements_toml(p)
+            self.assertFalse(loaded.j_macro_enabled)
+            self.assertFalse(loaded.japanese_layout_enabled)
+            self.assertEqual(loaded.ime.transparency, 180)
+            self.assertEqual(len(loaded.hotstrings), len(cfg.hotstrings))
+
+
+class MainKeyboardEnhancerTests(unittest.TestCase):
+    def _make(self, fg: WindowInfo | None = None):
+        cfg = EnhancementsConfig()
+        sender = RecordingSender()
+        held: set[int] = set()
+        toggled = {"ime": 0, "layouts": []}
+        win_box = {"fg": fg or WindowInfo(1, "Editor", "Win", 1, "notepad.exe")}
+        enh = MainKeyboardEnhancer(
+            cfg,
+            sender,
+            foreground_provider=lambda: win_box["fg"],
+            vk_down_provider=lambda vk: vk in held,
+            layout_getter=lambda: 0x0409,
+            layout_switcher=lambda lid: toggled["layouts"].append(lid) or True,
+            on_toggle_ime_indicator=lambda: toggled.__setitem__("ime", toggled["ime"] + 1),
+        )
+        return cfg, sender, held, toggled, win_box, enh
+
+    def test_f13_layer_and_short_tap(self) -> None:
+        _, sender, _, toggled, _, enh = self._make()
+        # F13 + i -> up
+        self.assertTrue(enh.on_hook_key(hk(0x7C, True), is_remote=False, now=1.0))
+        self.assertTrue(enh.on_hook_key(hk(ord("I"), True), is_remote=False, now=1.05))
+        self.assertTrue(enh.on_hook_key(hk(ord("I"), False), is_remote=False, now=1.08))
+        self.assertTrue(enh.on_hook_key(hk(0x7C, False), is_remote=False, now=1.10))
+        self.assertEqual(sender.events, [("chord", "up")])
+        self.assertEqual(toggled["ime"], 0)
+
+        # Standalone F13 short tap -> toggle IME
+        self.assertTrue(enh.on_hook_key(hk(0x7C, True), is_remote=False, now=2.0))
+        self.assertTrue(enh.on_hook_key(hk(0x7C, False), is_remote=False, now=2.1))
+        self.assertEqual(toggled["ime"], 1)
+
+    def test_j_tap_and_hold_macros(self) -> None:
+        _, sender, _, toggled, _, enh = self._make()
+        # Tap j -> emits 'j'
+        self.assertTrue(enh.on_hook_key(hk(ord("J"), True), is_remote=False, now=1.0))
+        self.assertTrue(enh.on_hook_key(hk(ord("J"), False), is_remote=False, now=1.08))
+        self.assertEqual(sender.events, [("text", "j")])
+
+        # Hold j + r -> (){left}, j + 1 -> layout 0804, j + a -> 'ja'
+        sender.events.clear()
+        enh.on_hook_key(hk(ord("J"), True), is_remote=False, now=2.0)
+        enh.on_hook_key(hk(ord("R"), True), is_remote=False, now=2.05)
+        enh.on_hook_key(hk(ord("1"), True), is_remote=False, now=2.08)
+        enh.on_hook_key(hk(ord("A"), True), is_remote=False, now=2.10)
+        enh.on_hook_key(hk(ord("J"), False), is_remote=False, now=2.15)
+        self.assertIn(("rich", "(){left}"), sender.events)
+        self.assertIn(("text", "ja"), sender.events)
+        self.assertEqual(toggled["layouts"], ["0804"])
+
+    def test_hotstrings_expansion(self) -> None:
+        _, sender, _, _, _, enh = self._make()
+        # Type ";pl" + Space
+        for vk in (0xBA, ord("P"), ord("L")):
+            self.assertFalse(enh.on_hook_key(hk(vk, True), is_remote=False))
+            self.assertFalse(enh.on_hook_key(hk(vk, False), is_remote=False))
+        self.assertTrue(enh.on_hook_key(hk(0x20, True), is_remote=False))
+        self.assertEqual(sender.events, [("bs", 3), ("rich", "import polars as pl")])
+
+    def test_vscode_mbutton_and_japanese_layout_toggle(self) -> None:
+        cfg, sender, held, _, win_box, enh = self._make(WindowInfo(1, "app.py - VS Code", "Win", 1, "Code.exe"))
+        self.assertTrue(enh.on_mouse_mbutton(True))
+        self.assertEqual(sender.events, [("dblclick",), ("chord", "ctrl+shift+f"), ("chord", "enter")])
+
+        # Japanese layout OFF by default: Shift+2 passes through
+        sender.events.clear()
+        held.add(0xA0)
+        self.assertFalse(enh.on_hook_key(hk(ord("2"), True), is_remote=False))
+
+        # Turn ON Japanese layout: Shift+2 -> '@'
+        cfg.japanese_layout_enabled = True
+        self.assertTrue(enh.on_hook_key(hk(ord("2"), True), is_remote=False))
+        self.assertEqual(sender.events, [("text", "@")])
+
+
+if __name__ == "__main__":
+    unittest.main()

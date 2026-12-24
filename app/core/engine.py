@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .debouncer import DebouncerEngine
+from .enhancements_config import EnhancementsConfig
+from .ime_indicator import ImeIndicatorThread, get_cur_layout, switch_to_layout
 from .keymap import (
     HookKey,
     MEDIA_VKS,
@@ -21,12 +23,14 @@ from .keymap import (
     format_combo,
     key_name,
 )
+from .main_kb_enhancer import MainKeyboardEnhancer
 from .remapper import CompiledProfile, RemapEngine
 from .toml_config import RemapperProfile
 from .win32_input import (
     ActionSender,
     KeyboardHook,
     MAGIC,
+    MouseHook,
     RawDeviceInfo,
     RawListener,
     extract_vid_pid,
@@ -51,6 +55,7 @@ class KeyboardEngine:
     def __init__(
         self,
         profile: RemapperProfile,
+        enhancements: EnhancementsConfig | None = None,
         *,
         remapper_enabled: bool = True,
         debouncer_enabled: bool = True,
@@ -59,6 +64,7 @@ class KeyboardEngine:
         self.events: queue.Queue[EngineEvent] = queue.Queue()
         self.sender = ActionSender(on_log=self._emit_log)
         compiled = CompiledProfile.compile(profile)
+        self.enhancements_cfg = enhancements or EnhancementsConfig()
 
         self.remapper = RemapEngine(
             compiled,
@@ -75,8 +81,21 @@ class KeyboardEngine:
             on_chatter=self._on_chatter,
         )
 
+        self.ime_indicator = ImeIndicatorThread(self.enhancements_cfg.ime)
+        self.enhancer = MainKeyboardEnhancer(
+            self.enhancements_cfg,
+            self.sender,
+            foreground_provider=foreground_info,
+            vk_down_provider=is_vk_down,
+            layout_getter=get_cur_layout,
+            layout_switcher=switch_to_layout,
+            on_toggle_ime_indicator=self.toggle_ime_indicator_visibility,
+            on_log=self._emit_log,
+        )
+
         self.raw_listener: RawListener | None = None
         self.hook: KeyboardHook | None = None
+        self.mouse_hook: MouseHook | None = None
         self.running = False
         self.admin = is_admin()
         self.raw_ok = False
@@ -113,10 +132,14 @@ class KeyboardEngine:
             on_log=self._emit_log,
         )
         self.hook = KeyboardHook(self._on_hook_key, on_log=self._emit_log)
+        self.mouse_hook = MouseHook(self.enhancer.on_mouse_mbutton, on_log=self._emit_log)
         self.raw_listener.start()
         self.raw_listener.ready.wait(3.0)
         self.hook.start()
         self.hook.ready.wait(3.0)
+        self.mouse_hook.start()
+        self.mouse_hook.ready.wait(2.0)
+        self.ime_indicator.start()
         self.raw_ok = bool(self.raw_listener.ok)
         self.consumer_ok = bool(self.raw_listener.consumer_ok)
         self.hook_ok = bool(self.hook.ok)
@@ -135,10 +158,22 @@ class KeyboardEngine:
         if self.hook is not None:
             self.hook.stop()
             self.hook = None
+        if self.mouse_hook is not None:
+            self.mouse_hook.stop()
+            self.mouse_hook = None
         if self.raw_listener is not None:
             self.raw_listener.stop()
             self.raw_listener = None
+        self.ime_indicator.stop()
         self.sender.stop()
+
+    def apply_enhancements(self, cfg: EnhancementsConfig) -> None:
+        self.enhancements_cfg = cfg
+        self.enhancer.update_config(cfg)
+        self.ime_indicator.update_config(cfg.ime)
+
+    def toggle_ime_indicator_visibility(self) -> None:
+        self.ime_indicator.toggle_manual_hidden()
 
     def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
         compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)
@@ -271,7 +306,11 @@ class KeyboardEngine:
         if self.debouncer.on_hook_key(event, is_remote=is_remote):
             return True
 
-        # Stage 2: Device-aware remapper
+        # Stage 2: Main-keyboard enhancer (F13/NumpadEnter/j layers, app hotkeys, JIS, hotstrings)
+        if self.enhancer.on_hook_key(event, is_remote=is_remote):
+            return True
+
+        # Stage 3: Device-aware remapper
         return self.remapper.on_key(event)
 
     # ---------------- UI frame polling ----------------

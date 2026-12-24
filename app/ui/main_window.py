@@ -24,6 +24,11 @@ from imgui_kit import (
 )
 
 from ..core.engine import KeyboardEngine
+from ..core.enhancements_config import (
+    EnhancementsConfig,
+    load_enhancements_toml,
+    save_enhancements_toml,
+)
 from ..core.keymap import ConfigError
 from ..core.toml_config import (
     AppConfig,
@@ -36,6 +41,9 @@ from ..core.toml_config import (
     save_profile_toml,
 )
 from .tab_devices import DevicesAndMonitorTab
+from .tab_enhancer import MainKbEnhancerTab
+from .tab_hotstrings import HotstringsTab
+from .tab_ime import ImeIndicatorTab
 from .tab_remote import RemoteConfigTab
 from .tab_tester import MainKeyboardTesterTab
 
@@ -56,7 +64,9 @@ class KeyboardStudioApp(DesktopApp):
         self.configs_dir = (configs_dir or (Path(__file__).resolve().parents[2] / "configs")).resolve()
         self.configs_dir.mkdir(parents=True, exist_ok=True)
         self.app_toml_path = self.configs_dir / "app.toml"
+        self.enhancements_toml_path = self.configs_dir / "enhancements.toml"
         self.app_cfg: AppConfig = load_app_config(self.app_toml_path)
+        self.enhancements_cfg: EnhancementsConfig = load_enhancements_toml(self.enhancements_toml_path)
         self._start_in_tray = start_in_tray
         self._tray_deferred_done = False
 
@@ -81,6 +91,7 @@ class KeyboardStudioApp(DesktopApp):
         self.profile: RemapperProfile = self._load_initial_profile()
         self.engine = KeyboardEngine(
             self.profile,
+            self.enhancements_cfg,
             remapper_enabled=self.app_cfg.remapper_enabled,
             debouncer_enabled=self.app_cfg.debouncer_enabled,
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
@@ -121,13 +132,31 @@ class KeyboardStudioApp(DesktopApp):
             on_apply_raw_toml=self._apply_raw_toml_profile,
             toast=self._toast_proxy,
         )
+        self.tab_enhancer = MainKbEnhancerTab(
+            get_config=lambda: self.enhancements_cfg,
+            on_changed=self._save_and_apply_enhancements,
+        )
+        self.tab_hotstrings = HotstringsTab(
+            get_config=lambda: self.enhancements_cfg,
+            on_changed=self._save_and_apply_enhancements,
+            toast=self._toast_proxy,
+        )
+        self.tab_ime = ImeIndicatorTab(
+            get_config=lambda: self.enhancements_cfg,
+            is_manual_hidden=lambda: self.engine.ime_indicator.manual_hidden,
+            on_toggle_manual_hidden=self._toggle_ime_manual_hidden,
+            on_changed=self._save_and_apply_enhancements,
+        )
 
         self.tabs = TabControl(
             "##main_tabs",
             [
-                TabItem("remote", "遥控器配置", lambda: self.tab_remote.render(self.theme, self.fonts)),
+                TabItem("remote", "遥控器", lambda: self.tab_remote.render(self.theme, self.fonts)),
                 TabItem("tester", "主键盘防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
-                TabItem("devices", "设备与监视", lambda: self.tab_devices.render(self.theme)),
+                TabItem("enhancer", "主键盘增强", lambda: self.tab_enhancer.render(self.theme)),
+                TabItem("hotstrings", "文本展开", lambda: self.tab_hotstrings.render(self.theme)),
+                TabItem("ime", "输入法指示", lambda: self.tab_ime.render(self.theme, self.fonts)),
+                TabItem("devices", "设备监视", lambda: self.tab_devices.render(self.theme)),
             ],
             active_key="remote",
         )
@@ -185,6 +214,8 @@ class KeyboardStudioApp(DesktopApp):
                 CommandItem("reset_local", "重置为主键盘 (Local) 模式", self._reset_local, category="遥控器"),
                 CommandItem("toggle_remap", "切换遥控器映射开关", self._toggle_remapper, category="遥控器"),
                 CommandItem("toggle_deb", "切换主键盘双击拦截开关", self._toggle_debouncer, category="主键盘"),
+                CommandItem("toggle_j", "切换 j 键双角色宏层", self._toggle_j_macro, category="主键盘"),
+                CommandItem("toggle_ime", "显示 / 隐藏输入法悬浮指示器", self._toggle_ime_manual_hidden, category="输入法"),
                 CommandItem("reset_tester", "重置主键盘按键统计", self.engine.debouncer.reset, category="主键盘"),
                 CommandItem("view_toml", "查看 / 编辑当前方案 TOML 源码", self.tab_devices.open_toml_viewer, category="配置"),
                 CommandItem("toggle_log", "展开 / 折叠运行日志", self.split.toggle_collapsed, category="视图"),
@@ -199,7 +230,7 @@ class KeyboardStudioApp(DesktopApp):
     def _list_profile_files(self) -> list[Path]:
         files = sorted(
             p for p in self.configs_dir.glob("*.toml")
-            if p.name.lower() != "app.toml"
+            if p.name.lower() not in ("app.toml", "enhancements.toml")
         )
         if not files:
             default_path = self.configs_dir / "default.toml"
@@ -338,6 +369,22 @@ class KeyboardStudioApp(DesktopApp):
         self.tab_remote.sync_after_profile_change()
 
     # ---------------- Quick toggles & status ----------------
+    def _save_and_apply_enhancements(self, message: str = "") -> None:
+        save_enhancements_toml(self.enhancements_cfg, self.enhancements_toml_path)
+        self.engine.apply_enhancements(self.enhancements_cfg)
+        if message:
+            self.toast(message, "ok")
+
+    def _toggle_j_macro(self) -> None:
+        self.enhancements_cfg.j_macro_enabled = not self.enhancements_cfg.j_macro_enabled
+        self._save_and_apply_enhancements(
+            f"j 键宏层已{'开启' if self.enhancements_cfg.j_macro_enabled else '关闭'}"
+        )
+
+    def _toggle_ime_manual_hidden(self) -> None:
+        hidden = self.engine.ime_indicator.toggle_manual_hidden()
+        self.toast("输入法指示器已临时隐藏" if hidden else "输入法指示器已恢复显示", "info")
+
     def _toggle_remapper(self) -> None:
         new_state = not self.engine.remapper.enabled
         self.engine.set_remapper_enabled(new_state)
@@ -392,9 +439,12 @@ class KeyboardStudioApp(DesktopApp):
     def on_tray_menu_items(self) -> list[tuple[str, object]]:
         remap_lbl = "暂停遥控器映射" if self.engine.remapper.enabled else "启用遥控器映射"
         deb_lbl = "暂停主键盘防抖" if self.engine.debouncer.suppress_enabled else "启用主键盘防抖"
+        j_lbl = "关闭 j 键宏层" if self.enhancements_cfg.j_macro_enabled else "开启 j 键宏层"
         return [
             (remap_lbl, self._toggle_remapper),
             (deb_lbl, self._toggle_debouncer),
+            (j_lbl, self._toggle_j_macro),
+            ("切换输入法指示器 (F13)", self._toggle_ime_manual_hidden),
             ("重置为主键盘模式", self._reset_local),
             ("-", None),
         ]
@@ -421,6 +471,9 @@ class KeyboardStudioApp(DesktopApp):
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)
         self.engine.stop()
+
+    def get_topbar_title(self) -> str:
+        return "键盘助手"
 
     def measure_topbar_left(self) -> float:
         return self.tabs.measure_tabs("pills")
@@ -451,6 +504,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def render_modals(self) -> None:
         self.tab_remote.render_modals()
+        self.tab_hotstrings.render_modals()
         self.tab_devices.render_modals()
         self.msg_dialog.render()
         self.palette.render()

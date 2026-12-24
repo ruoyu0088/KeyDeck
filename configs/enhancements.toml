@@ -1,0 +1,114 @@
+# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (TOML)
+
+[layers]
+f13_layer_enabled = true
+f13_tap_ms = 250
+numpad_enter_layer_enabled = true
+j_macro_enabled = true
+j_tap_ms = 300
+space_esc_enabled = true
+japanese_layout_enabled = false
+
+[app_hotkeys]
+enabled = true
+vscode_mbutton_enabled = true
+
+[app_hotkeys.rules]
+jupyterlab = true
+speedcrunch = true
+win_settings = true
+double_commander = true
+vscode = true
+chatgpt = true
+deepseek = true
+
+[ime_indicator]
+enabled = true
+poll_ms = 150
+offset_x = 20
+offset_y = 20
+font_size = 9
+font_name = "Anonymous Pro"
+color_cn_bg = "#C00000"
+color_cn_text = "#FFFF00"
+color_en_bg = "#0047AB"
+color_en_text = "#FFFFFF"
+color_jp_bg = "#FFFFFF"
+color_jp_text = "#C00000"
+transparency = 220
+show_on_english = true
+hide_in_fullscreen = true
+
+[hotstrings]
+enabled = true
+end_chars = "\t ;"
+
+[[hotstrings.items]]
+trigger = ";c"
+replacement = "pl.col(\"\"){left}{left}"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";pl"
+replacement = "import polars as pl"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";np"
+replacement = "import numpy as np"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";hv"
+replacement = "import holoviews as hv\nfrom holoviews import opts\nhv.extension('bokeh', inline=False)"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";pd"
+replacement = "import pandas as pd"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";plcsv"
+replacement = "pl.read_csv(f\"\"){left 2}"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";pdcsv"
+replacement = "pd.read_csv(f\"\"){left 2}"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";b"
+replacement = "``````{left 3}{enter}"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";main"
+replacement = "if __name__ == '__main__':{enter}"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";path"
+replacement = "from pathlib import Path"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";plt"
+replacement = "from matplotlib import pyplot as plt"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";lab"
+replacement = "jupyter lab"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";px"
+replacement = "import plotly.express as px"
+enabled = true
+
+[[hotstrings.items]]
+trigger = ";df"
+replacement = "pl.DataFrame"
+enabled = true

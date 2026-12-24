@@ -21,6 +21,9 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 WM_INPUT = 0x00FF
 WM_QUIT = 0x0012
 WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP = 0x0208
 HC_ACTION = 0
 RIDEV_INPUTSINK = 0x00000100
 RID_INPUT = 0x10000003
@@ -29,7 +32,12 @@ RIM_TYPEKEYBOARD = 1
 RIM_TYPEHID = 2
 RIDI_DEVICENAME = 0x20000007
 KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+KEYEVENTF_SCANCODE = 0x0008
+INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
 MAGIC = 0x4B424D50  # "KBMP" — marks our own synthetic SendInput events
 
 ULONG_PTR = ctypes.c_size_t
@@ -497,12 +505,106 @@ def _key_input(vk: int, up: bool) -> INPUT:
     return item
 
 
+def _unicode_input(ch: str, up: bool) -> INPUT:
+    item = INPUT()
+    item.type = INPUT_KEYBOARD
+    item.ki = KEYBDINPUT(
+        wVk=0,
+        wScan=ord(ch),
+        dwFlags=KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if up else 0),
+        time=0,
+        dwExtraInfo=MAGIC,
+    )
+    return item
+
+
+def _scan_input(scan: int, up: bool) -> INPUT:
+    item = INPUT()
+    item.type = INPUT_KEYBOARD
+    item.ki = KEYBDINPUT(
+        wVk=0,
+        wScan=scan,
+        dwFlags=KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0),
+        time=0,
+        dwExtraInfo=MAGIC,
+    )
+    return item
+
+
+def _mouse_input(flags: int) -> INPUT:
+    item = INPUT()
+    item.type = INPUT_MOUSE
+    item.mi = MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=flags, time=0, dwExtraInfo=MAGIC)
+    return item
+
+
+_RICH_TOKEN_RE = re.compile(r"\{(left|right|up|down|enter|tab|backspace)(?:\s+(\d+))?\}", re.IGNORECASE)
+_RICH_VK_MAP = {
+    "left": 0x25,
+    "up": 0x26,
+    "right": 0x27,
+    "down": 0x28,
+    "enter": 0x0D,
+    "tab": 0x09,
+    "backspace": 0x08,
+}
+
+
+class MouseHook(threading.Thread):
+    """Lightweight WH_MOUSE_LL hook used only for middle-button app shortcuts (e.g. VS Code)."""
+
+    def __init__(
+        self,
+        on_mbutton: Callable[[bool], bool],
+        on_log: Callable[[str, str, str], None] | None = None,
+    ) -> None:
+        super().__init__(name="mouse-hook", daemon=True)
+        self.on_mbutton = on_mbutton
+        self.on_log = on_log
+        self.ok = False
+        self.ready = threading.Event()
+        self.thread_id = 0
+        self.hook = None
+        self._proc = HOOKPROC(self._hook_impl)
+
+    def _hook_impl(self, ncode, wparam, lparam):
+        if ncode == HC_ACTION and wparam in (WM_MBUTTONDOWN, WM_MBUTTONUP):
+            try:
+                if self.on_mbutton(wparam == WM_MBUTTONDOWN):
+                    return 1
+            except Exception as exc:
+                if self.on_log:
+                    self.on_log("err", "MOUSE!", f"回调异常: {exc!r}")
+        return user32.CallNextHookEx(None, ncode, wparam, lparam)
+
+    def run(self) -> None:
+        self.thread_id = kernel32.GetCurrentThreadId()
+        self.hook = user32.SetWindowsHookExW(
+            WH_MOUSE_LL, self._proc, kernel32.GetModuleHandleW(None), 0
+        )
+        self.ok = bool(self.hook)
+        self.ready.set()
+        if not self.ok:
+            return
+        msg = wt.MSG()
+        while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(byref(msg))
+            user32.DispatchMessageW(byref(msg))
+
+    def stop(self) -> None:
+        if self.hook:
+            user32.UnhookWindowsHookEx(self.hook)
+            self.hook = None
+        if self.thread_id:
+            user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+
+
 class ActionSender:
-    """Dedicated thread for sending synthetic key chords via SendInput."""
+    """Dedicated thread for sending synthetic key chords, Unicode text, macros, and mouse clicks."""
 
     def __init__(self, on_log: Callable[[str, str, str], None] | None = None) -> None:
         self.on_log = on_log
-        self.q: queue.Queue[KeyAction | None] = queue.Queue()
+        self.q: queue.Queue[object] = queue.Queue()
         self.thread = threading.Thread(target=self._run, name="sender", daemon=True)
         self._started = False
 
@@ -511,8 +613,31 @@ class ActionSender:
             self._started = True
             self.thread.start()
 
-    def submit(self, action: KeyAction) -> None:
+    def submit(self, action: object) -> None:
         self.q.put(action)
+
+    def submit_text(self, text: str) -> None:
+        self.q.put(("text", text))
+
+    def submit_rich(self, template: str) -> None:
+        self.q.put(("rich", template))
+
+    def submit_backspaces(self, count: int) -> None:
+        if count > 0:
+            self.q.put(("backspaces", int(count)))
+
+    def submit_scancode(self, scan: int, mods: tuple[int, ...] = ()) -> None:
+        self.q.put(("scancode", int(scan), tuple(mods)))
+
+    def submit_sleep_ms(self, ms: int) -> None:
+        if ms > 0:
+            self.q.put(("sleep_ms", int(ms)))
+
+    def submit_mouse_dblclick(self) -> None:
+        self.q.put(("mouse_dblclick",))
+
+    def submit_fn(self, fn: Callable[[], None]) -> None:
+        self.q.put(("fn", fn))
 
     def stop(self) -> None:
         if self._started:
@@ -521,31 +646,93 @@ class ActionSender:
             self._started = False
 
     def _run(self) -> None:
+        import time
+
         while True:
-            action = self.q.get()
-            if action is None:
+            item = self.q.get()
+            if item is None:
                 return
             try:
-                self._send(action)
+                if isinstance(item, KeyAction):
+                    self._send_chord(item)
+                elif isinstance(item, tuple) and item:
+                    kind = item[0]
+                    if kind == "text":
+                        self._send_unicode(item[1])
+                    elif kind == "rich":
+                        self._send_rich(item[1])
+                    elif kind == "backspaces":
+                        self._send_vk_repeat(0x08, item[1])
+                    elif kind == "scancode":
+                        self._send_scancode(item[1], item[2])
+                    elif kind == "sleep_ms":
+                        time.sleep(item[1] / 1000.0)
+                    elif kind == "mouse_dblclick":
+                        self._send_mouse_dblclick()
+                    elif kind == "fn":
+                        item[1]()
             except Exception as exc:
                 if self.on_log:
-                    self.on_log("err", "SEND!", f"{action.label}: {exc!r}")
+                    self.on_log("err", "SEND!", f"{item!r}: {exc!r}")
 
-    def _send(self, action: KeyAction) -> None:
-        held: list[int] = []
-        for mod in action.mods:
-            if not is_vk_down(mod):
-                held.append(mod)
+    def _send_inputs(self, inputs: list[INPUT]) -> None:
+        if not inputs:
+            return
+        arr = (INPUT * len(inputs))(*inputs)
+        user32.SendInput(len(inputs), arr, sizeof(INPUT))
 
-        seq: list[tuple[int, bool]] = []
-        seq.extend((mod, False) for mod in held)
-        seq.append((action.vk, False))
-        seq.append((action.vk, True))
-        seq.extend((mod, True) for mod in reversed(held))
+    def _send_chord(self, action: KeyAction) -> None:
+        held: list[int] = [mod for mod in action.mods if not is_vk_down(mod)]
+        inputs: list[INPUT] = []
+        inputs.extend(_key_input(mod, False) for mod in held)
+        inputs.append(_key_input(action.vk, False))
+        inputs.append(_key_input(action.vk, True))
+        inputs.extend(_key_input(mod, True) for mod in reversed(held))
+        self._send_inputs(inputs)
 
-        events = (INPUT * len(seq))()
-        for i, (vk, up) in enumerate(seq):
-            events[i] = _key_input(vk, up)
-        sent = user32.SendInput(len(seq), events, sizeof(INPUT))
-        if sent != len(seq) and self.on_log:
-            self.on_log("err", "SEND!", f"{action.label}: SendInput {sent}/{len(seq)}")
+    def _send_vk_repeat(self, vk: int, count: int) -> None:
+        inputs: list[INPUT] = []
+        for _ in range(count):
+            inputs.append(_key_input(vk, False))
+            inputs.append(_key_input(vk, True))
+        self._send_inputs(inputs)
+
+    def _send_unicode(self, text: str) -> None:
+        inputs: list[INPUT] = []
+        for ch in text:
+            if ch == "\n":
+                inputs.append(_key_input(0x0D, False))
+                inputs.append(_key_input(0x0D, True))
+            else:
+                inputs.append(_unicode_input(ch, False))
+                inputs.append(_unicode_input(ch, True))
+        self._send_inputs(inputs)
+
+    def _send_rich(self, template: str) -> None:
+        pos = 0
+        for m in _RICH_TOKEN_RE.finditer(template):
+            if m.start() > pos:
+                self._send_unicode(template[pos : m.start()])
+            vk = _RICH_VK_MAP[m.group(1).lower()]
+            cnt = int(m.group(2) or 1)
+            self._send_vk_repeat(vk, cnt)
+            pos = m.end()
+        if pos < len(template):
+            self._send_unicode(template[pos:])
+
+    def _send_scancode(self, scan: int, mods: tuple[int, ...]) -> None:
+        held = [m for m in mods if not is_vk_down(m)]
+        inputs: list[INPUT] = []
+        inputs.extend(_key_input(m, False) for m in held)
+        inputs.append(_scan_input(scan, False))
+        inputs.append(_scan_input(scan, True))
+        inputs.extend(_key_input(m, True) for m in reversed(held))
+        self._send_inputs(inputs)
+
+    def _send_mouse_dblclick(self) -> None:
+        self._send_inputs([
+            _mouse_input(MOUSEEVENTF_LEFTDOWN),
+            _mouse_input(MOUSEEVENTF_LEFTUP),
+            _mouse_input(MOUSEEVENTF_LEFTDOWN),
+            _mouse_input(MOUSEEVENTF_LEFTUP),
+        ])

@@ -234,7 +234,7 @@ class KeyboardEngine:
             self.last_active_device = event.name
             self.last_raw_text = (
                 f"{'按下' if event.down else '抬起'} {key_name(event.vk)} "
-                f"(0x{event.vk:02X}) · {extract_vid_pid(event.name)}"
+                f"(VK=0x{event.vk:02X}, Scan=0x{event.scan:02X}) · {extract_vid_pid(event.name)}"
             )
             self.events.put(EngineEvent("device_activity", event.name))
 
@@ -314,14 +314,28 @@ class KeyboardEngine:
         # Stage 1: Main-keyboard-only debouncer
         is_remote = self.remapper.mode.is_remote()
         if self.debouncer.on_hook_key(event, is_remote=is_remote):
+            self._note_swallowed_key(event, "双击拦截")
             return True
 
         # Stage 2: Main-keyboard enhancer (F13/NumpadEnter/j layers, app hotkeys, JIS, hotstrings)
         if self.enhancer.on_hook_key(event, is_remote=is_remote):
+            self._note_swallowed_key(event, "主键盘增强拦截")
             return True
 
         # Stage 3: Device-aware remapper
-        return self.remapper.on_key(event)
+        if self.remapper.on_key(event):
+            self._note_swallowed_key(event, "遥控器映射拦截")
+            return True
+        return False
+
+    def _note_swallowed_key(self, event: HookKey, reason: str) -> None:
+        # Swallowed keys never generate WM_INPUT; mirror them into last_raw_text so
+        # Devices & Monitor always displays every key (including F13, j-layer, etc.).
+        dev_tag = extract_vid_pid(self.last_active_device) if self.last_active_device else "主键盘"
+        self.last_raw_text = (
+            f"{'按下' if event.down else '抬起'} {key_name(event.vk)} "
+            f"(VK=0x{event.vk:02X}, Scan=0x{event.scan:02X}) · {dev_tag} [{reason}]"
+        )
 
     # ---------------- UI frame polling ----------------
     def poll_foreground(self) -> None:

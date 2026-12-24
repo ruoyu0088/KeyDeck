@@ -117,7 +117,7 @@ class DevicesAndMonitorTab:
         # Top live monitor card
         with Card("##live_monitor_card", "实时信号与前台窗口监视", header_extra=self._render_header_extra):
             fg = self.engine.current_fg
-            with FormGrid("##live_grid", label_width=135.0) as form:
+            with FormGrid("##live_grid", label_width=175.0) as form:
                 form.kv("当前前台进程", fg.process or "—", copyable=bool(fg.process))
                 form.kv("当前前台标题", fg.title or "—", copyable=bool(fg.title))
                 form.kv("最近 Raw Input 按键", self.engine.last_raw_text)

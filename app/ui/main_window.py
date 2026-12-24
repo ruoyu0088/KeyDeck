@@ -154,11 +154,11 @@ class KeyboardStudioApp(DesktopApp):
             "##main_tabs",
             [
                 TabItem("remote", "遥控器", lambda: self.tab_remote.render(self.theme, self.fonts)),
-                TabItem("tester", "主键盘防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
-                TabItem("enhancer", "主键盘增强", lambda: self.tab_enhancer.render(self.theme)),
+                TabItem("tester", "防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
+                TabItem("enhancer", "按键增强", lambda: self.tab_enhancer.render(self.theme)),
                 TabItem("hotstrings", "文本展开", lambda: self.tab_hotstrings.render(self.theme)),
-                TabItem("ime", "输入法指示", lambda: self.tab_ime.render(self.theme, self.fonts)),
-                TabItem("devices", "设备监视", lambda: self.tab_devices.render(self.theme)),
+                TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
+                TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
             ],
             active_key="remote",
         )

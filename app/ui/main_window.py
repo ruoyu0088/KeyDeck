@@ -175,21 +175,24 @@ class KeyboardStudioApp(DesktopApp):
             collapsed=True,
         )
 
+        self._btn_remap = ToolbarButton(
+            "##tb_remap",
+            lambda: "映射: 开" if self.engine.remapper.enabled else "映射: 关",
+            self._toggle_remapper,
+            variant="accent" if self.engine.remapper.enabled else "default",
+            tooltip="总开关：启用或暂停遥控器按键重映射",
+        )
+        self._btn_deb = ToolbarButton(
+            "##tb_deb",
+            lambda: "防抖: 开" if self.engine.debouncer.suppress_enabled else "防抖: 关",
+            self._toggle_debouncer,
+            variant="accent" if self.engine.debouncer.suppress_enabled else "default",
+            tooltip="总开关：启用或暂停主键盘双击拦截（仅作用于主键盘）",
+        )
         self.topbar_toolbar = Toolbar([
             StatusBadge(self._mode_badge_text, tone=self._mode_badge_tone, tooltip="当前活跃输入设备模式"),
-            ToolbarButton(
-                "##tb_remap",
-                lambda: "映射: 开" if self.engine.remapper.enabled else "映射: 关",
-                self._toggle_remapper,
-                variant="accent",
-                tooltip="总开关：启用或暂停遥控器按键重映射",
-            ),
-            ToolbarButton(
-                "##tb_deb",
-                lambda: "防抖: 开" if self.engine.debouncer.suppress_enabled else "防抖: 关",
-                self._toggle_debouncer,
-                tooltip="总开关：启用或暂停主键盘双击拦截（仅作用于主键盘）",
-            ),
+            self._btn_remap,
+            self._btn_deb,
             IconButton(
                 "##tb_log",
                 "console",
@@ -452,6 +455,8 @@ class KeyboardStudioApp(DesktopApp):
         ]
 
     def on_pre_new_frame(self) -> None:
+        self._btn_remap.variant = "accent" if self.engine.remapper.enabled else "default"
+        self._btn_deb.variant = "accent" if self.engine.debouncer.suppress_enabled else "default"
         if self._start_in_tray and not self._tray_deferred_done:
             self._tray_deferred_done = True
             self.hide_to_tray()

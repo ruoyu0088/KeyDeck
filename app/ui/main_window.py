@@ -134,7 +134,9 @@ class KeyboardStudioApp(DesktopApp):
         )
         self.tab_enhancer = MainKbEnhancerTab(
             get_config=lambda: self.enhancements_cfg,
+            engine=self.engine,
             on_changed=self._save_and_apply_enhancements,
+            toast=self._toast_proxy,
         )
         self.tab_hotstrings = HotstringsTab(
             get_config=lambda: self.enhancements_cfg,
@@ -504,6 +506,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def render_modals(self) -> None:
         self.tab_remote.render_modals()
+        self.tab_enhancer.render_modals()
         self.tab_hotstrings.render_modals()
         self.tab_devices.render_modals()
         self.msg_dialog.render()

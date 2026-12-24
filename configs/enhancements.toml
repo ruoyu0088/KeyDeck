@@ -1,4 +1,4 @@
-# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (TOML)
+# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (全可配 TOML)
 
 [layers]
 f13_layer_enabled = true
@@ -6,21 +6,12 @@ f13_tap_ms = 250
 numpad_enter_layer_enabled = true
 j_macro_enabled = true
 j_tap_ms = 300
+j_passthrough_letters = "acehilmnopsuxyz"
 space_esc_enabled = true
 japanese_layout_enabled = false
 
 [app_hotkeys]
 enabled = true
-vscode_mbutton_enabled = true
-
-[app_hotkeys.rules]
-jupyterlab = true
-speedcrunch = true
-win_settings = true
-double_commander = true
-vscode = true
-chatgpt = true
-deepseek = true
 
 [ime_indicator]
 enabled = true
@@ -42,6 +33,705 @@ hide_in_fullscreen = true
 [hotstrings]
 enabled = true
 end_chars = "\t ;"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "i"
+action_type = "chord"
+action_value = "up"
+app_filter = ""
+enabled = true
+note = "上方向"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "k"
+action_type = "chord"
+action_value = "down"
+app_filter = ""
+enabled = true
+note = "下方向"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "j"
+action_type = "chord"
+action_value = "left"
+app_filter = ""
+enabled = true
+note = "左方向"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "l"
+action_type = "chord"
+action_value = "right"
+app_filter = ""
+enabled = true
+note = "右方向"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "u"
+action_type = "chord"
+action_value = "pageup"
+app_filter = ""
+enabled = true
+note = "上翻页"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "o"
+action_type = "chord"
+action_value = "pagedown"
+app_filter = ""
+enabled = true
+note = "下翻页"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "d"
+action_type = "chord"
+action_value = "home"
+app_filter = ""
+enabled = true
+note = "行首"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "f"
+action_type = "chord"
+action_value = "end"
+app_filter = ""
+enabled = true
+note = "行尾"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "a"
+action_type = "chord"
+action_value = "ctrl+shift+f12"
+app_filter = ""
+enabled = true
+note = "快捷命令"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "1"
+action_type = "chord"
+action_value = "f1"
+app_filter = ""
+enabled = true
+note = "功能键 F1"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "2"
+action_type = "chord"
+action_value = "f2"
+app_filter = ""
+enabled = true
+note = "功能键 F2"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "3"
+action_type = "chord"
+action_value = "f3"
+app_filter = ""
+enabled = true
+note = "功能键 F3"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "4"
+action_type = "chord"
+action_value = "f4"
+app_filter = ""
+enabled = true
+note = "功能键 F4"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "5"
+action_type = "chord"
+action_value = "f5"
+app_filter = ""
+enabled = true
+note = "功能键 F5"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "6"
+action_type = "chord"
+action_value = "f6"
+app_filter = ""
+enabled = true
+note = "功能键 F6"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "7"
+action_type = "chord"
+action_value = "f7"
+app_filter = ""
+enabled = true
+note = "功能键 F7"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "8"
+action_type = "chord"
+action_value = "f8"
+app_filter = ""
+enabled = true
+note = "功能键 F8"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "9"
+action_type = "chord"
+action_value = "f9"
+app_filter = ""
+enabled = true
+note = "功能键 F9"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "0"
+action_type = "chord"
+action_value = "f10"
+app_filter = ""
+enabled = true
+note = "功能键 F10"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "-"
+action_type = "chord"
+action_value = "f11"
+app_filter = ""
+enabled = true
+note = "功能键 F11"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "="
+action_type = "chord"
+action_value = "f12"
+app_filter = ""
+enabled = true
+note = "功能键 F12"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "space"
+action_type = "chord"
+action_value = "shift+f2"
+app_filter = "double commander"
+enabled = true
+note = "重命名"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "s"
+action_type = "chord"
+action_value = "alt+f7"
+app_filter = "double commander"
+enabled = true
+note = "搜索文件"
+
+[[layer_bindings]]
+layer = "f13"
+trigger = "space"
+action_type = "chord"
+action_value = "f1"
+app_filter = "code.exe"
+enabled = true
+note = "命令面板"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "i"
+action_type = "chord"
+action_value = "up"
+app_filter = ""
+enabled = true
+note = "上方向"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "k"
+action_type = "chord"
+action_value = "down"
+app_filter = ""
+enabled = true
+note = "下方向"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "j"
+action_type = "chord"
+action_value = "left"
+app_filter = ""
+enabled = true
+note = "左方向"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "l"
+action_type = "chord"
+action_value = "right"
+app_filter = ""
+enabled = true
+note = "右方向"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "u"
+action_type = "chord"
+action_value = "pageup"
+app_filter = ""
+enabled = true
+note = "上翻页"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "o"
+action_type = "chord"
+action_value = "pagedown"
+app_filter = ""
+enabled = true
+note = "下翻页"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "d"
+action_type = "chord"
+action_value = "home"
+app_filter = ""
+enabled = true
+note = "行首"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "f"
+action_type = "chord"
+action_value = "end"
+app_filter = ""
+enabled = true
+note = "行尾"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "a"
+action_type = "chord"
+action_value = "ctrl+shift+f12"
+app_filter = ""
+enabled = true
+note = "快捷命令"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "space"
+action_type = "chord"
+action_value = "shift+f2"
+app_filter = "double commander"
+enabled = true
+note = "重命名"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "s"
+action_type = "chord"
+action_value = "alt+f7"
+app_filter = "double commander"
+enabled = true
+note = "搜索文件"
+
+[[layer_bindings]]
+layer = "numpad_enter"
+trigger = "space"
+action_type = "chord"
+action_value = "f1"
+app_filter = "code.exe"
+enabled = true
+note = "命令面板"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "f"
+action_type = "chord"
+action_value = "right"
+app_filter = ""
+enabled = true
+note = "右方向"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "d"
+action_type = "chord"
+action_value = "down"
+app_filter = ""
+enabled = true
+note = "下方向"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "k"
+action_type = "chord"
+action_value = "backspace"
+app_filter = ""
+enabled = true
+note = "退格"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "shift+k"
+action_type = "chord"
+action_value = "ctrl+backspace"
+app_filter = ""
+enabled = true
+note = "按词删除"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "v"
+action_type = "text"
+action_value = "="
+app_filter = ""
+enabled = true
+note = "等号"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "b"
+action_type = "text"
+action_value = "+"
+app_filter = ""
+enabled = true
+note = "加号"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "g"
+action_type = "text"
+action_value = "-"
+app_filter = ""
+enabled = true
+note = "减号"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "w"
+action_type = "text"
+action_value = "*"
+app_filter = ""
+enabled = true
+note = "星号"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "space"
+action_type = "text"
+action_value = "_"
+app_filter = ""
+enabled = true
+note = "下划线"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "r"
+action_type = "rich"
+action_value = "(){left}"
+app_filter = ""
+enabled = true
+note = "小括号并居中"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "t"
+action_type = "rich"
+action_value = "[]{left}"
+app_filter = ""
+enabled = true
+note = "中括号并居中"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "q"
+action_type = "rich"
+action_value = "{}{left}"
+app_filter = ""
+enabled = true
+note = "大括号并居中"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "backtick"
+action_type = "chord"
+action_value = "ctrl+alt+shift+lbracket"
+app_filter = ""
+enabled = true
+note = "特殊组合"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "1"
+action_type = "layout"
+action_value = "0804"
+app_filter = ""
+enabled = true
+note = "切中文键盘"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "2"
+action_type = "layout"
+action_value = "0409"
+app_filter = ""
+enabled = true
+note = "切英文键盘"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "3"
+action_type = "layout"
+action_value = "0411"
+app_filter = ""
+enabled = true
+note = "切日文键盘"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "semicolon"
+action_type = "ime_toggle"
+action_value = ""
+app_filter = ""
+enabled = true
+note = "切中英/日文输入法"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "esc"
+action_type = "text"
+action_value = "`"
+app_filter = ""
+enabled = true
+note = "反引号"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "f1"
+action_type = "chord"
+action_value = "ctrl+alt+f1"
+app_filter = ""
+enabled = true
+note = "快捷 F1"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "f2"
+action_type = "chord"
+action_value = "ctrl+alt+f2"
+app_filter = ""
+enabled = true
+note = "快捷 F2"
+
+[[layer_bindings]]
+layer = "global"
+trigger = "shift+esc"
+action_type = "text"
+action_value = "~"
+app_filter = ""
+enabled = true
+note = "波浪号"
+
+[[layer_bindings]]
+layer = "global"
+trigger = "shift+space"
+action_type = "chord"
+action_value = "end"
+app_filter = ""
+enabled = true
+note = "跳到行尾"
+
+[[layer_bindings]]
+layer = "global"
+trigger = "ctrl+space"
+action_type = "macro"
+action_value = "end;enter"
+app_filter = "!double commander"
+enabled = true
+note = "行尾换行"
+
+[[app_groups]]
+name = "JupyterLab (Chrome)"
+enabled = true
+processes = []
+title_contains = ["JupyterLab - Google Chrome"]
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "f1"
+action_type = "chord"
+action_value = "ctrl+shift+c"
+enabled = true
+note = "命令面板"
+
+[[app_groups.bindings]]
+trigger = "ctrl+w"
+action_type = "chord"
+action_value = "alt+w"
+enabled = true
+note = "关闭标签"
+
+[[app_groups]]
+name = "SpeedCrunch 计算器"
+enabled = true
+processes = ["speedcrunch.exe"]
+title_contains = ["SpeedCrunch"]
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "esc"
+action_type = "chord"
+action_value = "alt+f4"
+enabled = true
+note = "快速关闭"
+
+[[app_groups]]
+name = "Windows 系统设置 (設定)"
+enabled = true
+processes = []
+title_contains = ["設定"]
+class_name = "ApplicationFrameWindow"
+
+[[app_groups.bindings]]
+trigger = "esc"
+action_type = "chord"
+action_value = "alt+f4"
+enabled = true
+note = "快速关闭"
+
+[[app_groups]]
+name = "Double Commander"
+enabled = true
+processes = ["doublecmd.exe"]
+title_contains = ["Double Commander"]
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "rctrl+up"
+action_type = "chord"
+action_value = "add"
+enabled = true
+note = "选中+"
+
+[[app_groups.bindings]]
+trigger = "rctrl+down"
+action_type = "chord"
+action_value = "subtract"
+enabled = true
+note = "取消选中-"
+
+[[app_groups.bindings]]
+trigger = "rctrl+right"
+action_type = "chord"
+action_value = "multiply"
+enabled = true
+note = "反选*"
+
+[[app_groups.bindings]]
+trigger = "rctrl+pagedown"
+action_type = "chord"
+action_value = "ctrl+subtract"
+enabled = true
+note = "全部取消"
+
+[[app_groups.bindings]]
+trigger = "shift+rctrl+up"
+action_type = "chord"
+action_value = "shift+add"
+enabled = true
+note = "全选"
+
+[[app_groups.bindings]]
+trigger = "shift+rctrl+down"
+action_type = "chord"
+action_value = "shift+subtract"
+enabled = true
+note = "全不选"
+
+[[app_groups.bindings]]
+trigger = "ctrl+space"
+action_type = "chord"
+action_value = "shift+f2"
+enabled = true
+note = "批量重命名"
+
+[[app_groups]]
+name = "VS Code"
+enabled = true
+processes = ["Code.exe"]
+title_contains = []
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "mbutton"
+action_type = "vscode_search"
+action_value = ""
+enabled = true
+note = "中键双击选词并全局搜索"
+
+[[app_groups]]
+name = "ChatGPT 浏览器页"
+enabled = true
+processes = []
+title_contains = ["ChatGPT"]
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "media_play_pause"
+action_type = "chord"
+action_value = "ctrl+shift+m"
+enabled = true
+note = "开关麦克风"
+
+[[app_groups.bindings]]
+trigger = "media_next"
+action_type = "chord"
+action_value = "ctrl+enter"
+enabled = true
+note = "发送"
+
+[[app_groups]]
+name = "DeepSeek 浏览器页"
+enabled = true
+processes = []
+title_contains = ["DeepSeek -", "- DeepSeek"]
+class_name = ""
+
+[[app_groups.bindings]]
+trigger = "media_play_pause"
+action_type = "macro"
+action_value = "ctrl+slash;sleep:100;win+h"
+enabled = true
+note = "聚焦并语音输入"
+
+[[app_groups.bindings]]
+trigger = "media_next"
+action_type = "chord"
+action_value = "ctrl+enter"
+enabled = true
+note = "发送"
+
+[[app_groups.bindings]]
+trigger = "media_prev"
+action_type = "macro"
+action_value = "shift+tab;shift+tab"
+enabled = true
+note = "切换焦点"
 
 [[hotstrings.items]]
 trigger = ";c"

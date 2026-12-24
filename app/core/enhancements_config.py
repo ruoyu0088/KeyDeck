@@ -1,4 +1,4 @@
-"""TOML persistence for main-keyboard enhancements, hotstrings, and IME indicator."""
+"""Full TOML persistence for main-keyboard layers, app hotkeys, hotstrings, and IME indicator."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .toml_config import _toml_key, _toml_val
+from .toml_config import _toml_val
 
 
 @dataclass
@@ -36,15 +36,170 @@ class HotstringEntry:
     enabled: bool = True
 
 
-DEFAULT_APP_RULES: dict[str, bool] = {
-    "jupyterlab": True,
-    "speedcrunch": True,
-    "win_settings": True,
-    "double_commander": True,
-    "vscode": True,
-    "chatgpt": True,
-    "deepseek": True,
-}
+@dataclass
+class LayerBinding:
+    """One configurable binding in F13, NumpadEnter, j-macro, or global layer."""
+
+    layer: str              # "f13" | "numpad_enter" | "j" | "global"
+    trigger: str            # e.g. "i", "1", "shift+k", "ctrl+space", ";"
+    action_type: str        # "chord" | "macro" | "text" | "rich" | "layout" | "ime_toggle"
+    action_value: str       # e.g. "up", "ctrl+shift+f12", "=", "(){left}", "0804", ""
+    app_filter: str = ""    # optional substring match on process/title; prefix "!" means exclude
+    enabled: bool = True
+    note: str = ""
+
+
+@dataclass
+class AppHotkeyBinding:
+    """One configurable hotkey inside an AppHotkeyGroup."""
+
+    trigger: str            # e.g. "f1", "ctrl+w", "rctrl+up", "media_play_pause", "mbutton"
+    action_type: str        # "chord" | "macro" | "text" | "rich" | "vscode_search"
+    action_value: str       # e.g. "ctrl+shift+c", "ctrl+/;sleep:100;win+h"
+    enabled: bool = True
+    note: str = ""
+
+
+@dataclass
+class AppHotkeyGroup:
+    """Window/process-scoped hotkey group."""
+
+    name: str
+    enabled: bool = True
+    processes: list[str] = field(default_factory=list)
+    title_contains: list[str] = field(default_factory=list)
+    class_name: str = ""
+    bindings: list[AppHotkeyBinding] = field(default_factory=list)
+
+
+def default_layer_bindings() -> list[LayerBinding]:
+    items: list[LayerBinding] = []
+
+    # F13 layer
+    f13_nav = [
+        ("i", "up", "上方向"), ("k", "down", "下方向"), ("j", "left", "左方向"), ("l", "right", "右方向"),
+        ("u", "pageup", "上翻页"), ("o", "pagedown", "下翻页"), ("d", "home", "行首"), ("f", "end", "行尾"),
+        ("a", "ctrl+shift+f12", "快捷命令"),
+    ]
+    for k, act, note in f13_nav:
+        items.append(LayerBinding("f13", k, "chord", act, note=note))
+    for k, act in [
+        ("1", "f1"), ("2", "f2"), ("3", "f3"), ("4", "f4"), ("5", "f5"), ("6", "f6"),
+        ("7", "f7"), ("8", "f8"), ("9", "f9"), ("0", "f10"), ("-", "f11"), ("=", "f12"),
+    ]:
+        items.append(LayerBinding("f13", k, "chord", act, note=f"功能键 {act.upper()}"))
+    items.append(LayerBinding("f13", "space", "chord", "shift+f2", app_filter="double commander", note="重命名"))
+    items.append(LayerBinding("f13", "s", "chord", "alt+f7", app_filter="double commander", note="搜索文件"))
+    items.append(LayerBinding("f13", "space", "chord", "f1", app_filter="code.exe", note="命令面板"))
+
+    # NumpadEnter layer
+    for k, act, note in f13_nav:
+        items.append(LayerBinding("numpad_enter", k, "chord", act, note=note))
+    items.append(LayerBinding("numpad_enter", "space", "chord", "shift+f2", app_filter="double commander", note="重命名"))
+    items.append(LayerBinding("numpad_enter", "s", "chord", "alt+f7", app_filter="double commander", note="搜索文件"))
+    items.append(LayerBinding("numpad_enter", "space", "chord", "f1", app_filter="code.exe", note="命令面板"))
+
+    # j-key dual-role macro layer
+    items.extend([
+        LayerBinding("j", "f", "chord", "right", note="右方向"),
+        LayerBinding("j", "d", "chord", "down", note="下方向"),
+        LayerBinding("j", "k", "chord", "backspace", note="退格"),
+        LayerBinding("j", "shift+k", "chord", "ctrl+backspace", note="按词删除"),
+        LayerBinding("j", "v", "text", "=", note="等号"),
+        LayerBinding("j", "b", "text", "+", note="加号"),
+        LayerBinding("j", "g", "text", "-", note="减号"),
+        LayerBinding("j", "w", "text", "*", note="星号"),
+        LayerBinding("j", "space", "text", "_", note="下划线"),
+        LayerBinding("j", "r", "rich", "(){left}", note="小括号并居中"),
+        LayerBinding("j", "t", "rich", "[]{left}", note="中括号并居中"),
+        LayerBinding("j", "q", "rich", "{}{left}", note="大括号并居中"),
+        LayerBinding("j", "backtick", "chord", "ctrl+alt+shift+lbracket", note="特殊组合"),
+        LayerBinding("j", "1", "layout", "0804", note="切中文键盘"),
+        LayerBinding("j", "2", "layout", "0409", note="切英文键盘"),
+        LayerBinding("j", "3", "layout", "0411", note="切日文键盘"),
+        LayerBinding("j", "semicolon", "ime_toggle", "", note="切中英/日文输入法"),
+        LayerBinding("j", "esc", "text", "`", note="反引号"),
+        LayerBinding("j", "f1", "chord", "ctrl+alt+f1", note="快捷 F1"),
+        LayerBinding("j", "f2", "chord", "ctrl+alt+f2", note="快捷 F2"),
+    ])
+
+    # Global shortcuts
+    items.extend([
+        LayerBinding("global", "shift+esc", "text", "~", note="波浪号"),
+        LayerBinding("global", "shift+space", "chord", "end", note="跳到行尾"),
+        LayerBinding("global", "ctrl+space", "macro", "end;enter", app_filter="!double commander", note="行尾换行"),
+    ])
+    return items
+
+
+def default_app_groups() -> list[AppHotkeyGroup]:
+    return [
+        AppHotkeyGroup(
+            name="JupyterLab (Chrome)",
+            enabled=True,
+            title_contains=["JupyterLab - Google Chrome"],
+            bindings=[
+                AppHotkeyBinding("f1", "chord", "ctrl+shift+c", note="命令面板"),
+                AppHotkeyBinding("ctrl+w", "chord", "alt+w", note="关闭标签"),
+            ],
+        ),
+        AppHotkeyGroup(
+            name="SpeedCrunch 计算器",
+            enabled=True,
+            processes=["speedcrunch.exe"],
+            title_contains=["SpeedCrunch"],
+            bindings=[AppHotkeyBinding("esc", "chord", "alt+f4", note="快速关闭")],
+        ),
+        AppHotkeyGroup(
+            name="Windows 系统设置 (設定)",
+            enabled=True,
+            title_contains=["設定"],
+            class_name="ApplicationFrameWindow",
+            bindings=[AppHotkeyBinding("esc", "chord", "alt+f4", note="快速关闭")],
+        ),
+        AppHotkeyGroup(
+            name="Double Commander",
+            enabled=True,
+            processes=["doublecmd.exe"],
+            title_contains=["Double Commander"],
+            bindings=[
+                AppHotkeyBinding("rctrl+up", "chord", "add", note="选中+"),
+                AppHotkeyBinding("rctrl+down", "chord", "subtract", note="取消选中-"),
+                AppHotkeyBinding("rctrl+right", "chord", "multiply", note="反选*"),
+                AppHotkeyBinding("rctrl+pagedown", "chord", "ctrl+subtract", note="全部取消"),
+                AppHotkeyBinding("shift+rctrl+up", "chord", "shift+add", note="全选"),
+                AppHotkeyBinding("shift+rctrl+down", "chord", "shift+subtract", note="全不选"),
+                AppHotkeyBinding("ctrl+space", "chord", "shift+f2", note="批量重命名"),
+            ],
+        ),
+        AppHotkeyGroup(
+            name="VS Code",
+            enabled=True,
+            processes=["Code.exe"],
+            bindings=[
+                AppHotkeyBinding("mbutton", "vscode_search", "", note="中键双击选词并全局搜索"),
+            ],
+        ),
+        AppHotkeyGroup(
+            name="ChatGPT 浏览器页",
+            enabled=True,
+            title_contains=["ChatGPT"],
+            bindings=[
+                AppHotkeyBinding("media_play_pause", "chord", "ctrl+shift+m", note="开关麦克风"),
+                AppHotkeyBinding("media_next", "chord", "ctrl+enter", note="发送"),
+            ],
+        ),
+        AppHotkeyGroup(
+            name="DeepSeek 浏览器页",
+            enabled=True,
+            title_contains=["DeepSeek -", "- DeepSeek"],
+            bindings=[
+                AppHotkeyBinding("media_play_pause", "macro", "ctrl+slash;sleep:100;win+h", note="聚焦并语音输入"),
+                AppHotkeyBinding("media_next", "chord", "ctrl+enter", note="发送"),
+                AppHotkeyBinding("media_prev", "macro", "shift+tab;shift+tab", note="切换焦点"),
+            ],
+        ),
+    ]
 
 
 def default_hotstrings() -> list[HotstringEntry]:
@@ -73,13 +228,14 @@ class EnhancementsConfig:
     numpad_enter_layer_enabled: bool = True
     j_macro_enabled: bool = True
     j_tap_ms: int = 300
+    j_passthrough_letters: str = "acehilmnopsuxyz"
     space_esc_enabled: bool = True
     japanese_layout_enabled: bool = False
     app_hotkeys_enabled: bool = True
-    app_rules: dict[str, bool] = field(default_factory=lambda: dict(DEFAULT_APP_RULES))
-    vscode_mbutton_enabled: bool = True
     hotstrings_enabled: bool = True
     hotstring_end_chars: str = "\t ;"
+    layer_bindings: list[LayerBinding] = field(default_factory=default_layer_bindings)
+    app_groups: list[AppHotkeyGroup] = field(default_factory=default_app_groups)
     hotstrings: list[HotstringEntry] = field(default_factory=default_hotstrings)
     ime: ImeConfig = field(default_factory=ImeConfig)
 
@@ -95,7 +251,7 @@ def _norm_hex(val: Any, default: str) -> str:
 
 def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
     lines: list[str] = [
-        "# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (TOML)",
+        "# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (全可配 TOML)",
         "",
         "[layers]",
         f"f13_layer_enabled = {_toml_val(bool(cfg.f13_layer_enabled))}",
@@ -103,17 +259,13 @@ def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
         f"numpad_enter_layer_enabled = {_toml_val(bool(cfg.numpad_enter_layer_enabled))}",
         f"j_macro_enabled = {_toml_val(bool(cfg.j_macro_enabled))}",
         f"j_tap_ms = {_toml_val(int(cfg.j_tap_ms))}",
+        f"j_passthrough_letters = {_toml_val(cfg.j_passthrough_letters)}",
         f"space_esc_enabled = {_toml_val(bool(cfg.space_esc_enabled))}",
         f"japanese_layout_enabled = {_toml_val(bool(cfg.japanese_layout_enabled))}",
         "",
         "[app_hotkeys]",
         f"enabled = {_toml_val(bool(cfg.app_hotkeys_enabled))}",
-        f"vscode_mbutton_enabled = {_toml_val(bool(cfg.vscode_mbutton_enabled))}",
-        "",
-        "[app_hotkeys.rules]",
     ]
-    for k, v in cfg.app_rules.items():
-        lines.append(f"{_toml_key(k)} = {_toml_val(bool(v))}")
 
     ime = cfg.ime
     lines.extend([
@@ -140,6 +292,40 @@ def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
         f"end_chars = {_toml_val(cfg.hotstring_end_chars)}",
     ])
 
+    for b in cfg.layer_bindings:
+        lines.extend([
+            "",
+            "[[layer_bindings]]",
+            f"layer = {_toml_val(b.layer)}",
+            f"trigger = {_toml_val(b.trigger)}",
+            f"action_type = {_toml_val(b.action_type)}",
+            f"action_value = {_toml_val(b.action_value)}",
+            f"app_filter = {_toml_val(b.app_filter)}",
+            f"enabled = {_toml_val(bool(b.enabled))}",
+            f"note = {_toml_val(b.note)}",
+        ])
+
+    for g in cfg.app_groups:
+        lines.extend([
+            "",
+            "[[app_groups]]",
+            f"name = {_toml_val(g.name)}",
+            f"enabled = {_toml_val(bool(g.enabled))}",
+            f"processes = {_toml_val(list(g.processes))}",
+            f"title_contains = {_toml_val(list(g.title_contains))}",
+            f"class_name = {_toml_val(g.class_name)}",
+        ])
+        for ab in g.bindings:
+            lines.extend([
+                "",
+                "[[app_groups.bindings]]",
+                f"trigger = {_toml_val(ab.trigger)}",
+                f"action_type = {_toml_val(ab.action_type)}",
+                f"action_value = {_toml_val(ab.action_value)}",
+                f"enabled = {_toml_val(bool(ab.enabled))}",
+                f"note = {_toml_val(ab.note)}",
+            ])
+
     for entry in cfg.hotstrings:
         lines.extend([
             "",
@@ -148,6 +334,7 @@ def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
             f"replacement = {_toml_val(entry.replacement)}",
             f"enabled = {_toml_val(bool(entry.enabled))}",
         ])
+
     lines.append("")
     return "\n".join(lines)
 
@@ -164,12 +351,6 @@ def load_enhancements_toml(path: Path) -> EnhancementsConfig:
 
     layers = data.get("layers", {})
     app_hk = data.get("app_hotkeys", {})
-    raw_rules = app_hk.get("rules", {})
-    rules = dict(DEFAULT_APP_RULES)
-    if isinstance(raw_rules, dict):
-        for k, v in raw_rules.items():
-            rules[str(k)] = bool(v)
-
     ime_sec = data.get("ime_indicator", {})
     ime = ImeConfig(
         enabled=bool(ime_sec.get("enabled", True)),
@@ -189,21 +370,71 @@ def load_enhancements_toml(path: Path) -> EnhancementsConfig:
         hide_in_fullscreen=bool(ime_sec.get("hide_in_fullscreen", True)),
     )
 
+    raw_lb = data.get("layer_bindings")
+    if isinstance(raw_lb, list):
+        layer_bindings = [
+            LayerBinding(
+                layer=str(x.get("layer", "f13")),
+                trigger=str(x.get("trigger", "")),
+                action_type=str(x.get("action_type", "chord")),
+                action_value=str(x.get("action_value", "")),
+                app_filter=str(x.get("app_filter", "")),
+                enabled=bool(x.get("enabled", True)),
+                note=str(x.get("note", "")),
+            )
+            for x in raw_lb
+            if isinstance(x, dict) and str(x.get("trigger", "")).strip()
+        ]
+    else:
+        layer_bindings = default_layer_bindings()
+
+    raw_ag = data.get("app_groups")
+    if isinstance(raw_ag, list):
+        app_groups: list[AppHotkeyGroup] = []
+        for g in raw_ag:
+            if not isinstance(g, dict):
+                continue
+            procs = g.get("processes", [])
+            titles = g.get("title_contains", [])
+            raw_b = g.get("bindings", [])
+            bindings = [
+                AppHotkeyBinding(
+                    trigger=str(b.get("trigger", "")),
+                    action_type=str(b.get("action_type", "chord")),
+                    action_value=str(b.get("action_value", "")),
+                    enabled=bool(b.get("enabled", True)),
+                    note=str(b.get("note", "")),
+                )
+                for b in raw_b
+                if isinstance(b, dict) and str(b.get("trigger", "")).strip()
+            ]
+            app_groups.append(
+                AppHotkeyGroup(
+                    name=str(g.get("name", "未命名软件")),
+                    enabled=bool(g.get("enabled", True)),
+                    processes=[str(p).strip() for p in procs if str(p).strip()],
+                    title_contains=[str(t).strip() for t in titles if str(t).strip()],
+                    class_name=str(g.get("class_name", "")).strip(),
+                    bindings=bindings,
+                )
+            )
+    else:
+        app_groups = default_app_groups()
+
     hs_sec = data.get("hotstrings", {})
     raw_items = hs_sec.get("items")
     if isinstance(raw_items, list):
-        items: list[HotstringEntry] = []
-        for it in raw_items:
-            if isinstance(it, dict) and str(it.get("trigger", "")).strip():
-                items.append(
-                    HotstringEntry(
-                        trigger=str(it["trigger"]),
-                        replacement=str(it.get("replacement", "")),
-                        enabled=bool(it.get("enabled", True)),
-                    )
-                )
+        hotstrings = [
+            HotstringEntry(
+                trigger=str(it["trigger"]),
+                replacement=str(it.get("replacement", "")),
+                enabled=bool(it.get("enabled", True)),
+            )
+            for it in raw_items
+            if isinstance(it, dict) and str(it.get("trigger", "")).strip()
+        ]
     else:
-        items = default_hotstrings()
+        hotstrings = default_hotstrings()
 
     return EnhancementsConfig(
         f13_layer_enabled=bool(layers.get("f13_layer_enabled", True)),
@@ -211,14 +442,15 @@ def load_enhancements_toml(path: Path) -> EnhancementsConfig:
         numpad_enter_layer_enabled=bool(layers.get("numpad_enter_layer_enabled", True)),
         j_macro_enabled=bool(layers.get("j_macro_enabled", True)),
         j_tap_ms=max(80, min(1000, int(layers.get("j_tap_ms", 300)))),
+        j_passthrough_letters=str(layers.get("j_passthrough_letters", "acehilmnopsuxyz")),
         space_esc_enabled=bool(layers.get("space_esc_enabled", True)),
         japanese_layout_enabled=bool(layers.get("japanese_layout_enabled", False)),
         app_hotkeys_enabled=bool(app_hk.get("enabled", True)),
-        app_rules=rules,
-        vscode_mbutton_enabled=bool(app_hk.get("vscode_mbutton_enabled", True)),
         hotstrings_enabled=bool(hs_sec.get("enabled", True)),
         hotstring_end_chars=str(hs_sec.get("end_chars", "\t ;")),
-        hotstrings=items,
+        layer_bindings=layer_bindings,
+        app_groups=app_groups,
+        hotstrings=hotstrings,
         ime=ime,
     )
 

@@ -3,7 +3,7 @@
 [layers]
 f13_layer_enabled = true
 f13_tap_ms = 250
-numpad_enter_layer_enabled = true
+numpad_enter_layer_enabled = false
 j_macro_enabled = true
 j_tap_ms = 300
 j_passthrough_letters = "acehilmnopsuxyz"

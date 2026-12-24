@@ -1,5 +1,7 @@
 __pycache__/
 *.py[cod]
 *.log
-ref/
 .pytest_cache/
+ref/
+legacy/
+configs/app.toml

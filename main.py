@@ -6,8 +6,8 @@ import argparse
 import importlib.util
 from pathlib import Path
 
-APP_ID = "KeyboardStudio.DesktopApp"
-APP_TITLE = "键盘助手 · Keyboard Studio"
+APP_ID = "KeyDeck.DesktopApp"
+APP_TITLE = "KeyDeck · 键盘助手"
 
 
 def fast_wake_if_running(app_id: str, window_title: str = "") -> bool:

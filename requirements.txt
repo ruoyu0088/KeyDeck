@@ -1,0 +1,2 @@
+imgui-bundle>=1.93.0
+# Install imgui-kit from https://github.com/ruoyu0088/imgui-kit

@@ -47,8 +47,8 @@ from .tab_ime import ImeIndicatorTab
 from .tab_remote import RemoteConfigTab
 from .tab_tester import MainKeyboardTesterTab
 
-APP_ID = "KeyboardStudio.DesktopApp"
-APP_TITLE = "键盘助手 · Keyboard Studio"
+APP_ID = "KeyDeck.DesktopApp"
+APP_TITLE = "KeyDeck · 键盘助手"
 
 
 class KeyboardStudioApp(DesktopApp):
@@ -486,7 +486,7 @@ class KeyboardStudioApp(DesktopApp):
         self.engine.stop()
 
     def get_topbar_title(self) -> str:
-        return "键盘助手"
+        return "KeyDeck"
 
     def measure_topbar_left(self) -> float:
         return self.tabs.measure_tabs("pills")

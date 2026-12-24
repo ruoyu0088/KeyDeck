@@ -171,6 +171,8 @@ user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 user32.DefWindowProcW.restype = LRESULT
 user32.GetMessageW.argtypes = [POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
 user32.GetMessageW.restype = ctypes.c_int
+user32.PeekMessageW.argtypes = [POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT]
+user32.PeekMessageW.restype = wt.BOOL
 user32.TranslateMessage.argtypes = [POINTER(wt.MSG)]
 user32.DispatchMessageW.argtypes = [POINTER(wt.MSG)]
 user32.DispatchMessageW.restype = LRESULT
@@ -481,15 +483,17 @@ class KeyboardHook(threading.Thread):
 
     def run(self) -> None:
         self.thread_id = kernel32.GetCurrentThreadId()
+        # Force creation of this thread's Win32 message queue BEFORE installing WH_KEYBOARD_LL (matches pynput)
+        msg = wt.MSG()
+        user32.PeekMessageW(byref(msg), None, 0x0400, 0x0400, 0)
         self.hook = user32.SetWindowsHookExW(
-            WH_KEYBOARD_LL, self._proc, kernel32.GetModuleHandleW(None), 0
+            WH_KEYBOARD_LL, self._proc, None, 0
         )
         self.ok = bool(self.hook)
         self._log("ok" if self.ok else "err", "HOOK", f"低级键盘钩子安装 -> {self.ok}")
         self.ready.set()
         if not self.ok:
             return
-        msg = wt.MSG()
         while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
             user32.TranslateMessage(byref(msg))
             user32.DispatchMessageW(byref(msg))
@@ -499,6 +503,158 @@ class KeyboardHook(threading.Thread):
             user32.UnhookWindowsHookEx(self.hook)
             self.hook = None
         if self.thread_id:
+            user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
+
+
+class UnifiedInputThread(threading.Thread):
+    """Single Win32 message-loop thread hosting BOTH WH_KEYBOARD_LL and Raw Input (WM_INPUT).
+
+    Running both on one message loop avoids multi-thread Win32 input queue contention
+    that can delay WH_KEYBOARD_LL delivery for several seconds after startup.
+    """
+
+    def __init__(
+        self,
+        *,
+        on_hook_key: Callable[[HookKey], bool],
+        on_raw_key: Callable[[RawKey], None],
+        on_raw_consumer: Callable[[str, bytes], None] | None = None,
+        on_log: Callable[[str, str, str], None] | None = None,
+    ) -> None:
+        super().__init__(name="win32-input", daemon=True)
+        self.on_hook_key = on_hook_key
+        self.on_raw_key = on_raw_key
+        self.on_raw_consumer = on_raw_consumer
+        self.on_log = on_log
+
+        self.hwnd = None
+        self.hook = None
+        self.thread_id = 0
+        self.hook_ok = False
+        self.raw_ok = False
+        self.consumer_ok = False
+        self.ready = threading.Event()
+        self.device_names: dict[int, str] = {}
+        self._wndproc = WNDPROC(self._wndproc_impl)
+        self._hook_proc = HOOKPROC(self._hook_impl)
+
+    def _log(self, level: str, src: str, msg: str) -> None:
+        if self.on_log is not None:
+            self.on_log(level, src, msg)
+
+    def _device_name(self, hdevice: int) -> str:
+        if hdevice in self.device_names:
+            return self.device_names[hdevice]
+        name = _query_device_name(hdevice)
+        self.device_names[hdevice] = name
+        return name
+
+    def _wndproc_impl(self, hwnd, msg, wparam, lparam):
+        if msg == WM_INPUT:
+            try:
+                self._read_raw(lparam)
+            except Exception as exc:
+                self._log("err", "RAW!", f"读取失败: {exc!r}")
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _read_raw(self, lparam) -> None:
+        size = wt.UINT(0)
+        user32.GetRawInputData(lparam, RID_INPUT, None, byref(size), sizeof(RAWINPUTHEADER))
+        if not size.value:
+            return
+        buf = ctypes.create_string_buffer(size.value)
+        if user32.GetRawInputData(
+            lparam, RID_INPUT, buf, byref(size), sizeof(RAWINPUTHEADER)
+        ) != size.value:
+            return
+        raw = ctypes.cast(buf, POINTER(RAWINPUT)).contents
+        hdevice = int(raw.header.hDevice or 0)
+        if raw.header.dwType == RIM_TYPEKEYBOARD:
+            kb = raw.keyboard
+            event = RawKey(
+                vk=kb.VKey,
+                scan=kb.MakeCode,
+                down=not bool(kb.Flags & 0x01),
+                hdevice=hdevice,
+                name=self._device_name(hdevice) if hdevice else "",
+                extra=kb.ExtraInformation,
+            )
+            self.on_raw_key(event)
+        elif raw.header.dwType == RIM_TYPEHID and self.on_raw_consumer is not None:
+            hid = RAWHID.from_buffer(buf, sizeof(RAWINPUTHEADER))
+            data_off = sizeof(RAWINPUTHEADER) + sizeof(RAWHID)
+            avail = max(0, size.value - data_off)
+            data_len = min(hid.dwSizeHid * hid.dwCount, avail)
+            data = bytes(buf[data_off : data_off + data_len])
+            self.on_raw_consumer(self._device_name(hdevice) if hdevice else "", data)
+
+    def _hook_impl(self, ncode, wparam, lparam):
+        if ncode == HC_ACTION:
+            kb = ctypes.cast(lparam, POINTER(KBDLLHOOKSTRUCT)).contents
+            event = HookKey(
+                vk=int(kb.vkCode),
+                scan=int(kb.scanCode),
+                flags=int(kb.flags),
+                down=wparam in (0x100, 0x104),
+                extra=int(kb.dwExtraInfo),
+            )
+            try:
+                if self.on_hook_key(event):
+                    return 1
+            except Exception as exc:
+                self._log("err", "HOOK!", f"回调异常: {exc!r}")
+        return user32.CallNextHookEx(None, ncode, wparam, lparam)
+
+    def run(self) -> None:
+        self.thread_id = kernel32.GetCurrentThreadId()
+        hinst = kernel32.GetModuleHandleW(None)
+        cls = f"KbStudioInput_{id(self)}"
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = self._wndproc
+        wc.hInstance = hinst
+        wc.lpszClassName = cls
+
+        if user32.RegisterClassW(byref(wc)):
+            self.hwnd = user32.CreateWindowExW(
+                0, cls, "kb_input", 0, 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None
+            )
+
+        # Install WH_KEYBOARD_LL FIRST on this thread's message queue
+        self.hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, self._hook_proc, None, 0)
+        self.hook_ok = bool(self.hook)
+        self._log("ok" if self.hook_ok else "err", "HOOK", f"低级键盘钩子安装 -> {self.hook_ok}")
+
+        # Register Raw Input (keyboard + consumer HID) on the same message-only window
+        if self.hwnd:
+            rid = RAWINPUTDEVICE(1, 6, RIDEV_INPUTSINK, self.hwnd)
+            ctypes.set_last_error(0)
+            self.raw_ok = bool(user32.RegisterRawInputDevices(byref(rid), 1, sizeof(RAWINPUTDEVICE)))
+            self._log("ok" if self.raw_ok else "err", "RAW", f"键盘 Raw Input 注册 -> {self.raw_ok}")
+
+            consumer = RAWINPUTDEVICE(0x0C, 0x01, RIDEV_INPUTSINK, self.hwnd)
+            ctypes.set_last_error(0)
+            self.consumer_ok = bool(
+                user32.RegisterRawInputDevices(byref(consumer), 1, sizeof(RAWINPUTDEVICE))
+            )
+            self._log("ok" if self.consumer_ok else "warn", "RAW", f"Consumer HID 注册 -> {self.consumer_ok}")
+
+        self.ready.set()
+        if not (self.hook_ok or self.raw_ok):
+            return
+
+        msg = wt.MSG()
+        while user32.GetMessageW(byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(byref(msg))
+            user32.DispatchMessageW(byref(msg))
+
+    def stop(self) -> None:
+        if self.hook:
+            user32.UnhookWindowsHookEx(self.hook)
+            self.hook = None
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_QUIT, 0, 0)
+        elif self.thread_id:
             user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
 
 

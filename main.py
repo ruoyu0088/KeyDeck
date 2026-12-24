@@ -29,6 +29,7 @@ def main() -> None:
     parser.add_argument("--theme", default=None, help="强制指定启动主题名")
     parser.add_argument("--tray", action="store_true", help="启动后直接隐藏到系统托盘")
     parser.add_argument("--no-listener", action="store_true", help="禁用全局键盘钩子（仅界面预览）")
+    parser.add_argument("--no-ime", action="store_true", help="禁用输入法悬浮指示器")
     args = parser.parse_args()
 
     if not args.no_listener and fast_wake_if_running(APP_ID, window_title=APP_TITLE):
@@ -41,6 +42,7 @@ def main() -> None:
         start_listener=not args.no_listener,
         start_in_tray=args.tray,
         single_instance=not args.no_listener,
+        enable_ime_thread=not args.no_ime,
     )
     app.run(force_theme=args.theme)
 

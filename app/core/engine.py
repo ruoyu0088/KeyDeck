@@ -28,11 +28,10 @@ from .remapper import CompiledProfile, RemapEngine
 from .toml_config import RemapperProfile
 from .win32_input import (
     ActionSender,
-    KeyboardHook,
     MAGIC,
     MouseHook,
     RawDeviceInfo,
-    RawListener,
+    UnifiedInputThread,
     extract_vid_pid,
     foreground_info,
     is_admin,
@@ -60,7 +59,9 @@ class KeyboardEngine:
         remapper_enabled: bool = True,
         debouncer_enabled: bool = True,
         debouncer_threshold_ms: int = 50,
+        enable_ime_thread: bool = True,
     ) -> None:
+        self._enable_ime_thread = enable_ime_thread
         self.events: queue.Queue[EngineEvent] = queue.Queue()
         self.sender = ActionSender(on_log=self._emit_log)
         compiled = CompiledProfile.compile(profile)
@@ -94,8 +95,7 @@ class KeyboardEngine:
             on_log=self._emit_log,
         )
 
-        self.raw_listener: RawListener | None = None
-        self.hook: KeyboardHook | None = None
+        self.input_thread: UnifiedInputThread | None = None
         self.mouse_hook: MouseHook | None = None
         self.running = False
         self.admin = is_admin()
@@ -127,20 +127,19 @@ class KeyboardEngine:
 
         self.own_pid = os.getpid()
         self.sender.start()
-        self.raw_listener = RawListener(
-            self._on_raw_key,
-            self._on_raw_consumer,
+        self.input_thread = UnifiedInputThread(
+            on_hook_key=self._on_hook_key,
+            on_raw_key=self._on_raw_key,
+            on_raw_consumer=self._on_raw_consumer,
             on_log=self._emit_log,
         )
-        self.hook = KeyboardHook(self._on_hook_key, on_log=self._emit_log)
-        self.raw_listener.start()
-        self.hook.start()
-        self.ime_indicator.start()
-        self.raw_listener.ready.wait(2.0)
-        self.hook.ready.wait(2.0)
-        self.raw_ok = bool(self.raw_listener.ok)
-        self.consumer_ok = bool(self.raw_listener.consumer_ok)
-        self.hook_ok = bool(self.hook.ok)
+        self.input_thread.start()
+        if self._enable_ime_thread:
+            self.ime_indicator.start()
+        self.input_thread.ready.wait(2.0)
+        self.raw_ok = bool(self.input_thread.raw_ok)
+        self.consumer_ok = bool(self.input_thread.consumer_ok)
+        self.hook_ok = bool(self.input_thread.hook_ok)
         self.running = True
         self._sync_mouse_hook(foreground_info())
         if not self.admin:
@@ -154,15 +153,12 @@ class KeyboardEngine:
         if not self.running:
             return
         self.running = False
-        if self.hook is not None:
-            self.hook.stop()
-            self.hook = None
+        if self.input_thread is not None:
+            self.input_thread.stop()
+            self.input_thread = None
         if self.mouse_hook is not None:
             self.mouse_hook.stop()
             self.mouse_hook = None
-        if self.raw_listener is not None:
-            self.raw_listener.stop()
-            self.raw_listener = None
         self.ime_indicator.stop()
         self.sender.stop()
 

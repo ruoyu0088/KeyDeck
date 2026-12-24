@@ -60,6 +60,7 @@ class KeyboardStudioApp(DesktopApp):
         start_listener: bool = True,
         start_in_tray: bool = False,
         single_instance: bool = True,
+        enable_ime_thread: bool = True,
     ) -> None:
         self.configs_dir = (configs_dir or (Path(__file__).resolve().parents[2] / "configs")).resolve()
         self.configs_dir.mkdir(parents=True, exist_ok=True)
@@ -97,6 +98,7 @@ class KeyboardStudioApp(DesktopApp):
             remapper_enabled=self.app_cfg.remapper_enabled,
             debouncer_enabled=self.app_cfg.debouncer_enabled,
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
+            enable_ime_thread=enable_ime_thread,
         )
 
         # Widgets

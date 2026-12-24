@@ -1,0 +1,316 @@
+"""Unified KeyboardEngine coordinating single WH_KEYBOARD_LL hook, Raw Input,
+main-keyboard debouncer, G20S remote remapper, key capture, and recent window tracking."""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from .debouncer import DebouncerEngine
+from .keymap import (
+    HookKey,
+    MEDIA_VKS,
+    MODIFIER_VKS,
+    RawKey,
+    WindowInfo,
+    consumer_usage,
+    consumer_usage_name,
+    format_combo,
+    key_name,
+)
+from .remapper import CompiledProfile, RemapEngine
+from .toml_config import RemapperProfile
+from .win32_input import (
+    ActionSender,
+    KeyboardHook,
+    MAGIC,
+    RawDeviceInfo,
+    RawListener,
+    extract_vid_pid,
+    foreground_info,
+    is_admin,
+    is_vk_down,
+    list_raw_devices,
+)
+
+CaptureMode = Literal["none", "remote_key", "combo", "device"]
+
+
+@dataclass(frozen=True)
+class EngineEvent:
+    kind: str  # "log" | "remote_flash" | "mode" | "capture" | "device_activity"
+    payload: Any
+
+
+class KeyboardEngine:
+    """Single-hook orchestrator safe for integration with DesktopApp."""
+
+    def __init__(
+        self,
+        profile: RemapperProfile,
+        *,
+        remapper_enabled: bool = True,
+        debouncer_enabled: bool = True,
+        debouncer_threshold_ms: int = 50,
+    ) -> None:
+        self.events: queue.Queue[EngineEvent] = queue.Queue()
+        self.sender = ActionSender(on_log=self._emit_log)
+        compiled = CompiledProfile.compile(profile)
+
+        self.remapper = RemapEngine(
+            compiled,
+            self.sender,
+            on_log=self._emit_log,
+            on_remote_button=self._emit_remote_flash,
+            on_mode_change=self._emit_mode_change,
+        )
+        self.remapper.enabled = remapper_enabled
+
+        self.debouncer = DebouncerEngine(
+            threshold_ms=debouncer_threshold_ms,
+            suppress_enabled=debouncer_enabled,
+            on_chatter=self._on_chatter,
+        )
+
+        self.raw_listener: RawListener | None = None
+        self.hook: KeyboardHook | None = None
+        self.running = False
+        self.admin = is_admin()
+        self.raw_ok = False
+        self.consumer_ok = False
+        self.hook_ok = False
+
+        # Capture state (for GUI "press to record" buttons)
+        self._capture_lock = threading.Lock()
+        self._capture_mode: CaptureMode = "none"
+
+        # Diagnostics & recent foreground windows
+        self.last_raw_text: str = "—"
+        self.last_consumer_text: str = "—"
+        self.last_active_device: str = ""
+        self.last_activity_ts: float = 0.0
+        self.recent_windows: list[WindowInfo] = []
+        self._last_fg_poll: float = 0.0
+        self.current_fg: WindowInfo = WindowInfo(0, "", "", 0, "")
+        self.own_pid: int = 0
+
+        # Remote button flash timestamps for G20S canvas
+        self.remote_flash_until: dict[str, float] = {}
+
+    def start(self) -> None:
+        if self.running:
+            return
+        import os
+
+        self.own_pid = os.getpid()
+        self.sender.start()
+        self.raw_listener = RawListener(
+            self._on_raw_key,
+            self._on_raw_consumer,
+            on_log=self._emit_log,
+        )
+        self.hook = KeyboardHook(self._on_hook_key, on_log=self._emit_log)
+        self.raw_listener.start()
+        self.raw_listener.ready.wait(3.0)
+        self.hook.start()
+        self.hook.ready.wait(3.0)
+        self.raw_ok = bool(self.raw_listener.ok)
+        self.consumer_ok = bool(self.raw_listener.consumer_ok)
+        self.hook_ok = bool(self.hook.ok)
+        self.running = True
+        if not self.admin:
+            self._emit_log(
+                "warn",
+                "MAIN",
+                "当前为标准权限运行；管理员权限窗口（如任务管理器）会绕过低级钩子。",
+            )
+
+    def stop(self) -> None:
+        if not self.running:
+            return
+        self.running = False
+        if self.hook is not None:
+            self.hook.stop()
+            self.hook = None
+        if self.raw_listener is not None:
+            self.raw_listener.stop()
+            self.raw_listener = None
+        self.sender.stop()
+
+    def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
+        compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)
+        self.remapper.update_profile(compiled)
+
+    def set_remapper_enabled(self, enabled: bool) -> None:
+        self.remapper.enabled = bool(enabled)
+        self._emit_log("info", "REMAP", f"遥控器映射已{'启用' if enabled else '暂停'}")
+
+    def set_debouncer_config(self, threshold_ms: int, enabled: bool) -> None:
+        self.debouncer.set_config(threshold_ms, enabled)
+
+    # ---------------- Capture API for GUI ----------------
+    def start_capture(self, mode: CaptureMode) -> None:
+        with self._capture_lock:
+            self._capture_mode = mode
+
+    def cancel_capture(self) -> None:
+        with self._capture_lock:
+            self._capture_mode = "none"
+
+    @property
+    def capture_mode(self) -> CaptureMode:
+        with self._capture_lock:
+            return self._capture_mode
+
+    # ---------------- Internal hook & raw callbacks ----------------
+    def _emit_log(self, level: str, src: str, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        self.events.put(EngineEvent("log", (level, f"[{ts}] {src:<6} {msg}")))
+
+    def _emit_remote_flash(self, kind: str, key_token: str) -> None:
+        self.remote_flash_until[key_token] = time.perf_counter() + 0.25
+        self.last_activity_ts = time.perf_counter()
+        self.events.put(EngineEvent("remote_flash", (kind, key_token)))
+
+    def _emit_mode_change(self, mode: str) -> None:
+        self.last_activity_ts = time.perf_counter()
+        self.events.put(EngineEvent("mode", mode))
+
+    def _on_chatter(self, kid: str, label: str, dt_ms: float, intercepted: bool) -> None:
+        tag = "[已拦截]" if intercepted else "[仅记录]"
+        self._emit_log("err", "CHATTER", f"主键盘 [{label}] 双击 Δt = {dt_ms:.1f} ms {tag}")
+
+    def _on_raw_key(self, event: RawKey) -> None:
+        if event.hdevice and event.extra != MAGIC:
+            self.last_activity_ts = time.perf_counter()
+            self.last_active_device = event.name
+            self.last_raw_text = (
+                f"{'按下' if event.down else '抬起'} {key_name(event.vk)} "
+                f"(0x{event.vk:02X}) · {extract_vid_pid(event.name)}"
+            )
+            self.events.put(EngineEvent("device_activity", event.name))
+
+            with self._capture_lock:
+                cmode = self._capture_mode
+                if cmode == "device" and event.down:
+                    self._capture_mode = "none"
+                    self.events.put(
+                        EngineEvent("capture", ("device", extract_vid_pid(event.name), event.name))
+                    )
+                    return
+
+        self.remapper.on_raw(event)
+
+    def _on_raw_consumer(self, name: str, data: bytes) -> None:
+        usage = consumer_usage(data)
+        self.last_activity_ts = time.perf_counter()
+        if name:
+            self.last_active_device = name
+            self.events.put(EngineEvent("device_activity", name))
+        if usage:
+            uname = consumer_usage_name(usage)
+            self.last_consumer_text = f"{uname} (0x{usage:04X}) · bytes={data.hex(' ')}"
+            with self._capture_lock:
+                cmode = self._capture_mode
+                if cmode == "device" and name:
+                    self._capture_mode = "none"
+                    self.events.put(
+                        EngineEvent("capture", ("device", extract_vid_pid(name), name))
+                    )
+                    return
+                if cmode == "remote_key":
+                    self._capture_mode = "none"
+                    self.events.put(EngineEvent("capture", ("remote_key", "consumer", uname)))
+                    return
+
+        self.remapper.on_consumer(name, data)
+
+    def _on_hook_key(self, event: HookKey) -> bool:
+        if event.extra == MAGIC:
+            return False
+
+        self.last_activity_ts = time.perf_counter()
+
+        # Check active GUI capture modes first
+        with self._capture_lock:
+            cmode = self._capture_mode
+
+        if cmode in ("remote_key", "combo") and event.down:
+            if event.vk == 0x1B:  # Esc cancels capture
+                self.cancel_capture()
+                self.events.put(EngineEvent("capture", ("cancelled",)))
+                return True
+            if cmode == "remote_key":
+                if not event.injected or event.vk in MEDIA_VKS:
+                    kname = key_name(event.vk)
+                    self.cancel_capture()
+                    self.events.put(EngineEvent("capture", ("remote_key", "vk", kname)))
+                    return True
+            elif cmode == "combo":
+                if event.vk in MODIFIER_VKS:
+                    return True
+                mods: list[int] = []
+                if is_vk_down(0xA2) or is_vk_down(0xA3) or is_vk_down(0x11):
+                    mods.append(0xA2)
+                if is_vk_down(0xA0) or is_vk_down(0xA1) or is_vk_down(0x10):
+                    mods.append(0xA0)
+                if is_vk_down(0xA4) or is_vk_down(0xA5) or is_vk_down(0x12):
+                    mods.append(0xA4)
+                if is_vk_down(0x5B) or is_vk_down(0x5C):
+                    mods.append(0x5B)
+                combo_str = format_combo(mods, event.vk)
+                self.cancel_capture()
+                self.events.put(EngineEvent("capture", ("combo", combo_str)))
+                return True
+
+        # Stage 1: Main-keyboard-only debouncer
+        is_remote = self.remapper.mode.is_remote()
+        if self.debouncer.on_hook_key(event, is_remote=is_remote):
+            return True
+
+        # Stage 2: Device-aware remapper
+        return self.remapper.on_key(event)
+
+    # ---------------- UI frame polling ----------------
+    def poll_foreground(self) -> None:
+        now = time.perf_counter()
+        if now - self._last_fg_poll < 0.35:
+            return
+        self._last_fg_poll = now
+        fg = foreground_info()
+        self.current_fg = fg
+        if not fg.process or fg.pid == self.own_pid:
+            return
+        # Maintain recent unique (process, title) list (max 15)
+        key = (fg.process.casefold(), fg.title)
+        self.recent_windows = [
+            w for w in self.recent_windows if (w.process.casefold(), w.title) != key
+        ]
+        self.recent_windows.insert(0, fg)
+        if len(self.recent_windows) > 15:
+            del self.recent_windows[15:]
+
+    def drain_events(self, limit: int = 256) -> list[EngineEvent]:
+        out: list[EngineEvent] = []
+        for _ in range(limit):
+            try:
+                out.append(self.events.get_nowait())
+            except queue.Empty:
+                break
+        return out
+
+    def list_devices(self) -> list[RawDeviceInfo]:
+        return list_raw_devices(include_hid=True)
+
+    def is_visual_busy(self) -> bool:
+        now = time.perf_counter()
+        if self.debouncer.any_visual_active(now):
+            return True
+        if any(now < ts for ts in self.remote_flash_until.values()):
+            return True
+        if self.remapper.mode.is_remote():
+            return True
+        return (now - self.last_activity_ts) < 0.45

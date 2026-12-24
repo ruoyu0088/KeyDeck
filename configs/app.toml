@@ -1,0 +1,10 @@
+# Keyboard Studio 应用全局设置 (TOML)
+
+[app]
+active_profile = "default.toml"
+remapper_enabled = true
+verbose_log = false
+
+[debouncer]
+enabled = true
+threshold_ms = 50

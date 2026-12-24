@@ -1,0 +1,30 @@
+# Keyboard Studio 遥控器映射方案 (TOML)
+
+[profile]
+name = "媒体键与数字快捷键方案"
+
+[remapper]
+remote_match = ["VID_4842&PID_0001"]
+mode_timeout_sec = 5.0
+default_action = "self"
+media_action = "none"
+suppress_unmapped = false
+ignore_repeat = true
+log_keys = true
+
+[mappings]
+1 = "ctrl+1"
+2 = "F14"
+3 = "ctrl+shift+3"
+4 = "win+h"
+5 = "F15"
+media_play_pause = "F16"
+media_next = "F17"
+media_prev = "F18"
+volume_up = "F19"
+volume_down = "F20"
+volume_mute = "F21"
+
+[consumer_mappings]
+ok = "enter"
+voice = "win+h"

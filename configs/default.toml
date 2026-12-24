@@ -1,0 +1,51 @@
+# Keyboard Studio 遥控器映射方案 (TOML)
+
+[profile]
+name = "G20S 默认方案"
+
+[remapper]
+remote_match = ["VID_4842&PID_0001"]
+mode_timeout_sec = 5.0
+default_action = "self"
+media_action = "none"
+suppress_unmapped = false
+ignore_repeat = true
+log_keys = true
+
+[mappings]
+volume_mute = "none"
+volume_down = "none"
+volume_up = "none"
+media_prev = "none"
+media_play_pause = "none"
+media_next = "none"
+
+[consumer_mappings]
+ok = "enter"
+voice = "win+h"
+
+[[window_rules]]
+name = "DeepSeek 语音聊天"
+enabled = true
+processes = ["chrome.exe", "msedge.exe", "brave.exe"]
+title_contains = ["DeepSeek -", "- DeepSeek"]
+
+[window_rules.mappings]
+media_next = "ctrl+enter"
+media_play_pause = "ctrl+alt+p"
+
+[window_rules.consumer_mappings]
+voice = ["ctrl+/", "win+h"]
+
+[[window_rules]]
+name = "记事本快捷键"
+enabled = false
+processes = ["notepad.exe"]
+title_contains = []
+
+[window_rules.mappings]
+1 = "ctrl+1"
+2 = "ctrl+2"
+3 = "ctrl+3"
+4 = "ctrl+4"
+5 = "ctrl+5"

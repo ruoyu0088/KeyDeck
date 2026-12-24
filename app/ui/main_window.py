@@ -1,0 +1,454 @@
+"""Main DesktopApp window for Keyboard Studio (imgui-kit)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from imgui_bundle import imgui
+from imgui_kit import (
+    CommandItem,
+    CommandPalette,
+    DesktopApp,
+    IconButton,
+    LogConsole,
+    MessageDialog,
+    SplitPane,
+    StatusBadge,
+    StatusBar,
+    TabControl,
+    TabItem,
+    Toolbar,
+    ToolbarButton,
+    default_settings_path,
+)
+
+from ..core.engine import KeyboardEngine
+from ..core.keymap import ConfigError
+from ..core.toml_config import (
+    AppConfig,
+    RemapperProfile,
+    create_default_profile,
+    import_legacy_json,
+    load_app_config,
+    load_profile_toml,
+    save_app_config,
+    save_profile_toml,
+)
+from .tab_devices import DevicesAndMonitorTab
+from .tab_remote import RemoteConfigTab
+from .tab_tester import MainKeyboardTesterTab
+
+APP_ID = "KeyboardStudio.DesktopApp"
+APP_TITLE = "键盘助手 · Keyboard Studio"
+
+
+class KeyboardStudioApp(DesktopApp):
+    def __init__(
+        self,
+        *,
+        configs_dir: Path | None = None,
+        initial_theme: str | None = None,
+        start_listener: bool = True,
+        start_in_tray: bool = False,
+        single_instance: bool = True,
+    ) -> None:
+        self.configs_dir = (configs_dir or (Path(__file__).resolve().parents[2] / "configs")).resolve()
+        self.configs_dir.mkdir(parents=True, exist_ok=True)
+        self.app_toml_path = self.configs_dir / "app.toml"
+        self.app_cfg: AppConfig = load_app_config(self.app_toml_path)
+        self._start_in_tray = start_in_tray
+        self._tray_deferred_done = False
+
+        super().__init__(
+            app_id=APP_ID,
+            title=APP_TITLE,
+            window_title=APP_TITLE,
+            size=(1240, 790),
+            min_size=(940, 620),
+            default_theme=initial_theme or "dark",
+            settings_path=default_settings_path("KeyboardStudio"),
+            single_instance=single_instance,
+            minimize_to_tray=False,
+            close_to_tray=False,
+            tray_tooltip=APP_TITLE,
+        )
+        if initial_theme:
+            self.request_theme(initial_theme)
+
+        self.profile: RemapperProfile = self._load_initial_profile()
+        self.engine = KeyboardEngine(
+            self.profile,
+            remapper_enabled=self.app_cfg.remapper_enabled,
+            debouncer_enabled=self.app_cfg.debouncer_enabled,
+            debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
+        )
+        if start_listener:
+            self.engine.start()
+
+        # Widgets
+        self.console = LogConsole(
+            "##studio_log",
+            title="运行日志（双击拦截 / 遥控器映射 / 模式切换）",
+            show_filter=True,
+            max_lines=10000,
+        )
+        self.msg_dialog = MessageDialog("##studio_msg")
+
+        self.tab_remote = RemoteConfigTab(
+            get_profile=lambda: self.profile,
+            get_profile_files=self._list_profile_files,
+            on_switch_profile=self._switch_profile,
+            on_new_profile=self._create_new_profile,
+            on_duplicate_profile=self._duplicate_profile,
+            on_delete_profile=self._delete_current_profile,
+            on_import_json=self._open_import_json_dialog,
+            on_profile_mutated=self._save_and_apply_profile,
+            engine=self.engine,
+            toast=self._toast_proxy,
+        )
+        self.tab_tester = MainKeyboardTesterTab(
+            debouncer=self.engine.debouncer,
+            on_debouncer_changed=self._on_debouncer_changed,
+            toast=self._toast_proxy,
+        )
+        self.tab_devices = DevicesAndMonitorTab(
+            engine=self.engine,
+            get_profile=lambda: self.profile,
+            on_bind_remote_token=self._bind_remote_token,
+            on_apply_raw_toml=self._apply_raw_toml_profile,
+            toast=self._toast_proxy,
+        )
+
+        self.tabs = TabControl(
+            "##main_tabs",
+            [
+                TabItem("remote", "遥控器配置", lambda: self.tab_remote.render(self.theme, self.fonts)),
+                TabItem("tester", "主键盘防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
+                TabItem("devices", "设备与监视", lambda: self.tab_devices.render(self.theme)),
+            ],
+            active_key="remote",
+        )
+
+        self.split = SplitPane(
+            "##main_vsplit",
+            self.tabs.render_content,
+            self.console,
+            orientation="vertical",
+            size=165.0,
+            fixed_pane="second",
+            min_size=100.0,
+            max_size=360.0,
+            collapsed=True,
+        )
+
+        self.topbar_toolbar = Toolbar([
+            StatusBadge(self._mode_badge_text, tone=self._mode_badge_tone, tooltip="当前活跃输入设备模式"),
+            ToolbarButton(
+                "##tb_remap",
+                lambda: "映射: 开" if self.engine.remapper.enabled else "映射: 关",
+                self._toggle_remapper,
+                variant="accent",
+                tooltip="总开关：启用或暂停遥控器按键重映射",
+            ),
+            ToolbarButton(
+                "##tb_deb",
+                lambda: "防抖: 开" if self.engine.debouncer.suppress_enabled else "防抖: 关",
+                self._toggle_debouncer,
+                tooltip="总开关：启用或暂停主键盘双击拦截（仅作用于主键盘）",
+            ),
+            IconButton(
+                "##tb_log",
+                "console",
+                self.split.toggle_collapsed,
+                active=lambda: not self.split.collapsed,
+                tooltip="展开 / 折叠底部运行日志",
+            ),
+        ])
+
+        self.status_bar = StatusBar(
+            "##studio_sb",
+            text=self._status_bar_text,
+            tone=self._status_bar_tone,
+            right_items=[
+                lambda: f"方案: {self.profile.name}",
+                "Esc 进托盘 · Ctrl+K 命令面板",
+            ],
+        )
+
+        self.palette = CommandPalette(
+            "##studio_palette",
+            [
+                CommandItem("hide_tray", "隐藏到系统托盘", self.hide_to_tray, category="窗口", shortcut="Esc"),
+                CommandItem("reset_local", "重置为主键盘 (Local) 模式", self._reset_local, category="遥控器"),
+                CommandItem("toggle_remap", "切换遥控器映射开关", self._toggle_remapper, category="遥控器"),
+                CommandItem("toggle_deb", "切换主键盘双击拦截开关", self._toggle_debouncer, category="主键盘"),
+                CommandItem("reset_tester", "重置主键盘按键统计", self.engine.debouncer.reset, category="主键盘"),
+                CommandItem("view_toml", "查看 / 编辑当前方案 TOML 源码", self.tab_devices.open_toml_viewer, category="配置"),
+                CommandItem("toggle_log", "展开 / 折叠运行日志", self.split.toggle_collapsed, category="视图"),
+                CommandItem("quit_app", "退出键盘助手", self.request_exit, category="窗口"),
+            ],
+        )
+
+    # ---------------- Profile & settings management ----------------
+    def _toast_proxy(self, message: str, tone: str = "info") -> None:
+        self.toast(message, tone)  # type: ignore[arg-type]
+
+    def _list_profile_files(self) -> list[Path]:
+        files = sorted(
+            p for p in self.configs_dir.glob("*.toml")
+            if p.name.lower() != "app.toml"
+        )
+        if not files:
+            default_path = self.configs_dir / "default.toml"
+            save_profile_toml(create_default_profile(default_path), default_path)
+            files = [default_path]
+        return files
+
+    def _load_initial_profile(self) -> RemapperProfile:
+        target = self.configs_dir / self.app_cfg.active_profile
+        if not target.exists():
+            files = self._list_profile_files()
+            target = files[0]
+            self.app_cfg.active_profile = target.name
+            save_app_config(self.app_cfg, self.app_toml_path)
+        try:
+            return load_profile_toml(target)
+        except ConfigError:
+            prof = create_default_profile(self.configs_dir / "default.toml")
+            save_profile_toml(prof)
+            return prof
+
+    def _save_and_apply_profile(self, message: str = "") -> None:
+        try:
+            save_profile_toml(self.profile)
+            self.engine.apply_profile(self.profile, reload_handlers=True)
+            if message:
+                self.toast(message, "ok")
+        except ConfigError as exc:
+            self.toast(f"保存/应用配置失败: {exc}", "err")
+
+    def _switch_profile(self, path: Path) -> None:
+        try:
+            prof = load_profile_toml(path)
+            self.engine.apply_profile(prof, reload_handlers=True)
+            self.profile = prof
+            self.app_cfg.active_profile = path.name
+            save_app_config(self.app_cfg, self.app_toml_path)
+            self.toast(f"已切换到方案「{prof.name}」", "ok")
+        except ConfigError as exc:
+            self.toast(f"切换方案失败: {exc}", "err")
+
+    def _create_new_profile(self, name: str) -> None:
+        safe = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in name).strip("_") or "custom"
+        path = self.configs_dir / f"{safe}.toml"
+        if path.exists():
+            self.toast(f"文件 {path.name} 已存在", "warn")
+            return
+        prof = RemapperProfile(
+            name=name,
+            remote_match=list(self.profile.remote_match),
+            path=path,
+        )
+        save_profile_toml(prof, path)
+        self._switch_profile(path)
+
+    def _duplicate_profile(self) -> None:
+        base = self.profile.path.stem if self.profile.path else "profile"
+        idx = 1
+        while (self.configs_dir / f"{base}_copy{idx}.toml").exists():
+            idx += 1
+        dst = self.configs_dir / f"{base}_copy{idx}.toml"
+        if self.profile.path and self.profile.path.exists():
+            shutil.copyfile(self.profile.path, dst)
+        else:
+            save_profile_toml(self.profile, dst)
+        prof = load_profile_toml(dst)
+        prof.name = f"{self.profile.name} 副本 {idx}"
+        save_profile_toml(prof, dst)
+        self._switch_profile(dst)
+        self.tab_remote.sync_after_profile_change()
+
+    def _delete_current_profile(self) -> None:
+        files = self._list_profile_files()
+        if len(files) <= 1 or self.profile.path is None:
+            self.toast("至少需要保留一个配置方案", "warn")
+            return
+        target = self.profile.path
+
+        def _do_delete() -> None:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError as exc:
+                self.toast(f"删除失败: {exc}", "err")
+                return
+            remaining = self._list_profile_files()
+            self._switch_profile(remaining[0])
+            self.tab_remote.sync_after_profile_change()
+            self.toast(f"已删除方案 {target.name}", "info")
+
+        self.msg_dialog.confirm(
+            "删除方案",
+            f"确定要删除方案「{self.profile.name}」({target.name}) 吗？",
+            danger=True,
+            confirm_label="删除",
+            on_confirm=_do_delete,
+        )
+
+    def _open_import_json_dialog(self) -> None:
+        legacy_dir = self.configs_dir.parent / "legacy"
+        init_dir = str(legacy_dir if legacy_dir.exists() else self.configs_dir)
+        self.dialogs.open_file(
+            "选择要导入的旧 JSON 配置文件",
+            initial_path=init_dir,
+            filters=["JSON 配置 (*.json)", "*.json"],
+            callback=self._on_json_picked,
+        )
+
+    def _on_json_picked(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        src = Path(paths[0])
+        try:
+            prof = import_legacy_json(src)
+            dst = self.configs_dir / f"{src.stem}.toml"
+            idx = 1
+            while dst.exists():
+                dst = self.configs_dir / f"{src.stem}_{idx}.toml"
+                idx += 1
+            save_profile_toml(prof, dst)
+            self._switch_profile(dst)
+            self.tab_remote.sync_after_profile_change()
+            self.toast(f"已将 {src.name} 转换导入为 {dst.name}", "ok")
+        except ConfigError as exc:
+            self.toast(f"导入失败: {exc}", "err")
+
+    def _bind_remote_token(self, token: str) -> None:
+        if token not in self.profile.remote_match:
+            self.profile.remote_match.append(token)
+            self._save_and_apply_profile(f"已将 {token} 设为遥控器")
+        else:
+            self.toast(f"{token} 已在遥控器匹配列表中", "info")
+
+    def _apply_raw_toml_profile(self, parsed: RemapperProfile) -> None:
+        self.profile = parsed
+        self._save_and_apply_profile()
+        self.tab_remote.sync_after_profile_change()
+
+    # ---------------- Quick toggles & status ----------------
+    def _toggle_remapper(self) -> None:
+        new_state = not self.engine.remapper.enabled
+        self.engine.set_remapper_enabled(new_state)
+        self.app_cfg.remapper_enabled = new_state
+        save_app_config(self.app_cfg, self.app_toml_path)
+        self.toast(f"遥控器映射已{'开启' if new_state else '暂停'}", "ok" if new_state else "info")
+
+    def _toggle_debouncer(self) -> None:
+        new_state = not self.engine.debouncer.suppress_enabled
+        self._on_debouncer_changed(self.engine.debouncer.threshold_ms, new_state)
+        self.toast(f"主键盘双击拦截已{'开启' if new_state else '暂停'}", "ok" if new_state else "info")
+
+    def _on_debouncer_changed(self, threshold_ms: int, enabled: bool) -> None:
+        self.engine.set_debouncer_config(threshold_ms, enabled)
+        self.app_cfg.debouncer_threshold_ms = threshold_ms
+        self.app_cfg.debouncer_enabled = enabled
+        save_app_config(self.app_cfg, self.app_toml_path)
+
+    def _reset_local(self) -> None:
+        self.engine.remapper.reset()
+        self.toast("已重置为主键盘 (Local) 模式", "info")
+
+    def _mode_badge_text(self) -> str:
+        if self.engine.remapper.mode.is_remote():
+            rem = self.engine.remapper.mode.remaining_timeout()
+            return f"遥控器 {rem:.1f}s" if rem > 0 else "遥控器模式"
+        return "主键盘"
+
+    def _mode_badge_tone(self) -> str:
+        return "info" if self.engine.remapper.mode.is_remote() else "ok"
+
+    def _status_bar_text(self) -> str:
+        if not self.engine.running:
+            return "预览模式（未启动全局钩子）"
+        parts = [
+            f"钩子:{'OK' if self.engine.hook_ok else 'FAIL'}",
+            f"RawInput:{'OK' if self.engine.raw_ok else 'FAIL'}",
+            f"HID:{'OK' if self.engine.consumer_ok else 'WARN'}",
+        ]
+        if not self.engine.admin:
+            parts.append("标准权限")
+        return " · ".join(parts)
+
+    def _status_bar_tone(self) -> str:
+        if not self.engine.running:
+            return "muted"
+        if not (self.engine.hook_ok and self.engine.raw_ok):
+            return "err"
+        return "ok" if self.engine.admin else "warn"
+
+    # ---------------- DesktopApp lifecycle hooks ----------------
+    def on_tray_menu_items(self) -> list[tuple[str, object]]:
+        remap_lbl = "暂停遥控器映射" if self.engine.remapper.enabled else "启用遥控器映射"
+        deb_lbl = "暂停主键盘防抖" if self.engine.debouncer.suppress_enabled else "启用主键盘防抖"
+        return [
+            (remap_lbl, self._toggle_remapper),
+            (deb_lbl, self._toggle_debouncer),
+            ("重置为主键盘模式", self._reset_local),
+            ("-", None),
+        ]
+
+    def on_pre_new_frame(self) -> None:
+        if self._start_in_tray and not self._tray_deferred_done:
+            self._tray_deferred_done = True
+            self.hide_to_tray()
+
+        self.engine.poll_foreground()
+        for evt in self.engine.drain_events():
+            if evt.kind == "log":
+                level, text = evt.payload
+                self.console.append(text, level)
+            elif evt.kind == "remote_flash":
+                kind, ktoken = evt.payload
+                self.tab_remote.on_remote_button_flashed(kind, ktoken)
+            elif evt.kind == "capture":
+                self.tab_remote.on_capture_result(evt.payload)
+
+    def is_busy(self) -> bool:
+        return self.engine.is_visual_busy() or self.dialogs.is_active()
+
+    def on_before_exit(self) -> None:
+        save_app_config(self.app_cfg, self.app_toml_path)
+        self.engine.stop()
+
+    def measure_topbar_left(self) -> float:
+        return self.tabs.measure_tabs("pills")
+
+    def render_topbar_left(self) -> None:
+        self.tabs.render_tabs("pills")
+
+    def measure_topbar_extra(self) -> float:
+        return self.topbar_toolbar.measure_width()
+
+    def render_topbar_extra(self) -> None:
+        self.topbar_toolbar.render()
+
+    def render_body(self) -> None:
+        # Esc hides to system tray ONLY when no modal/popup, text input, or capture is active
+        if (
+            imgui.is_key_pressed(imgui.Key.escape, False)
+            and not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+            and not imgui.get_io().want_text_input
+            and self.engine.capture_mode == "none"
+        ):
+            self.hide_to_tray()
+
+        sb_h = self.status_bar.measure_height()
+        body_h = max(140.0, imgui.get_content_region_avail().y - sb_h - imgui.get_style().item_spacing.y)
+        self.split.render(0.0, body_h)
+        self.status_bar.render(height=sb_h)
+
+    def render_modals(self) -> None:
+        self.tab_remote.render_modals()
+        self.tab_devices.render_modals()
+        self.msg_dialog.render()
+        self.palette.render()

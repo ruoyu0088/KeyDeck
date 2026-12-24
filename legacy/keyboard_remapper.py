@@ -679,12 +679,31 @@ kernel32.QueryFullProcessImageNameW.restype = wt.BOOL
 
 _T0 = time.perf_counter_ns()
 _log_lock = threading.Lock()
+_VERBOSE = False
 
 
-def log(source: str, msg: str) -> None:
+def set_verbose(on: bool) -> None:
+    """Enable or disable per-key diagnostic logging."""
+    global _VERBOSE
+    _VERBOSE = bool(on)
+
+
+def log(source: str, msg: str, verbose: bool = False) -> None:
+    """Print a log line.
+
+    ``verbose=True`` lines are swallowed unless ``--verbose`` was passed on the
+    command line.  Startup, status and error lines always print.
+    """
+    if verbose and not _VERBOSE:
+        return
     ms = (time.perf_counter_ns() - _T0) / 1_000_000
     with _log_lock:
         print(f"{ms:9.3f} ms  {source:<6} {msg}", flush=True)
+
+
+def vlog(source: str, msg: str) -> None:
+    """Per-key diagnostic log line; suppressed unless --verbose."""
+    log(source, msg, verbose=True)
 
 
 # ---------------------------------------------------------------------------
@@ -958,11 +977,11 @@ class ActionSender:
         sent = user32.SendInput(len(seq), events, sizeof(INPUT))
         if sent != len(seq):
             log(
-                "SEND",
+                "SEND!",
                 f"{action.label}: SendInput {sent}/{len(seq)} err={ctypes.get_last_error()}",
             )
         else:
-            log("SEND", f"{action.label} (vk=0x{action.vk:02X})")
+            vlog("SEND", f"{action.label} (vk=0x{action.vk:02X})")
 
 
 # ---------------------------------------------------------------------------
@@ -1192,19 +1211,18 @@ class RemapEngine:
     def on_raw(self, event: RawKey) -> None:
         if event.hdevice and event.extra != MAGIC:
             self.last_device = event.name
-            if self.config.log_keys:
-                log(
-                    "RAW",
-                    f"{'DOWN' if event.down else 'UP  '} vk=0x{event.vk:02X} "
-                    f"scan=0x{event.scan:02X} dev={event.name}",
-                )
+            vlog(
+                "RAW",
+                f"{'DOWN' if event.down else 'UP  '} vk=0x{event.vk:02X} "
+                f"scan=0x{event.scan:02X} dev={event.name}",
+            )
             change = self.mode.note_raw(event)
             if change:
                 if change == "local":
                     # A key-up may have been lost; don't leave a key stuck in
                     # blocked_down and then swallow its next real press.
                     self.blocked_down.clear()
-                log("MODE", f"-> {change} (from raw device)")
+                vlog("MODE", f"-> {change} (from raw device)")
         else:
             # Synthetic keys have hDevice == 0; nothing to learn from them.
             self.mode.note_raw(event)
@@ -1213,15 +1231,14 @@ class RemapEngine:
         if name:
             self.last_device = name
         usage = consumer_usage(data)
-        if self.config.log_keys:
-            log(
-                "CONSUMER",
-                f"data={data.hex(' ')} usage=0x{usage:04X} "
-                f"({consumer_usage_name(usage)}) dev={name}",
-            )
+        vlog(
+            "CONSUMER",
+            f"data={data.hex(' ')} usage=0x{usage:04X} "
+            f"({consumer_usage_name(usage)}) dev={name}",
+        )
         change = self.mode.note_consumer(name, data)
         if change:
-            log("MODE", f"-> {change} (from consumer device)")
+            vlog("MODE", f"-> {change} (from consumer device)")
 
         if not usage:
             owner = name.casefold()
@@ -1267,7 +1284,7 @@ class RemapEngine:
             raw_result = action.func(ctx)
             elapsed_ms = (time.perf_counter() - started) * 1000
             if elapsed_ms > 50:
-                log("PY", f"{action.label} slow: {elapsed_ms:.1f} ms")
+                vlog("PY", f"{action.label} slow: {elapsed_ms:.1f} ms")
             return coerce_handler_result(raw_result)
         except Exception as exc:
             log(
@@ -1284,15 +1301,13 @@ class RemapEngine:
     ) -> bool:
         label = name_override or f"vk=0x{event.vk:02X}"
         if isinstance(action, SelfAction):
-            if self.config.log_keys:
-                log("PASS", f"{label} self")
+            vlog("PASS", f"{label} self")
             return False
 
         if isinstance(action, NoAction):
             if event.vk:
                 self.blocked_down.add(event.vk)
-            if self.config.log_keys:
-                log("BLOCK", f"{label} -> none")
+            vlog("BLOCK", f"{label} -> none")
             return True
 
         if isinstance(action, PythonAction):
@@ -1300,8 +1315,7 @@ class RemapEngine:
             if actions is None:
                 # A broken handler must not make the keyboard unusable.
                 self.blocked_down.discard(event.vk)
-                if self.config.log_keys:
-                    log("PASS", f"{label} handler failed, fail-open")
+                vlog("PASS", f"{label} handler failed, fail-open")
                 return False
             if not actions:
                 actions = [NoAction()]
@@ -1313,8 +1327,7 @@ class RemapEngine:
                     )
                     self.blocked_down.discard(event.vk)
                     return False
-                if self.config.log_keys:
-                    log("PASS", f"{label} self (python)")
+                vlog("PASS", f"{label} self (python)")
                 return False
             if any(isinstance(a, PythonAction) for a in actions):
                 log("PY!", f"{action.label}: nested py: action is not allowed")
@@ -1324,10 +1337,9 @@ class RemapEngine:
                 self.blocked_down.add(event.vk)
             for item in actions:
                 if isinstance(item, NoAction):
-                    if self.config.log_keys:
-                        log("BLOCK", f"{label} -> none (python)")
+                    vlog("BLOCK", f"{label} -> none (python)")
                 elif isinstance(item, KeyAction):
-                    log(
+                    vlog(
                         "REMAP",
                         f"{label} -> {item.label} (python)",
                     )
@@ -1339,7 +1351,7 @@ class RemapEngine:
         if isinstance(action, KeyAction):
             if event.vk:
                 self.blocked_down.add(event.vk)
-            log(
+            vlog(
                 "REMAP",
                 f"{label} -> {action.label} (swallow down)",
             )
@@ -1374,14 +1386,13 @@ class RemapEngine:
                 if self.config.suppress_unmapped:
                     self.blocked_down.add(event.vk)
                     if self.config.log_keys:
-                        log("BLOCK", f"vk=0x{event.vk:02X} (unmapped remote key)")
-                    return True
-            if self.config.log_keys:
-                log(
-                    "HOOK",
-                    f"pass DOWN vk=0x{event.vk:02X} "
-                    f"mode={'remote' if self.mode.is_remote() else 'local'}",
-                )
+                        vlog("BLOCK", f"vk=0x{event.vk:02X} (unmapped remote key)")
+                        return True
+            vlog(
+                "HOOK",
+                f"pass DOWN vk=0x{event.vk:02X} "
+                f"mode={'remote' if self.mode.is_remote() else 'local'}",
+            )
             return False
 
         # Media keys have no keyboard Raw Input device to learn from, so their
@@ -1390,15 +1401,13 @@ class RemapEngine:
         # swallowed the key-down, and how sticky mode switches back.
         if event.vk in MEDIA_VKS and event.vk in self.blocked_down:
             self.blocked_down.discard(event.vk)
-            if self.config.log_keys:
-                log("HOOK", f"swallow UP vk=0x{event.vk:02X} (media)")
+            vlog("HOOK", f"swallow UP vk=0x{event.vk:02X} (media)")
             return True
         if event.vk in self.blocked_down:
             self.blocked_down.discard(event.vk)
-            if self.config.log_keys:
-                log("HOOK", f"pass UP   vk=0x{event.vk:02X} (for Raw Input)")
-        elif self.config.log_keys:
-            log("HOOK", f"pass UP   vk=0x{event.vk:02X}")
+            vlog("HOOK", f"pass UP   vk=0x{event.vk:02X} (for Raw Input)")
+        else:
+            vlog("HOOK", f"pass UP   vk=0x{event.vk:02X}")
         return False
 
     def reset(self) -> None:
@@ -1457,7 +1466,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--verbose", action="store_true",
-        help="log every key, even unmapped ones",
+        help="print a diagnostic line for every key event (default: quiet)",
     )
     args = parser.parse_args()
 
@@ -1470,8 +1479,7 @@ def main() -> int:
     except ConfigError as exc:
         print(f"Config error: {exc}", file=sys.stderr)
         return 2
-    if args.verbose:
-        config.log_keys = True
+    set_verbose(args.verbose)
 
     if not is_admin():
         log("MAIN", "warning: not elevated; elevated foreground windows will bypass the hook")

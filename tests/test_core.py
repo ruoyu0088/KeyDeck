@@ -190,6 +190,19 @@ class DebouncerMainKeyboardOnlyTests(unittest.TestCase):
         self.assertEqual(deb.keys["a"].count, 1)
         self.assertEqual(deb.keys["a"].press_total, 1)
 
+    def test_unmapped_key_logged_once_per_press(self) -> None:
+        unmapped: list[tuple[int, str]] = []
+        deb = DebouncerEngine(
+            on_unmapped_key=lambda evt, name: unmapped.append((evt.vk, name)),
+        )
+        # F13 (0x7C) is not on the 87-key TKL layout
+        self.assertFalse(deb.on_hook_key(hook(0x7C, True), is_remote=False))
+        # Repeat while held should not spam
+        self.assertFalse(deb.on_hook_key(hook(0x7C, True), is_remote=False))
+        self.assertFalse(deb.on_hook_key(hook(0x7C, False), is_remote=False))
+        self.assertEqual(unmapped, [(0x7C, "f13")])
+        self.assertIn("f13", deb.last_status)
+
 
 if __name__ == "__main__":
     unittest.main()

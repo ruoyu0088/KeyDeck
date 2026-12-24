@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from .keymap import HookKey
+from .keymap import HookKey, MEDIA_VKS, key_name
 
 KEY_FLASH_MIN_SEC = 0.065
 TOTAL_COLS = 74
@@ -178,15 +178,18 @@ class DebouncerEngine:
         suppress_enabled: bool = True,
         on_chatter: Callable[[str, str, float, bool], None] | None = None,
         on_activity: Callable[[str, str, int], None] | None = None,
+        on_unmapped_key: Callable[[HookKey, str], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.threshold_ms = max(1, min(500, int(threshold_ms)))
         self.suppress_enabled = bool(suppress_enabled)
         self.on_chatter = on_chatter
         self.on_activity = on_activity
+        self.on_unmapped_key = on_unmapped_key
 
         self._hook_last_release: dict[int, float] = {}
         self._hook_suppressed: set[int] = set()
+        self._unmapped_down: set[int] = set()
         self.keys: dict[str, KeyVisualState] = {
             kid: KeyVisualState(label=label) for _, _, _, label, kid in LAYOUT_87
         }
@@ -201,6 +204,7 @@ class DebouncerEngine:
         with self._lock:
             self._hook_last_release.clear()
             self._hook_suppressed.clear()
+            self._unmapped_down.clear()
             for st in self.keys.values():
                 st.count = 0
                 st.press_total = 0
@@ -213,12 +217,28 @@ class DebouncerEngine:
         """Process a physical hook event. Returns True to swallow chatter.
 
         Strictly ignores remote-device events (main keyboard only).
+        Keys outside the 87-key TKL layout are reported via ``on_unmapped_key``.
         """
-        if is_remote or event.injected:
+        if is_remote:
+            return False
+        if event.injected and event.vk not in MEDIA_VKS:
             return False
 
         kid = VK_TO_TKL.get(event.vk)
         if not kid:
+            notify_name: str | None = None
+            with self._lock:
+                if event.down:
+                    if event.vk not in self._unmapped_down:
+                        self._unmapped_down.add(event.vk)
+                        notify_name = key_name(event.vk)
+                        self.last_status = (
+                            f"非87键按键：{notify_name} (VK=0x{event.vk:02X}, Scan=0x{event.scan:02X})"
+                        )
+                else:
+                    self._unmapped_down.discard(event.vk)
+            if notify_name is not None and self.on_unmapped_key is not None:
+                self.on_unmapped_key(event, notify_name)
             return False
 
         now_perf = time.perf_counter() if now is None else now

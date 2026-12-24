@@ -79,6 +79,7 @@ class KeyboardEngine:
             threshold_ms=debouncer_threshold_ms,
             suppress_enabled=debouncer_enabled,
             on_chatter=self._on_chatter,
+            on_unmapped_key=self._on_unmapped_main_key,
         )
 
         self.ime_indicator = ImeIndicatorThread(self.enhancements_cfg.ime)
@@ -217,6 +218,15 @@ class KeyboardEngine:
     def _on_chatter(self, kid: str, label: str, dt_ms: float, intercepted: bool) -> None:
         tag = "[已拦截]" if intercepted else "[仅记录]"
         self._emit_log("err", "CHATTER", f"主键盘 [{label}] 双击 Δt = {dt_ms:.1f} ms {tag}")
+
+    def _on_unmapped_main_key(self, event: HookKey, name: str) -> None:
+        ext = 1 if (event.flags & 0x01) else 0
+        inj = 1 if event.injected else 0
+        self._emit_log(
+            "cmd",
+            "KEY",
+            f"非87键按键: {name}  VK=0x{event.vk:02X}  Scan=0x{event.scan:02X}  flags=0x{event.flags:02X} (ext={ext}, inj={inj})",
+        )
 
     def _on_raw_key(self, event: RawKey) -> None:
         if event.hdevice and event.extra != MAGIC:

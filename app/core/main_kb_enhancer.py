@@ -377,6 +377,14 @@ class MainKeyboardEnhancer:
         return False
 
     # ---------------- Mouse middle-button hook ----------------
+    def needs_mouse_hook(self, fg: WindowInfo) -> bool:
+        """True only when an enabled app group with mbutton bindings matches fg."""
+        with self._lock:
+            if not self.config.app_hotkeys_enabled:
+                return False
+            groups = self._app_groups
+        return any(g.mbutton_bindings and g.matches(fg) for g in groups)
+
     def on_mouse_mbutton(self, down: bool) -> bool:
         with self._lock:
             if not self.config.app_hotkeys_enabled:

@@ -131,7 +131,11 @@ class MainKeyboardEnhancerTests(unittest.TestCase):
         self.assertEqual(sender.events, [("bs", 3), ("rich", "import polars as pl")])
 
     def test_vscode_mbutton_and_japanese_layout_toggle(self) -> None:
-        cfg, sender, held, _, win_box, enh = self._make(WindowInfo(1, "app.py - VS Code", "Win", 1, "Code.exe"))
+        vs_fg = WindowInfo(1, "app.py - VS Code", "Win", 1, "Code.exe")
+        np_fg = WindowInfo(2, "notes.txt", "Win", 2, "notepad.exe")
+        cfg, sender, held, _, win_box, enh = self._make(vs_fg)
+        self.assertTrue(enh.needs_mouse_hook(vs_fg))
+        self.assertFalse(enh.needs_mouse_hook(np_fg))
         self.assertTrue(enh.on_mouse_mbutton(True))
         self.assertEqual(sender.events, [("dblclick",), ("chord", "ctrl+shift+f"), ("chord", "enter")])
 

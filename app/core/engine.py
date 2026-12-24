@@ -133,18 +133,16 @@ class KeyboardEngine:
             on_log=self._emit_log,
         )
         self.hook = KeyboardHook(self._on_hook_key, on_log=self._emit_log)
-        self.mouse_hook = MouseHook(self.enhancer.on_mouse_mbutton, on_log=self._emit_log)
         self.raw_listener.start()
         self.hook.start()
-        self.mouse_hook.start()
         self.ime_indicator.start()
         self.raw_listener.ready.wait(2.0)
         self.hook.ready.wait(2.0)
-        self.mouse_hook.ready.wait(1.0)
         self.raw_ok = bool(self.raw_listener.ok)
         self.consumer_ok = bool(self.raw_listener.consumer_ok)
         self.hook_ok = bool(self.hook.ok)
         self.running = True
+        self._sync_mouse_hook(foreground_info())
         if not self.admin:
             self._emit_log(
                 "warn",
@@ -172,6 +170,17 @@ class KeyboardEngine:
         self.enhancements_cfg = cfg
         self.enhancer.update_config(cfg)
         self.ime_indicator.update_config(cfg.ime)
+        self._sync_mouse_hook(self.current_fg)
+
+    def _sync_mouse_hook(self, fg: WindowInfo) -> None:
+        want = self.running and self.enhancer.needs_mouse_hook(fg)
+        if want and self.mouse_hook is None:
+            mh = MouseHook(self.enhancer.on_mouse_mbutton, on_log=self._emit_log)
+            mh.start()
+            self.mouse_hook = mh
+        elif not want and self.mouse_hook is not None:
+            self.mouse_hook.stop()
+            self.mouse_hook = None
 
     def toggle_ime_indicator_visibility(self) -> None:
         self.ime_indicator.toggle_manual_hidden()
@@ -345,6 +354,7 @@ class KeyboardEngine:
         self._last_fg_poll = now
         fg = foreground_info()
         self.current_fg = fg
+        self._sync_mouse_hook(fg)
         if not fg.process or fg.pid == self.own_pid:
             return
         # Maintain recent unique (process, title) list (max 15)

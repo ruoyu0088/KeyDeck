@@ -145,6 +145,23 @@ class MainKeyboardEnhancerTests(unittest.TestCase):
         self.assertTrue(enh.on_hook_key(hk(ord("2"), True), is_remote=False))
         self.assertEqual(sender.events, [("text", "@")])
 
+    def test_chord_sequence_releases_unwanted_held_modifiers(self) -> None:
+        from app.core.win32_input import _build_chord_sequence
+
+        # Simulate Shift+Space -> End while LShift (0xA0) is physically held
+        seq = _build_chord_sequence(KeyAction(0x23, (), "end"), is_down_fn=lambda vk: vk == 0xA0)
+        self.assertEqual(
+            seq,
+            [(0xA0, True), (0x23, False), (0x23, True), (0xA0, False)],
+        )
+
+        # Simulate Ctrl+Space -> Enter while LCtrl (0xA2) is physically held
+        seq2 = _build_chord_sequence(KeyAction(0x0D, (), "enter"), is_down_fn=lambda vk: vk == 0xA2)
+        self.assertEqual(
+            seq2,
+            [(0xA2, True), (0x0D, False), (0x0D, True), (0xA2, False)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

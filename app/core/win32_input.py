@@ -613,6 +613,46 @@ class MouseHook(threading.Thread):
             user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)
 
 
+_MOD_GROUPS: tuple[tuple[int, ...], ...] = (
+    (0xA0, 0xA1),  # LShift, RShift
+    (0xA2, 0xA3),  # LCtrl, RCtrl
+    (0xA4, 0xA5),  # LAlt, RAlt
+    (0x5B, 0x5C),  # LWin, RWin
+)
+_ALL_MOD_VKS = frozenset(m for grp in _MOD_GROUPS for m in grp)
+
+
+def _build_chord_sequence(
+    action: KeyAction,
+    is_down_fn: Callable[[int], bool] = is_vk_down,
+) -> list[tuple[int, bool]]:
+    """Build (vk, is_up) sequence, temporarily releasing unwanted physically held modifiers."""
+    if action.vk in _ALL_MOD_VKS and not action.mods:
+        return [(action.vk, False), (action.vk, True)]
+
+    wanted = set(action.mods)
+    unwanted_held: list[int] = []
+    for grp in _MOD_GROUPS:
+        if any(m in wanted for m in grp):
+            continue
+        for m in grp:
+            if is_down_fn(m):
+                unwanted_held.append(m)
+
+    need_press: list[int] = [mod for mod in action.mods if not is_down_fn(mod)]
+
+    seq: list[tuple[int, bool]] = []
+    # Temporarily release physically held modifiers not part of target chord (e.g. Shift on Shift+Space -> End)
+    seq.extend((m, True) for m in unwanted_held)
+    seq.extend((m, False) for m in need_press)
+    seq.append((action.vk, False))
+    seq.append((action.vk, True))
+    seq.extend((m, True) for m in reversed(need_press))
+    # Restore physically held modifiers so user can keep holding them
+    seq.extend((m, False) for m in reversed(unwanted_held))
+    return seq
+
+
 class ActionSender:
     """Dedicated thread for sending synthetic key chords, Unicode text, macros, and mouse clicks."""
 
@@ -696,13 +736,8 @@ class ActionSender:
         user32.SendInput(len(inputs), arr, sizeof(INPUT))
 
     def _send_chord(self, action: KeyAction) -> None:
-        held: list[int] = [mod for mod in action.mods if not is_vk_down(mod)]
-        inputs: list[INPUT] = []
-        inputs.extend(_key_input(mod, False) for mod in held)
-        inputs.append(_key_input(action.vk, False))
-        inputs.append(_key_input(action.vk, True))
-        inputs.extend(_key_input(mod, True) for mod in reversed(held))
-        self._send_inputs(inputs)
+        seq = _build_chord_sequence(action, is_vk_down)
+        self._send_inputs([_key_input(vk, up) for vk, up in seq])
 
     def _send_vk_repeat(self, vk: int, count: int) -> None:
         inputs: list[INPUT] = []

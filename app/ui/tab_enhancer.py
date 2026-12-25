@@ -12,6 +12,7 @@ from imgui_kit import (
     ModalDialog,
     ThemePalette,
     accent_button,
+    current_dialogs,
     danger_button,
     int_stepper,
     teal_button,
@@ -41,6 +42,8 @@ ACTION_TYPES: tuple[tuple[str, str], ...] = (
     ("macro", "连续宏序列 (分号分隔, 如 end;enter)"),
     ("text", "输入纯文本 (如 =, +, ~)"),
     ("rich", "带光标文本 (如 (){left})"),
+    ("launch", "启动外部程序 (支持命令行参数)"),
+    ("show_window", "恢复 KeyDeck 窗口显示"),
     ("layout", "切换系统键盘语言 (0804/0409/0411)"),
     ("ime_toggle", "切换中英 / 日文输入法"),
     ("vscode_search", "VS Code 双击选词并全局搜索"),
@@ -50,6 +53,8 @@ ACTION_TYPE_LABELS: dict[str, str] = {
     "macro": "宏序列",
     "text": "纯文本",
     "rich": "带光标文本",
+    "launch": "启动程序",
+    "show_window": "恢复窗口",
     "layout": "切语言",
     "ime_toggle": "切输入法",
     "vscode_search": "双击全局搜索",
@@ -416,20 +421,41 @@ class MainKbEnhancerTab:
         if ch_a:
             self._ed_atype = keys[n_idx]
 
-        if self._ed_atype not in ("ime_toggle", "vscode_search"):
+        if self._ed_atype not in ("ime_toggle", "vscode_search", "show_window"):
             imgui.spacing()
-            imgui.text("目标输出:")
-            imgui.set_next_item_width(-1.0)
-            val_hint = {
-                "chord": "例如 up, ctrl+shift+f12, alt+f4",
-                "macro": "分号分隔，例如 ctrl+slash;sleep:100;win+h",
-                "text": "例如 =, +, ~, _",
-                "rich": "例如 (){left}, []{left}",
-                "layout": "0804 (中文) / 0409 (英文) / 0411 (日文)",
-            }.get(self._ed_atype, "")
-            ch_v, nv_v = imgui.input_text_with_hint("##ed_aval", val_hint, self._ed_aval)
-            if ch_v:
-                self._ed_aval = nv_v
+            imgui.text("程序路径与参数:" if self._ed_atype == "launch" else "目标输出:")
+            if self._ed_atype == "launch":
+                browse_w = 72.0
+                in_w = max(140.0, imgui.get_content_region_avail().x - browse_w - imgui.get_style().item_spacing.x)
+                imgui.set_next_item_width(in_w)
+                ch_v, nv_v = imgui.input_text_with_hint(
+                    "##ed_aval",
+                    '例如 "C:\\Path\\app.exe" --arg1 value',
+                    self._ed_aval,
+                )
+                if ch_v:
+                    self._ed_aval = nv_v
+                imgui.same_line()
+                if imgui.button("浏览...", imgui.ImVec2(browse_w, 0.0)):
+                    dlgs = current_dialogs()
+                    if dlgs is not None:
+                        dlgs.open_file(
+                            "选择要启动的程序",
+                            filters=["可执行程序 (*.exe;*.bat;*.cmd;*.lnk)", "*.exe *.bat *.cmd *.lnk", "所有文件 (*.*)", "*"],
+                            callback=self._on_launch_file_picked,
+                        )
+            else:
+                imgui.set_next_item_width(-1.0)
+                val_hint = {
+                    "chord": "例如 up, ctrl+shift+f12, alt+f4",
+                    "macro": "分号分隔，例如 ctrl+slash;sleep:100;win+h",
+                    "text": "例如 =, +, ~, _",
+                    "rich": "例如 (){left}, []{left}",
+                    "layout": "0804 (中文) / 0409 (英文) / 0411 (日文)",
+                }.get(self._ed_atype, "")
+                ch_v, nv_v = imgui.input_text_with_hint("##ed_aval", val_hint, self._ed_aval)
+                if ch_v:
+                    self._ed_aval = nv_v
 
         if self._sel_kind == "layer":
             imgui.spacing()
@@ -450,6 +476,12 @@ class MainKbEnhancerTab:
         ch_e, nv_e = imgui.checkbox("启用此快捷键", self._ed_enabled)
         if ch_e:
             self._ed_enabled = nv_e
+
+    def _on_launch_file_picked(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        p = paths[0]
+        self._ed_aval = f'"{p}"' if " " in p else p
 
     def _confirm_binding_modal(self) -> None:
         trig = self._ed_trigger.strip()

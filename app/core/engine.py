@@ -77,6 +77,7 @@ class KeyboardEngine:
             on_log=self._emit_log,
             on_remote_button=self._emit_remote_flash,
             on_mode_change=self._emit_mode_change,
+            on_show_window=self.request_show_window,
         )
         self.remapper.enabled = remapper_enabled
 
@@ -96,6 +97,7 @@ class KeyboardEngine:
             layout_getter=get_cur_layout,
             layout_switcher=switch_to_layout,
             on_toggle_ime_indicator=self.toggle_ime_indicator_visibility,
+            on_show_window=self.request_show_window,
             on_log=self._emit_log,
         )
 
@@ -248,6 +250,10 @@ class KeyboardEngine:
 
     def toggle_ime_indicator_visibility(self) -> None:
         self.ime_indicator.toggle_manual_hidden()
+
+    def request_show_window(self) -> None:
+        self.last_activity_ts = time.perf_counter()
+        self.events.put(EngineEvent("show_window", None))
 
     def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
         compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)

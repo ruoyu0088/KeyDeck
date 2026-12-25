@@ -155,6 +155,7 @@ class MainKeyboardEnhancer:
         layout_getter: Callable[[], int] | None = None,
         layout_switcher: Callable[[str], bool] | None = None,
         on_toggle_ime_indicator: Callable[[], None] | None = None,
+        on_show_window: Callable[[], None] | None = None,
         on_log: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -164,6 +165,7 @@ class MainKeyboardEnhancer:
         self.layout_getter = layout_getter
         self.layout_switcher = layout_switcher
         self.on_toggle_ime_indicator = on_toggle_ime_indicator
+        self.on_show_window = on_show_window
         self.on_log = on_log
 
         self._f13_down = False
@@ -358,6 +360,16 @@ class MainKeyboardEnhancer:
             self.sender.submit(KeyAction(ord("F"), (VK_LCONTROL, VK_LSHIFT), "ctrl+shift+f"))
             self.sender.submit(KeyAction(VK_RETURN, (), "enter"))
             return True
+        if at == "show_window":
+            if self.on_show_window is not None:
+                self.on_show_window()
+                self._log("ok", "WIN", "快捷键 -> 恢复 KeyDeck 窗口")
+            return True
+        if at == "launch":
+            if val.strip():
+                self.sender.submit_launch(val.strip())
+                return True
+            return False
         return False
 
     def _match_and_run_layer(self, layer_name: str, vk: int, *, strict_mods: bool) -> bool:

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import os
 import queue
 import re
+import subprocess
 import threading
 from ctypes import POINTER, byref, sizeof
 from dataclasses import dataclass
@@ -849,6 +851,11 @@ class ActionSender:
     def submit_fn(self, fn: Callable[[], None]) -> None:
         self.q.put(("fn", fn))
 
+    def submit_launch(self, cmdline: str) -> None:
+        cmd = cmdline.strip()
+        if cmd:
+            self.q.put(("launch", cmd))
+
     def stop(self) -> None:
         if self._started:
             self.q.put(None)
@@ -881,9 +888,30 @@ class ActionSender:
                         self._send_mouse_dblclick()
                     elif kind == "fn":
                         item[1]()
+                    elif kind == "launch":
+                        self._launch_program(item[1])
             except Exception as exc:
                 if self.on_log:
                     self.on_log("err", "SEND!", f"{item!r}: {exc!r}")
+
+    def _launch_program(self, cmdline: str) -> None:
+        flags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        )
+        try:
+            subprocess.Popen(cmdline, creationflags=flags, close_fds=True)
+            if self.on_log:
+                self.on_log("ok", "LAUNCH", f"启动程序: {cmdline}")
+        except OSError:
+            # Fallback for .lnk / URLs / shell verbs without explicit .exe
+            try:
+                os.startfile(cmdline)  # type: ignore[attr-defined]
+                if self.on_log:
+                    self.on_log("ok", "LAUNCH", f"打开目标: {cmdline}")
+            except Exception as exc:
+                if self.on_log:
+                    self.on_log("err", "LAUNCH!", f"启动失败 {cmdline!r}: {exc}")
 
     def _send_inputs(self, inputs: list[INPUT]) -> None:
         if not inputs:

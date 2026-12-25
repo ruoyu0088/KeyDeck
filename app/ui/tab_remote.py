@@ -11,6 +11,7 @@ from imgui_kit import (
     ModalDialog,
     ThemePalette,
     accent_button,
+    current_dialogs,
     danger_button,
     int_stepper,
     teal_button,
@@ -68,6 +69,7 @@ class RemoteConfigTab:
         self._key_text: str = ""
         self._macro_steps: list[str] = []
         self._macro_record_idx: int | None = None  # None = recording single key; int = recording macro step
+        self._launch_text: str = ""
         self._python_text: str = ""
 
         # Modals
@@ -185,18 +187,27 @@ class RemoteConfigTab:
         if kind == "key" and isinstance(spec, str):
             self._key_text = spec
             self._macro_steps = []
+            self._launch_text = ""
             self._python_text = ""
         elif kind == "macro" and isinstance(spec, list):
             self._macro_steps = list(spec)
             self._key_text = ""
+            self._launch_text = ""
+            self._python_text = ""
+        elif kind == "launch" and isinstance(spec, str):
+            self._launch_text = spec[len("app:launch:") :].strip() if spec.lower().startswith("app:launch:") else spec
+            self._key_text = ""
+            self._macro_steps = []
             self._python_text = ""
         elif kind == "python" and isinstance(spec, str):
             self._python_text = spec
             self._key_text = ""
             self._macro_steps = []
+            self._launch_text = ""
         else:
             self._key_text = ""
             self._macro_steps = []
+            self._launch_text = ""
             self._python_text = ""
 
     def _commit_button_action(self) -> None:
@@ -234,6 +245,14 @@ class RemoteConfigTab:
                 self.toast(str(exc), "err")
                 return
             spec = steps if len(steps) > 1 else steps[0]
+        elif self._action_mode == "show_window":
+            spec = "app:show_window"
+        elif self._action_mode == "launch":
+            cmd = self._launch_text.strip()
+            if not cmd:
+                self.toast("请先填写要启动的程序路径与参数", "warn")
+                return
+            spec = f"app:launch:{cmd}"
         elif self._action_mode == "python":
             txt = self._python_text.strip()
             if not txt.lower().startswith("py:"):
@@ -532,6 +551,8 @@ class RemoteConfigTab:
             ("none", "屏蔽该按键（不响应）"),
             ("key", "发送快捷键（如 Ctrl+Enter / Win+H）"),
             ("macro", "连续发送多个快捷键（宏序列）"),
+            ("launch", "启动外部程序（支持参数）"),
+            ("show_window", "恢复 KeyDeck 窗口显示"),
             ("python", "高级：调用 Python 函数"),
         ])
 
@@ -546,7 +567,7 @@ class RemoteConfigTab:
         ch_mode, new_m_idx = imgui.combo("##act_mode", cur_m_idx, mode_labels)
         if ch_mode:
             self._action_mode = mode_keys[new_m_idx]
-            if self._action_mode in ("inherit", "self", "none"):
+            if self._action_mode in ("inherit", "self", "none", "show_window"):
                 self._commit_button_action()
             elif self._action_mode == "macro" and not self._macro_steps:
                 self._macro_steps = [self._key_text] if self._key_text else []
@@ -631,6 +652,29 @@ class RemoteConfigTab:
                 if imgui.button("保存宏序列"):
                     self._commit_button_action()
 
+        elif self._action_mode == "launch":
+            imgui.text_colored(theme.text_muted, "程序路径与命令行参数（含空格的路径请加双引号）：")
+            browse_w = 68.0
+            save_w = 62.0
+            in_w = max(120.0, imgui.get_content_region_avail().x - browse_w - save_w - imgui.get_style().item_spacing.x * 2.0)
+            imgui.set_next_item_width(in_w)
+            ch_l, new_l = imgui.input_text_with_hint("##launch_cmd", '例如 "C:\\Path\\app.exe" --arg', self._launch_text)
+            if ch_l:
+                self._launch_text = new_l
+            imgui.same_line()
+            if imgui.button("浏览...", imgui.ImVec2(browse_w, 0.0)):
+                dlgs = current_dialogs()
+                if dlgs is not None:
+                    dlgs.open_file(
+                        "选择要启动的程序",
+                        filters=["可执行程序 (*.exe;*.bat;*.cmd;*.lnk)", "*.exe *.bat *.cmd *.lnk", "所有文件 (*.*)", "*"],
+                        callback=self._on_remote_launch_picked,
+                    )
+            imgui.same_line()
+            with accent_button(theme):
+                if imgui.button("保存", imgui.ImVec2(save_w, 0.0)):
+                    self._commit_button_action()
+
         elif self._action_mode == "python":
             imgui.text_colored(theme.text_muted, "高级用法：调用 configs/handlers.py 中的函数")
             imgui.set_next_item_width(max(140.0, imgui.get_content_region_avail().x - 76.0))
@@ -691,7 +735,7 @@ class RemoteConfigTab:
 
                         imgui.table_set_column_index(1)
                         akind, albl = describe_action_spec(spec)
-                        col = theme.accent if akind in ("key", "macro", "python") else (
+                        col = theme.accent if akind in ("key", "macro", "python", "show_window", "launch") else (
                             theme.red if akind == "none" else theme.text_muted
                         )
                         imgui.text_colored(col, albl)
@@ -710,6 +754,12 @@ class RemoteConfigTab:
                         self._sync_editor_from_profile(force=True)
         finally:
             imgui.end_child()
+
+    def _on_remote_launch_picked(self, paths: list[str]) -> None:
+        if not paths:
+            return
+        p = paths[0]
+        self._launch_text = f'"{p}"' if " " in p else p
 
     # ---------------- Modals ----------------
     def _open_rule_modal(self, rule_idx: int | None) -> None:

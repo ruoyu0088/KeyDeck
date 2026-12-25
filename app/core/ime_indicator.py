@@ -123,6 +123,8 @@ user32.GetWindowRect.argtypes = [wt.HWND, POINTER(wt.RECT)]
 user32.GetWindowRect.restype = wt.BOOL
 user32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
 user32.MonitorFromWindow.restype = wt.HMONITOR
+user32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+user32.MonitorFromPoint.restype = wt.HMONITOR
 user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, POINTER(MONITORINFO)]
 user32.GetMonitorInfoW.restype = wt.BOOL
 user32.GetSystemMetrics.argtypes = [ctypes.c_int]
@@ -417,10 +419,16 @@ class ImeIndicatorThread(threading.Thread):
 
         cx, cy = pos
         w, h = self._badge_size(cfg)
-        sw = user32.GetSystemMetrics(0) or 1920
-        sh = user32.GetSystemMetrics(1) or 1080
-        nx = max(0, min(cx + cfg.offset_x, sw - w - 4))
-        ny = max(0, min(cy + cfg.offset_y, sh - h - 4))
+        mon_l, mon_t, mon_r, mon_b = 0, 0, (user32.GetSystemMetrics(0) or 1920), (user32.GetSystemMetrics(1) or 1080)
+        hmon = user32.MonitorFromPoint(wt.POINT(cx, cy), MONITOR_DEFAULTTONEAREST)
+        if hmon:
+            mi = MONITORINFO()
+            mi.cbSize = sizeof(MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, byref(mi)):
+                m = mi.rcMonitor
+                mon_l, mon_t, mon_r, mon_b = m.left, m.top, m.right, m.bottom
+        nx = max(mon_l, min(cx + cfg.offset_x, mon_r - w - 4))
+        ny = max(mon_t, min(cy + cfg.offset_y, mon_b - h - 4))
 
         need_repaint = (state != self._state) or not self._shown
         self._state = state

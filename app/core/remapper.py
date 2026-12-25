@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from .keymap import (
     Action,
+    AppAction,
     ConfigError,
     HookKey,
     KeyAction,
@@ -270,6 +271,7 @@ class RemapEngine:
         on_log: Callable[[str, str, str], None] | None = None,
         on_remote_button: Callable[[str, str], None] | None = None,
         on_mode_change: Callable[[str], None] | None = None,
+        on_show_window: Callable[[], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.compiled = compiled
@@ -282,6 +284,7 @@ class RemapEngine:
         self.on_log = on_log
         self.on_remote_button = on_remote_button
         self.on_mode_change = on_mode_change
+        self.on_show_window = on_show_window
         self.last_device = ""
 
     def update_profile(self, compiled: CompiledProfile) -> None:
@@ -413,6 +416,16 @@ class RemapEngine:
                 self.blocked_down.add(event.vk)
             self._log("ok", "REMAP", f"{label} -> {action.label}{scope_tag}")
             self._emit_key_or_macro(action)
+            return True
+
+        if isinstance(action, AppAction):
+            if event.vk:
+                self.blocked_down.add(event.vk)
+            self._log("ok", "REMAP", f"{label} -> {action.label}{scope_tag}")
+            if action.kind == "show_window" and self.on_show_window is not None:
+                self.on_show_window()
+            elif action.kind == "launch":
+                self.sender.submit_launch(action.arg)
             return True
 
         if isinstance(action, PythonAction):

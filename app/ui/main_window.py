@@ -105,6 +105,8 @@ class KeyboardStudioApp(DesktopApp):
         self.console = LogConsole(
             "##studio_log",
             title="运行日志（双击拦截 / 遥控器映射 / 模式切换）",
+            selectable=False,
+            auto_scroll=True,
             show_filter=True,
             max_lines=10000,
         )
@@ -477,6 +479,8 @@ class KeyboardStudioApp(DesktopApp):
                 self.tab_remote.on_remote_button_flashed(kind, ktoken)
             elif evt.kind == "capture":
                 self.tab_remote.on_capture_result(evt.payload)
+            elif evt.kind == "show_window":
+                self.restore_from_tray()
 
     def is_busy(self) -> bool:
         return self.engine.is_visual_busy() or self.dialogs.is_active()

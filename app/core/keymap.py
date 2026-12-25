@@ -300,6 +300,15 @@ class MacroAction:
 
 
 @dataclass(frozen=True)
+class AppAction:
+    """Built-in KeyDeck action: restore window or launch an external program."""
+
+    kind: Literal["show_window", "launch"]
+    arg: str
+    label: str
+
+
+@dataclass(frozen=True)
 class PythonAction:
     """Call a user Python function to decide what to send for this key-down."""
 
@@ -307,7 +316,7 @@ class PythonAction:
     label: str
 
 
-Action = KeyAction | NoAction | SelfAction | MacroAction | PythonAction
+Action = KeyAction | NoAction | SelfAction | MacroAction | AppAction | PythonAction
 ActionSpec = str | list[str]
 
 
@@ -354,7 +363,7 @@ def _parse_single_action_str(
     base_dir: Path | None = None,
     allow_python: bool = True,
     reload_module: bool = False,
-) -> KeyAction | NoAction | SelfAction | PythonAction:
+) -> KeyAction | NoAction | SelfAction | AppAction | PythonAction:
     raw = spec.strip()
     if not raw:
         raise ConfigError("动作不能为空")
@@ -363,6 +372,13 @@ def _parse_single_action_str(
         return NoAction()
     if low in {"self", "same", "pass", "passthrough"}:
         return SelfAction()
+    if low in {"app:show_window", "show_window"}:
+        return AppAction(kind="show_window", arg="", label="恢复 KeyDeck 窗口")
+    if low.startswith("app:launch:"):
+        cmdline = raw[len("app:launch:") :].strip()
+        if not cmdline:
+            raise ConfigError("启动程序动作需要填写命令路径")
+        return AppAction(kind="launch", arg=cmdline, label=f"启动: {cmdline}")
     if low.startswith("py:"):
         if not allow_python:
             raise ConfigError("宏步骤或 Python 返回值中不允许嵌套 py: 动作")
@@ -439,6 +455,11 @@ def describe_action_spec(spec: ActionSpec | None) -> tuple[str, str]:
         return ("none", "屏蔽 (无操作)")
     if low in {"self", "same", "pass", "passthrough"}:
         return ("self", "保持原样 (透传)")
+    if low in {"app:show_window", "show_window"}:
+        return ("show_window", "恢复 KeyDeck 窗口")
+    if low.startswith("app:launch:"):
+        cmd = raw[len("app:launch:") :].strip()
+        return ("launch", f"启动: {cmd}")
     if low.startswith("py:"):
         return ("python", f"脚本: {raw[3:]}")
     return ("key", raw.upper() if len(raw) == 1 else raw)

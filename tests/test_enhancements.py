@@ -48,6 +48,9 @@ class RecordingSender:
         fn()
         self.events.append(("fn",))
 
+    def submit_launch(self, cmdline: str) -> None:
+        self.events.append(("launch", cmdline))
+
 
 def hk(vk: int, down: bool, *, ext: bool = False, scan: int = 0) -> HookKey:
     return HookKey(vk=vk, scan=scan, flags=LLKHF_EXTENDED if ext else 0, down=down, extra=0)
@@ -165,6 +168,38 @@ class MainKeyboardEnhancerTests(unittest.TestCase):
             seq2,
             [(0xA2, True), (0x0D, False), (0x0D, True), (0xA2, False)],
         )
+
+    def test_show_window_and_launch_actions(self) -> None:
+        from app.core.enhancements_config import LayerBinding
+        from app.core.keymap import AppAction, parse_action
+
+        # Remote / keymap syntax
+        a1 = parse_action("app:show_window")
+        self.assertIsInstance(a1, AppAction)
+        assert isinstance(a1, AppAction)
+        self.assertEqual(a1.kind, "show_window")
+
+        a2 = parse_action('app:launch:"C:\\Tools\\app.exe" --mode fast')
+        self.assertIsInstance(a2, AppAction)
+        assert isinstance(a2, AppAction)
+        self.assertEqual(a2.kind, "launch")
+        self.assertEqual(a2.arg, '"C:\\Tools\\app.exe" --mode fast')
+
+        # Main-keyboard enhancer layer bindings
+        cfg, sender, held, _, _, enh = self._make()
+        shown = [0]
+        enh.on_show_window = lambda: shown.__setitem__(0, shown[0] + 1)
+        cfg.layer_bindings.append(LayerBinding("f13", "w", "show_window", ""))
+        cfg.layer_bindings.append(LayerBinding("f13", "e", "launch", "notepad.exe test.txt"))
+        enh.update_config(cfg)
+
+        enh.on_hook_key(hk(0x7C, True), is_remote=False)
+        self.assertTrue(enh.on_hook_key(hk(ord("W"), True), is_remote=False))
+        self.assertTrue(enh.on_hook_key(hk(ord("E"), True), is_remote=False))
+        enh.on_hook_key(hk(0x7C, False), is_remote=False)
+
+        self.assertEqual(shown[0], 1)
+        self.assertIn(("launch", "notepad.exe test.txt"), sender.events)
 
 
 if __name__ == "__main__":

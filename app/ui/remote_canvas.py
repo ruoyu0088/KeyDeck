@@ -321,7 +321,7 @@ class G20SRemoteCanvas:
             if flashing:
                 fill = u32(theme.accent)
                 fg = col_on_accent
-            elif kind in ("key", "macro", "python"):
+            elif kind in ("key", "macro", "python", "show_window", "launch"):
                 tint = theme.teal if is_override else theme.accent
                 fill = u32(blend_vec4(bv, tint, 0.32 if theme.is_dark else 0.22))
                 fg = col_text
@@ -369,7 +369,7 @@ class G20SRemoteCanvas:
 
             # Small dot indicator for custom or blocked state
             kind, _, is_ov = eff
-            if kind in ("key", "macro", "python"):
+            if kind in ("key", "macro", "python", "show_window", "launch"):
                 dl.add_circle_filled(imgui.ImVec2(c.x + r * 0.65, c.y - r * 0.65), 2.3 * scale, u32(theme.teal if is_ov else theme.accent), 10)
             elif kind == "none" and btn_id != "power" and btn_id != "mouse":
                 dl.add_circle_filled(imgui.ImVec2(c.x + r * 0.65, c.y - r * 0.65), 2.0 * scale, u32(with_alpha(theme.red, 0.75)), 10)
@@ -420,7 +420,7 @@ class G20SRemoteCanvas:
             dl.add_rect(p0, p1, b_col, rounding * scale, b_thick)
 
             kind, _, is_ov = eff
-            if kind in ("key", "macro", "python"):
+            if kind in ("key", "macro", "python", "show_window", "launch"):
                 dl.add_circle_filled(imgui.ImVec2(p1.x - 3.5 * scale, p0.y + 3.5 * scale), 2.1 * scale, u32(theme.teal if is_ov else theme.accent), 10)
             elif kind == "none":
                 dl.add_circle_filled(imgui.ImVec2(p1.x - 3.5 * scale, p0.y + 3.5 * scale), 1.9 * scale, u32(with_alpha(theme.red, 0.75)), 10)
@@ -496,7 +496,7 @@ class G20SRemoteCanvas:
                 hovered_info = eff
                 if clicked_mouse:
                     on_select(did)
-            if selected_id == did or is_hov or eff[0] in ("key", "macro", "python") or (now < flash_until.get(did, 0.0)):
+            if selected_id == did or is_hov or eff[0] in ("key", "macro", "python", "show_window", "launch") or (now < flash_until.get(did, 0.0)):
                 dl.add_circle_filled(sc, 8.8 * scale, fill, 20)
                 dl.add_circle(sc, 8.8 * scale, col_hover if is_hov else b_col, 20, max(1.4, b_thick))
             _draw_arrow_tri(dl, did, sc.x, sc.y, 3.8 * scale, fg)

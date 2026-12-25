@@ -347,10 +347,13 @@ class KeyboardStudioApp(DesktopApp):
             callback=self._on_json_picked,
         )
 
-    def _on_json_picked(self, paths: list[str]) -> None:
+    def _on_json_picked(self, paths: str | list[str]) -> None:
         if not paths:
             return
-        src = Path(paths[0])
+        first = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        if not first:
+            return
+        src = Path(first)
         try:
             prof = import_legacy_json(src)
             dst = self.configs_dir / f"{src.stem}.toml"

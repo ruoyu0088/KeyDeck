@@ -755,10 +755,12 @@ class RemoteConfigTab:
         finally:
             imgui.end_child()
 
-    def _on_remote_launch_picked(self, paths: list[str]) -> None:
+    def _on_remote_launch_picked(self, paths: str | list[str]) -> None:
         if not paths:
             return
-        p = paths[0]
+        p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        if not p:
+            return
         self._launch_text = f'"{p}"' if " " in p else p
 
     # ---------------- Modals ----------------

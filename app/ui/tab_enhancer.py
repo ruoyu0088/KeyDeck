@@ -477,10 +477,12 @@ class MainKbEnhancerTab:
         if ch_e:
             self._ed_enabled = nv_e
 
-    def _on_launch_file_picked(self, paths: list[str]) -> None:
+    def _on_launch_file_picked(self, paths: str | list[str]) -> None:
         if not paths:
             return
-        p = paths[0]
+        p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        if not p:
+            return
         self._ed_aval = f'"{p}"' if " " in p else p
 
     def _confirm_binding_modal(self) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import threading
 import time
 from dataclasses import dataclass
@@ -166,6 +167,8 @@ class KeyVisualState:
     down: bool = False
     flash_until: float = 0.0
     last_release: float | None = None
+    min_dt_ms: float | None = None
+    last_dt_ms: float | None = None
 
 
 class DebouncerEngine:
@@ -190,6 +193,7 @@ class DebouncerEngine:
         self._hook_last_release: dict[int, float] = {}
         self._hook_suppressed: set[int] = set()
         self._unmapped_down: set[int] = set()
+        self.recent_intervals: deque[tuple[str, float, bool]] = deque(maxlen=60)
         self.keys: dict[str, KeyVisualState] = {
             kid: KeyVisualState(label=label) for _, _, _, label, kid in LAYOUT_87
         }
@@ -205,12 +209,15 @@ class DebouncerEngine:
             self._hook_last_release.clear()
             self._hook_suppressed.clear()
             self._unmapped_down.clear()
+            self.recent_intervals.clear()
             for st in self.keys.values():
                 st.count = 0
                 st.press_total = 0
                 st.down = False
                 st.flash_until = 0.0
                 st.last_release = None
+                st.min_dt_ms = None
+                st.last_dt_ms = None
             self.last_status = "主键盘状态与双击计数已重置"
 
     def on_hook_key(self, event: HookKey, *, is_remote: bool, now: float | None = None) -> bool:
@@ -255,7 +262,13 @@ class DebouncerEngine:
                 last_rel = self._hook_last_release.get(event.vk)
                 if last_rel is not None and not st.down:
                     dt_ms = (now_perf - last_rel) * 1000.0
-                    if dt_ms < self.threshold_ms:
+                    is_chatter = dt_ms < self.threshold_ms
+                    if dt_ms <= 500.0:
+                        st.last_dt_ms = dt_ms
+                        if st.min_dt_ms is None or dt_ms < st.min_dt_ms:
+                            st.min_dt_ms = dt_ms
+                        self.recent_intervals.append((st.label, dt_ms, is_chatter))
+                    if is_chatter:
                         st.count += 1
                         st.flash_until = now_perf + KEY_FLASH_MIN_SEC
                         self.last_status = f"检测到双击：{st.label}（Δt={dt_ms:.1f} ms）"
@@ -294,6 +307,21 @@ class DebouncerEngine:
             total_press = sum(k.press_total for k in self.keys.values())
             total_chatter = sum(k.count for k in self.keys.values())
             return tested, len(self.keys), total_press, total_chatter
+
+    def snapshot_intervals(self) -> list[tuple[str, float, bool]]:
+        with self._lock:
+            return list(self.recent_intervals)
+
+    def snapshot_top_risk_keys(self, limit: int = 20) -> list[tuple[str, int, int, float | None]]:
+        """Return (label, chatter_count, press_total, min_dt_ms) sorted by risk."""
+        with self._lock:
+            rows = [
+                (k.label, k.count, k.press_total, k.min_dt_ms)
+                for k in self.keys.values()
+                if k.count > 0 or k.min_dt_ms is not None
+            ]
+        rows.sort(key=lambda r: (-r[1], r[3] if r[3] is not None else 9999.0, -r[2]))
+        return rows[:limit]
 
     def any_visual_active(self, now_perf: float | None = None) -> bool:
         t = time.perf_counter() if now_perf is None else now_perf

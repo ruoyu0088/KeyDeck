@@ -189,6 +189,11 @@ class DebouncerMainKeyboardOnlyTests(unittest.TestCase):
         self.assertTrue(hits[0][2])
         self.assertEqual(deb.keys["a"].count, 1)
         self.assertEqual(deb.keys["a"].press_total, 1)
+        self.assertAlmostEqual(deb.keys["a"].min_dt_ms or 0.0, 15.0, places=1)
+        self.assertEqual(len(deb.snapshot_intervals()), 1)
+        top = deb.snapshot_top_risk_keys()
+        self.assertEqual(top[0][0], "A")
+        self.assertEqual(top[0][1], 1)
 
     def test_unmapped_key_logged_once_per_press(self) -> None:
         unmapped: list[tuple[int, str]] = []

@@ -45,9 +45,22 @@ class ClipboardOverlayView:
         self._scroll_to_selected: bool = False
         self._input_ver: int = 0
         self._opened_ts: float = 0.0
+        self._dbg_log_path: Path = self.clipboard.data_dir / "clipboard_debug.log"
 
         # Lazy OpenGL thumbnail cache for clipboard PNG images
         self._thumb_cache: dict[str, GLTexture | None] = {}
+
+    def _dbg(self, event: str, **kv) -> None:
+        try:
+            ts = time.strftime("%H:%M:%S")
+            dt_ms = int((time.perf_counter() - self._opened_ts) * 1000) if self._opened_ts else 0
+            pairs = " ".join(f"{k}={v!r}" for k, v in kv.items())
+            line = f"[{ts} +{dt_ms}ms] {event:<12} {pairs}\n"
+            self._dbg_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._dbg_log_path.open("a", encoding="utf-8") as f:
+                f.write(line)
+        except Exception:
+            pass
 
     def destroy(self) -> None:
         for tex in self._thumb_cache.values():
@@ -70,6 +83,7 @@ class ClipboardOverlayView:
         self._want_focus = True
         self._focus_after_frames = 1
         self._scroll_to_selected = False
+        self._dbg("OPEN", ver=self._input_ver, groups=len(self.clipboard.groups), hist=self.clipboard.store.count())
 
     def _clear_query_and_refocus(self) -> None:
         self.query = ""
@@ -130,6 +144,35 @@ class ClipboardOverlayView:
         io = imgui.get_io()
         popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
         ready_for_action = (time.perf_counter() - self._opened_ts) > 0.15
+        # Diagnostic trace for key events
+        any_enter = (
+            imgui.is_key_pressed(imgui.Key.enter, False)
+            or imgui.is_key_released(imgui.Key.enter)
+            or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+            or imgui.is_key_released(imgui.Key.keypad_enter)
+        )
+        if any_enter or imgui.is_key_pressed(imgui.Key.tab, False) or imgui.is_key_pressed(imgui.Key.space, False) or imgui.is_key_pressed(imgui.Key.down_arrow, False) or imgui.is_key_pressed(imgui.Key.up_arrow, False) or imgui.is_key_pressed(imgui.Key.escape, False):
+            self._dbg(
+                "KEY",
+                ready=ready_for_action,
+                popup=popup_open,
+                any_act=imgui.is_any_item_active(),
+                q=self.query,
+                flt=self.filter_kind,
+                grp=self.active_group_id,
+                sel=self.selected_idx,
+                n=len(items),
+                ms=len(self.multi_selected),
+                ent_p=imgui.is_key_pressed(imgui.Key.enter, False),
+                ent_d=imgui.is_key_down(imgui.Key.enter),
+                ent_r=imgui.is_key_released(imgui.Key.enter),
+                tab_p=imgui.is_key_pressed(imgui.Key.tab, False),
+                spc_p=imgui.is_key_pressed(imgui.Key.space, False),
+                dn_p=imgui.is_key_pressed(imgui.Key.down_arrow, False),
+                up_p=imgui.is_key_pressed(imgui.Key.up_arrow, False),
+                esc_p=imgui.is_key_pressed(imgui.Key.escape, False),
+            )
+
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
@@ -156,6 +199,7 @@ class ClipboardOverlayView:
                 self._clear_query_and_refocus()
             else:
                 self._want_focus = True
+            self._dbg("TAB_SWITCH", flt=self.filter_kind, q=self.query, grp=self.active_group_id)
         elif (
             ready_for_action
             and not popup_open
@@ -183,6 +227,7 @@ class ClipboardOverlayView:
         elif ready_for_action and not popup_open and (
             imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
         ) and items:
+            self._dbg("ENTER_TOP", sel=self.selected_idx, ms=len(self.multi_selected))
             self._activate_selected(items, plain_only=bool(io.key_shift))
             return
 
@@ -251,7 +296,20 @@ class ClipboardOverlayView:
                 )
             )
             imgui.pop_style_var()
+            if imgui.is_item_deactivated():
+                self._dbg(
+                    "INPUT_DEACT",
+                    ready=ready_for_action,
+                    deact_ent=deactivated_by_enter,
+                    ent_d=imgui.is_key_down(imgui.Key.enter),
+                    ent_p=imgui.is_key_pressed(imgui.Key.enter, False),
+                    ent_r=imgui.is_key_released(imgui.Key.enter),
+                    m0=imgui.is_mouse_clicked(0),
+                    q=self.query,
+                    n=len(items),
+                )
             if deactivated_by_enter and items:
+                self._dbg("ENTER_DEACT", sel=self.selected_idx, ms=len(self.multi_selected))
                 self._activate_selected(items, plain_only=bool(io.key_shift))
                 return
 

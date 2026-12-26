@@ -1025,6 +1025,8 @@ class KeyboardStudioApp(DesktopApp):
         ):
             fg_hwnd = int(_u32.GetForegroundWindow() or 0)
             if self._hwnd and fg_hwnd and fg_hwnd != self._hwnd:
+                if self._overlay_mode == "clipboard":
+                    self.clipboard_view._dbg("BLUR_HIDE", fg=fg_hwnd, self_hwnd=self._hwnd)
                 self.dismiss_launcher(False)
 
     def is_busy(self) -> bool:

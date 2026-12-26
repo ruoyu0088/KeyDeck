@@ -157,6 +157,13 @@ def draw_clip_card(
             bg = with_alpha(grp_col, 0.09 if theme.is_dark else 0.07)
             dl.add_rect_filled(p0, p1, u32(bg), 6.0)
             dl.add_rect(p0, p1, u32(with_alpha(grp_col, 0.22 if theme.is_dark else 0.18)), 6.0, 1.0)
+        else:
+            dl.add_line(
+                ImVec2(p0.x + 8.0, p1.y),
+                ImVec2(p1.x - 8.0, p1.y),
+                u32(with_alpha(theme.border, 0.35)),
+                1.0,
+            )
         if style.clip_accent_bar:
             dl.add_rect_filled(
                 ImVec2(p0.x, p0.y + 4.0),

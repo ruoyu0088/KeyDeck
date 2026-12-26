@@ -31,7 +31,7 @@ class ClipboardStyleConfig:
     meta_separator: str = " · "
     meta_fields: list[str] = field(default_factory=lambda: list(DEFAULT_META_FIELDS))
     clip_accent_bar: bool = True
-    clip_tint_bg: bool = True
+    clip_tint_bg: bool = False
     clip_group_badge: bool = True
 
 
@@ -110,7 +110,7 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         meta_separator=str(st_sec.get("meta_separator", " · ")),
         meta_fields=m_fields,
         clip_accent_bar=bool(st_sec.get("clip_accent_bar", True)),
-        clip_tint_bg=bool(st_sec.get("clip_tint_bg", True)),
+        clip_tint_bg=bool(st_sec.get("clip_tint_bg", False)),
         clip_group_badge=bool(st_sec.get("clip_group_badge", True)),
     )
     return ClipboardConfig(

@@ -42,6 +42,7 @@ class ClipboardOverlayView:
         self._want_focus: bool = False
         self._focus_after_frames: int = 0
         self._scroll_to_selected: bool = False
+        self._input_ver: int = 0
 
         # Lazy OpenGL thumbnail cache for clipboard PNG images
         self._thumb_cache: dict[str, GLTexture | None] = {}
@@ -62,9 +63,17 @@ class ClipboardOverlayView:
         self.selected_idx = 0
         self.multi_selected.clear()
         self._last_click_idx = -1
+        self._input_ver += 1
         self._want_focus = True
         self._focus_after_frames = 1
         self._scroll_to_selected = False
+
+    def _clear_query_and_refocus(self) -> None:
+        self.query = ""
+        self._input_ver += 1
+        imgui.clear_active_id()
+        self._want_focus = True
+        self._focus_after_frames = 0
 
     def _get_thumb_tex(self, img_path: str) -> int:
         if not img_path:
@@ -117,23 +126,33 @@ class ClipboardOverlayView:
 
         # Keyboard shortcuts
         io = imgui.get_io()
+        popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
-        if imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
+        if not popup_open and imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
+            if io.key_shift and items[self.selected_idx].source != "group_dir":
+                uid = items[self.selected_idx].uid
+                if uid not in self.multi_selected:
+                    self.multi_selected.append(uid)
             self.selected_idx = (self.selected_idx + 1) % len(items)
             self._scroll_to_selected = True
-        elif imgui.is_key_pressed(imgui.Key.up_arrow, True) and items:
+        elif not popup_open and imgui.is_key_pressed(imgui.Key.up_arrow, True) and items:
+            if io.key_shift and items[self.selected_idx].source != "group_dir":
+                uid = items[self.selected_idx].uid
+                if uid not in self.multi_selected:
+                    self.multi_selected.append(uid)
             self.selected_idx = (self.selected_idx - 1) % len(items)
             self._scroll_to_selected = True
-        elif imgui.is_key_pressed(imgui.Key.tab, False):
+        elif not popup_open and imgui.is_key_pressed(imgui.Key.tab, False):
             cur = cat_ids.index(self.filter_kind) if self.filter_kind in cat_ids else 0
             self.filter_kind = cat_ids[(cur - 1 if io.key_shift else cur + 1) % len(cat_ids)]
             self.active_group_id = ""
             self.selected_idx = 0
             self._want_focus = True
         elif (
-            (imgui.is_key_pressed(imgui.Key.insert, False) or (io.key_ctrl and imgui.is_key_pressed(imgui.Key.space, False)))
+            not popup_open
+            and (imgui.is_key_pressed(imgui.Key.space, False) or imgui.is_key_pressed(imgui.Key.insert, False))
             and items
             and items[self.selected_idx].source != "group_dir"
         ):
@@ -141,13 +160,12 @@ class ClipboardOverlayView:
             if self.selected_idx + 1 < len(items):
                 self.selected_idx += 1
                 self._scroll_to_selected = True
-        elif imgui.is_key_pressed(imgui.Key.escape, False):
+        elif not popup_open and imgui.is_key_pressed(imgui.Key.escape, False):
             if self.multi_selected:
                 self.multi_selected.clear()
             elif self.query:
-                self.query = ""
+                self._clear_query_and_refocus()
                 self.selected_idx = 0
-                self._want_focus = True
             elif self.active_group_id:
                 self.active_group_id = ""
                 self.selected_idx = 0
@@ -155,7 +173,7 @@ class ClipboardOverlayView:
             else:
                 self.on_dismiss(True)
                 return
-        elif imgui.is_key_pressed(imgui.Key.enter, False) and items:
+        elif not popup_open and imgui.is_key_pressed(imgui.Key.enter, False) and items:
             self._activate_selected(items, plain_only=bool(io.key_shift))
             return
 
@@ -168,7 +186,6 @@ class ClipboardOverlayView:
         pill_sz = max(10.5, base_sz - 3.5)
 
         # ---- 1. Search Bar + Pin + F1 Settings ----
-        popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
         if not popup_open and not imgui.is_any_item_active() and (
             io.input_queue_characters.size() > 0 or imgui.is_key_pressed(imgui.Key.backspace, False)
         ):
@@ -193,13 +210,22 @@ class ClipboardOverlayView:
             imgui.set_next_item_width(in_w)
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(10.0, 7.0))
             ch, nv = imgui.input_text_with_hint(
-                "##kd_clip_q",
+                f"##kd_clip_q_{self._input_ver}",
                 "搜索历史与分组…  (输入 ; 快速选分组)",
                 self.query,
             )
             if ch:
-                self.query = nv
-                self.selected_idx = 0
+                cleaned = nv.replace(" ", "")
+                if cleaned != nv:
+                    # Space is reserved for multi-select; strip it cleanly and reset active buffer
+                    self.query = cleaned
+                    self._input_ver += 1
+                    imgui.clear_active_id()
+                    self._want_focus = True
+                    self._focus_after_frames = 0
+                else:
+                    self.query = nv
+                    self.selected_idx = 0
             in_h = imgui.get_item_rect_size().y
             imgui.pop_style_var()
 
@@ -318,16 +344,15 @@ class ClipboardOverlayView:
                         if item.source == "group_dir":
                             if imgui.menu_item_simple("进入分组"):
                                 self.active_group_id = item.payload.id
-                                self.query = ""
                                 self.selected_idx = 0
-                                self._want_focus = True
+                                self._clear_query_and_refocus()
                         else:
                             if imgui.menu_item_simple("粘贴", "Enter"):
                                 self._paste_single(item, plain_only=False)
                             if imgui.menu_item_simple("纯文本粘贴", "Shift+Enter"):
                                 self._paste_single(item, plain_only=True)
                             ms_lbl = "取消多选" if ms_pos >= 0 else "加入多选合并"
-                            if imgui.menu_item_simple(ms_lbl, "Ctrl+Space"):
+                            if imgui.menu_item_simple(ms_lbl, "Space"):
                                 self._toggle_multi(item.uid)
                             if item.source == "history":
                                 ent: HistoryEntry = item.payload
@@ -417,7 +442,7 @@ class ClipboardOverlayView:
 
         # ---- 4. Footer ----
         with fonts.use_ui(sub_sz):
-            imgui.text_colored(theme.text_muted, "Enter 粘贴 · Shift+Enter 纯文本 · Ctrl+点 多选 · ; 分组")
+            imgui.text_colored(theme.text_muted, "↑↓ 移动 · Space 多选 · Enter 粘贴 · Shift+Enter 纯文本 · ; 分组")
             cnt_txt = f"{len(items)}"
             cw = imgui.calc_text_size(cnt_txt).x
             rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
@@ -445,9 +470,8 @@ class ClipboardOverlayView:
         sel = items[self.selected_idx]
         if sel.source == "group_dir":
             self.active_group_id = sel.payload.id
-            self.query = ""
             self.selected_idx = 0
-            self._want_focus = True
+            self._clear_query_and_refocus()
             return
         self._paste_single(sel, plain_only=plain_only)
 

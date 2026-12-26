@@ -107,6 +107,7 @@ _u32.SetForegroundWindow.argtypes = [wt.HWND]
 _u32.SetActiveWindow.argtypes = [wt.HWND]
 _u32.SetFocus.argtypes = [wt.HWND]
 _u32.BringWindowToTop.argtypes = [wt.HWND]
+_u32.SwitchToThisWindow.argtypes = [wt.HWND, wt.BOOL]
 _u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 _u32.GetWindowThreadProcessId.restype = wt.DWORD
 _u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
@@ -184,6 +185,13 @@ def _force_focus_window(hwnd: int) -> None:
     finally:
         if attached:
             _u32.AttachThreadInput(fg_tid, cur_tid, False)
+    if int(_u32.GetForegroundWindow() or 0) != hwnd:
+        try:
+            _u32.SwitchToThisWindow(hwnd, True)
+            _u32.SetForegroundWindow(hwnd)
+            _u32.SetFocus(hwnd)
+        except Exception:
+            pass
 
 APP_ID = "KeyDeck.DesktopApp"
 APP_TITLE = "KeyDeck · 键盘助手"

@@ -33,7 +33,8 @@ class LauncherOverlayView:
         self.query: str = ""
         self.category: str = "all"
         self.selected_idx: int = 0
-        self._focus_frames: int = 4
+        self._want_focus: bool = True
+        self._input_active_prev: bool = False
         self._scroll_to_selected: bool = False
         self.target_win: WindowInfo | None = None
         self.icon_cache = AppIconCache()
@@ -46,7 +47,8 @@ class LauncherOverlayView:
         self.query = ""
         self.category = "all"
         self.selected_idx = 0
-        self._focus_frames = 5
+        self._want_focus = True
+        self._input_active_prev = False
         self._scroll_to_selected = False
 
     def _category_tabs(self) -> list[tuple[str, str]]:
@@ -94,7 +96,7 @@ class LauncherOverlayView:
             cur = cat_ids.index(self.category)
             self.category = cat_ids[(cur - 1 if shift else cur + 1) % len(cat_ids)]
             self.selected_idx = 0
-            self._focus_frames = 3
+            self._want_focus = True
         elif imgui.is_key_pressed(imgui.Key.t, False) and imgui.get_io().key_ctrl and items:
             self._toggle_topmost(items[self.selected_idx])
         elif imgui.is_key_pressed(imgui.Key.c, False) and imgui.get_io().key_ctrl and items:
@@ -107,7 +109,7 @@ class LauncherOverlayView:
             if self.query:
                 self.query = ""
                 self.selected_idx = 0
-                self._focus_frames = 3
+                self._want_focus = True
             else:
                 self.on_dismiss(True)
                 return
@@ -127,16 +129,14 @@ class LauncherOverlayView:
         btn_w = max(72.0, base_sz * 4.5)
         in_w = max(200.0, imgui.get_content_region_avail().x - btn_w - 8.0)
 
-        # Safety net: if user starts typing while search box isn't focused, reclaim focus immediately
-        io = imgui.get_io()
-        if not imgui.is_any_item_active() and (
-            io.input_queue_characters.size() > 0 or imgui.is_key_pressed(imgui.Key.backspace, False)
-        ):
-            self._focus_frames = max(self._focus_frames, 2)
+        # Keep the single search input always ready when no context popup is open
+        popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+        if not popup_open and not self._input_active_prev and not imgui.is_any_item_active():
+            self._want_focus = True
 
         cfg = self.launcher.config
         with fonts.use_ui(input_sz):
-            if self._focus_frames > 0:
+            if self._want_focus and not self._input_active_prev and not popup_open:
                 imgui.set_keyboard_focus_here()
             imgui.set_next_item_width(in_w)
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
@@ -145,8 +145,10 @@ class LauncherOverlayView:
                 f"搜索程序、收藏、设置、算式…  (前导: {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )
-            if self._focus_frames > 0 and imgui.is_item_active():
-                self._focus_frames -= 1
+            active_now = imgui.is_item_active()
+            self._input_active_prev = active_now
+            if active_now:
+                self._want_focus = False
             if ch:
                 self.query = nv
                 self.selected_idx = 0
@@ -314,12 +316,12 @@ class LauncherOverlayView:
                         if imgui.button(f"{label}##cat_{cid}"):
                             self.category = cid
                             self.selected_idx = 0
-                            self._focus_frames = 3
+                            self._want_focus = True
                 else:
                     if imgui.button(f"{label}##cat_{cid}"):
                         self.category = cid
                         self.selected_idx = 0
-                        self._focus_frames = 3
+                        self._want_focus = True
             if target_badge:
                 badge_txt = f"窗口: {target_badge}"
                 bsz = imgui.calc_text_size(badge_txt)

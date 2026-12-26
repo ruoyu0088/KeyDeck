@@ -105,6 +105,7 @@ class LauncherSettingsTab:
         self._tm_query_buf: str = ""
         self._tm_id_buf: str = ""
         self._sel_opener: OpenerRule | None = None
+        self._reopen_modal: ModalDialog | None = None
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -303,6 +304,12 @@ class LauncherSettingsTab:
         self.sub_tabs.render(tab_style="underline", height=0.0, bordered=True, use_child=True)
 
     def render_modals(self) -> None:
+        if self._reopen_modal is not None:
+            dlgs = current_dialogs()
+            if dlgs is None or not dlgs.is_active():
+                m = self._reopen_modal
+                self._reopen_modal = None
+                m.open()
         self.fav_modal.render()
         self.grp_modal.render()
         self.ws_modal.render()
@@ -858,6 +865,7 @@ class LauncherSettingsTab:
         if imgui.button("浏览...##op_br", ImVec2(bw, 0.0)):
             dlgs = current_dialogs()
             if dlgs is not None:
+                self._reopen_modal = self.opener_modal
                 dlgs.open_file("选择打开程序", filters=["可执行文件 (*.exe)", "*.exe"], callback=self._on_opener_prog_picked)
 
         imgui.spacing()
@@ -947,6 +955,7 @@ class LauncherSettingsTab:
                 init_p = cur_p if cur_p and Path(cur_p).exists() else ""
                 if init_p and Path(init_p).is_file():
                     init_p = str(Path(init_p).parent)
+                self._reopen_modal = self.fav_modal
                 if hasattr(dlgs, "open_path"):
                     dlgs.open_path("选择程序、文件或文件夹", initial_path=init_p, callback=self._on_fav_file_picked)
                 else:

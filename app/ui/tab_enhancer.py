@@ -164,6 +164,11 @@ class MainKbEnhancerTab:
         self._render_split_body(theme)
 
     def render_modals(self) -> None:
+        if getattr(self, "_reopen_binding_modal", False):
+            dlgs = current_dialogs()
+            if dlgs is None or not dlgs.is_active():
+                self._reopen_binding_modal = False
+                self.binding_modal.open()
         self.binding_modal.render()
         self.app_modal.render()
 
@@ -439,6 +444,7 @@ class MainKbEnhancerTab:
                 if imgui.button("浏览...", imgui.ImVec2(browse_w, 0.0)):
                     dlgs = current_dialogs()
                     if dlgs is not None:
+                        self._reopen_binding_modal = True
                         dlgs.open_file(
                             "选择要启动的程序",
                             filters=["可执行程序 (*.exe;*.bat;*.cmd;*.lnk)", "*.exe *.bat *.cmd *.lnk", "所有文件 (*.*)", "*"],

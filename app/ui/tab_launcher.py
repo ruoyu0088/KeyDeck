@@ -26,7 +26,7 @@ from ..core.main_kb_enhancer import parse_trigger
 from ..launcher.commander.command_config import Action, Command, WindowRule
 from ..launcher.config import FavoriteItem, LauncherGroup, OpenerRule, ScanDirSpec, WinSettingItem
 from ..launcher.provider import LauncherEngine, _launch_command_detached
-from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
+from .launcher_icons import color_picker_combo, draw_launcher_icon, icon_picker_combo
 
 
 def _rule_label(rule: WindowRule) -> str:
@@ -1049,24 +1049,18 @@ class LauncherSettingsTab:
         _, self._g_name = imgui.input_text("##gname", self._g_name)
 
         imgui.spacing()
-        ikeys = [k for k, _ in ICON_KEYS]
-        ilbls = [l for _, l in ICON_KEYS]
-        iidx = ikeys.index(self._g_icon) if self._g_icon in ikeys else 0
-        imgui.text("矢量图标:")
-        imgui.set_next_item_width(-1.0)
-        ch_i, ni = imgui.combo("##gicon", iidx, ilbls)
-        if ch_i:
-            self._g_icon = ikeys[ni]
+        theme = self._theme
+        if theme is not None:
+            imgui.text("矢量图标:")
+            ch_i, ni = icon_picker_combo("##gicon", self._g_icon, theme, color_key=self._g_color, width=-1.0)
+            if ch_i:
+                self._g_icon = ni
 
-        imgui.spacing()
-        ckeys = [k for k, _ in COLOR_KEYS]
-        clbls = [l for _, l in COLOR_KEYS]
-        cidx = ckeys.index(self._g_color) if self._g_color in ckeys else 0
-        imgui.text("主题配色:")
-        imgui.set_next_item_width(-1.0)
-        ch_c, nc = imgui.combo("##gcol", cidx, clbls)
-        if ch_c:
-            self._g_color = ckeys[nc]
+            imgui.spacing()
+            imgui.text("主题配色:")
+            ch_c, nc = color_picker_combo("##gcol", self._g_color, theme, width=-1.0)
+            if ch_c:
+                self._g_color = nc
 
     def _confirm_grp_modal(self) -> None:
         gid = self._g_id.strip()

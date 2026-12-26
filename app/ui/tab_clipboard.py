@@ -37,7 +37,7 @@ from ..clipboard.engine import (
 from ..clipboard.store import HistoryEntry
 from ..core.main_kb_enhancer import parse_trigger
 from .clipboard_view import draw_clip_card, resolve_style_color
-from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
+from .launcher_icons import color_picker_combo, draw_launcher_icon, icon_picker_combo
 
 
 class ClipboardSettingsTab:
@@ -771,27 +771,15 @@ class ClipboardSettingsTab:
         imgui.set_next_item_width(-1.0)
         _, self._g_name = imgui.input_text("##cg_name", self._g_name)
         imgui.spacing()
-        imgui.text("图标:")
-        ikeys = [k for k, _ in ICON_KEYS]
-        ilbls = [lbl for _, lbl in ICON_KEYS]
-        iidx = ikeys.index(self._g_icon) if self._g_icon in ikeys else 0
-        imgui.set_next_item_width(170.0)
-        ch_i, ni = imgui.combo("##cg_ic", iidx, ilbls)
-        if ch_i and 0 <= ni < len(ikeys):
-            self._g_icon = ikeys[ni]
-        imgui.same_line(0.0, 12.0)
-        ckeys = [k for k, _ in COLOR_KEYS]
-        clbls = [lbl for _, lbl in COLOR_KEYS]
-        cidx = ckeys.index(self._g_color) if self._g_color in ckeys else 0
-        imgui.set_next_item_width(130.0)
-        ch_c, nc = imgui.combo("##cg_co", cidx, clbls)
-        if ch_c and 0 <= nc < len(ckeys):
-            self._g_color = ckeys[nc]
+        imgui.text("图标与配色:")
         if theme is not None:
-            imgui.same_line(0.0, 12.0)
-            p = imgui.get_cursor_screen_pos()
-            draw_launcher_icon(imgui.get_window_draw_list(), p.x, p.y - 2.0, 26.0, self._g_icon, self._g_color, theme)
-            imgui.dummy(ImVec2(28.0, 26.0))
+            ch_i, ni = icon_picker_combo("##cg_ic", self._g_icon, theme, color_key=self._g_color, width=185.0)
+            if ch_i:
+                self._g_icon = ni
+            imgui.same_line(0.0, 10.0)
+            ch_c, nc = color_picker_combo("##cg_co", self._g_color, theme, width=135.0)
+            if ch_c:
+                self._g_color = nc
 
     def _confirm_grp_modal(self) -> None:
         gid = self._g_id.strip()

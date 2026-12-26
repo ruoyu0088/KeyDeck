@@ -155,3 +155,99 @@ def draw_launcher_icon(
         dl.add_rect(ImVec2(cx - r * 0.9, cy - r * 0.78), ImVec2(cx + r * 0.9, cy + r * 0.78), fg, 2.5, t)
         dl.add_line(ImVec2(cx - r * 0.9, cy - r * 0.28), ImVec2(cx + r * 0.9, cy - r * 0.28), fg, t * 0.85)
         dl.add_circle_filled(ImVec2(cx - r * 0.52, cy - r * 0.53), t * 0.7, fg, 8)
+
+
+def icon_picker_combo(
+    widget_id: str,
+    current_key: str,
+    theme: ThemePalette,
+    *,
+    color_key: str = "accent",
+    width: float = -1.0,
+) -> tuple[bool, str]:
+    """Combo box displaying each vector icon directly in both the preview button and dropdown rows."""
+    key_map = dict(ICON_KEYS)
+    cur_key = current_key if current_key in key_map else ICON_KEYS[0][0]
+    cur_lbl = key_map[cur_key]
+
+    parent_dl = imgui.get_window_draw_list()
+    p0 = imgui.get_cursor_screen_pos()
+    fh = imgui.get_frame_height()
+    if width != 0.0:
+        imgui.set_next_item_width(width)
+
+    changed = False
+    if imgui.begin_combo(widget_id, f"      {cur_lbl}"):
+        pop_dl = imgui.get_window_draw_list()
+        row_h = max(24.0, imgui.get_text_line_height() + 8.0)
+        for key, lbl in ICON_KEYS:
+            rp = imgui.get_cursor_screen_pos()
+            is_sel = key == cur_key
+            if imgui.selectable(f"      {lbl}##{widget_id}_{key}", is_sel, 0, ImVec2(0.0, row_h))[0]:
+                cur_key = key
+                changed = True
+            if is_sel:
+                imgui.set_item_default_focus()
+            draw_launcher_icon(pop_dl, rp.x + 4.0, rp.y + (row_h - 18.0) * 0.5, 18.0, key, color_key, theme)
+        imgui.end_combo()
+
+    icon_sz = min(18.0, max(14.0, fh - 6.0))
+    draw_launcher_icon(parent_dl, p0.x + 6.0, p0.y + (fh - icon_sz) * 0.5, icon_sz, cur_key, color_key, theme)
+    return changed, cur_key
+
+
+def color_picker_combo(
+    widget_id: str,
+    current_key: str,
+    theme: ThemePalette,
+    *,
+    width: float = -1.0,
+) -> tuple[bool, str]:
+    """Combo box displaying each theme color swatch directly in both the preview button and dropdown rows."""
+    key_map = dict(COLOR_KEYS)
+    cur_key = current_key if current_key in key_map else COLOR_KEYS[0][0]
+    cur_lbl = key_map[cur_key]
+
+    parent_dl = imgui.get_window_draw_list()
+    p0 = imgui.get_cursor_screen_pos()
+    fh = imgui.get_frame_height()
+    if width != 0.0:
+        imgui.set_next_item_width(width)
+
+    changed = False
+    if imgui.begin_combo(widget_id, f"     {cur_lbl}"):
+        pop_dl = imgui.get_window_draw_list()
+        row_h = max(22.0, imgui.get_text_line_height() + 6.0)
+        sw = 13.0
+        for key, lbl in COLOR_KEYS:
+            rp = imgui.get_cursor_screen_pos()
+            is_sel = key == cur_key
+            if imgui.selectable(f"     {lbl}##{widget_id}_{key}", is_sel, 0, ImVec2(0.0, row_h))[0]:
+                cur_key = key
+                changed = True
+            if is_sel:
+                imgui.set_item_default_focus()
+            col = resolve_icon_color(theme, key)
+            sy = rp.y + (row_h - sw) * 0.5
+            pop_dl.add_rect_filled(ImVec2(rp.x + 5.0, sy), ImVec2(rp.x + 5.0 + sw, sy + sw), u32(col), 3.0)
+            pop_dl.add_rect(
+                ImVec2(rp.x + 5.0, sy),
+                ImVec2(rp.x + 5.0 + sw, sy + sw),
+                u32(with_alpha(theme.text, 0.25)),
+                3.0,
+                1.0,
+            )
+        imgui.end_combo()
+
+    sw = min(14.0, max(10.0, fh - 8.0))
+    sy = p0.y + (fh - sw) * 0.5
+    cur_col = resolve_icon_color(theme, cur_key)
+    parent_dl.add_rect_filled(ImVec2(p0.x + 7.0, sy), ImVec2(p0.x + 7.0 + sw, sy + sw), u32(cur_col), 3.0)
+    parent_dl.add_rect(
+        ImVec2(p0.x + 7.0, sy),
+        ImVec2(p0.x + 7.0 + sw, sy + sw),
+        u32(with_alpha(theme.text, 0.25)),
+        3.0,
+        1.0,
+    )
+    return changed, cur_key

@@ -39,6 +39,7 @@ class TestClipboardTomlAndStore(unittest.TestCase):
                 exclude_processes=["keepass.exe"],
                 style=ClipboardStyleConfig(
                     body_max_lines=4,
+                    body_wrap=False,
                     body_font_size=15,
                     body_line_spacing=3,
                     body_color="#E5E7EB",
@@ -47,6 +48,7 @@ class TestClipboardTomlAndStore(unittest.TestCase):
                     meta_separator=" | ",
                     meta_fields=["source", "kind", "chars", "lines"],
                     clip_group_badge=True,
+                    tooltip_max_chars=3000,
                 ),
             )
             save_clipboard_config(cfg, cfg_p)
@@ -57,12 +59,14 @@ class TestClipboardTomlAndStore(unittest.TestCase):
             self.assertEqual(loaded.merge_separator, " | ")
             self.assertEqual(loaded.exclude_processes, ["keepass.exe"])
             self.assertEqual(loaded.style.body_max_lines, 4)
+            self.assertFalse(loaded.style.body_wrap)
             self.assertEqual(loaded.style.body_font_size, 15)
             self.assertEqual(loaded.style.body_color, "#E5E7EB")
             self.assertEqual(loaded.style.meta_color, "#94A3B8")
             self.assertEqual(loaded.style.meta_separator, " | ")
             self.assertEqual(loaded.style.meta_fields, ["source", "kind", "chars", "lines"])
             self.assertTrue(loaded.style.clip_group_badge)
+            self.assertEqual(loaded.style.tooltip_max_chars, 3000)
 
             clips_p = t / "clips.toml"
             grps = [ClipGroup("sql", "SQL 模板", "dev", "cyan")]

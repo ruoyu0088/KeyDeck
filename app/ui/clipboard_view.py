@@ -42,6 +42,118 @@ def resolve_style_color(hex_str: str, fallback: ImVec4) -> ImVec4:
     return fallback
 
 
+def _calc_w(text: str) -> float:
+    return float(imgui.calc_text_size(text, False).x)
+
+
+def _trim_exact(text: str, max_w: float) -> str:
+    if max_w <= 8.0 or _calc_w(text) <= max_w:
+        return text
+    lo, hi = 1, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if _calc_w(text[:mid] + "…") <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + "…"
+
+
+def _wrap_body_lines(raw_lines: list[str], max_w: float, max_lines: int, *, wrap: bool) -> list[str]:
+    """Wrap or truncate body lines within ``max_w`` pixels up to ``max_lines`` visual lines.
+
+    Must be called while the target body font/size is active.
+    """
+    if not raw_lines:
+        return [""]
+    if not wrap or max_w <= 24.0:
+        out = [_trim_exact(ln, max_w) for ln in raw_lines[:max_lines]]
+        if len(raw_lines) > max_lines and out and not out[-1].endswith("…"):
+            out[-1] = _trim_exact(out[-1] + " …", max_w)
+        return out or [""]
+
+    out: list[str] = []
+    for r_idx, raw_ln in enumerate(raw_lines):
+        if len(out) >= max_lines:
+            break
+        if not raw_ln:
+            out.append("")
+            continue
+        rem = raw_ln
+        while rem and len(out) < max_lines:
+            has_more_after = (r_idx < len(raw_lines) - 1)
+            is_last_slot = (len(out) == max_lines - 1)
+            if _calc_w(rem) <= max_w:
+                if is_last_slot and has_more_after:
+                    out.append(_trim_exact(rem + " …", max_w))
+                else:
+                    out.append(rem)
+                rem = ""
+                break
+            if is_last_slot:
+                out.append(_trim_exact(rem, max_w))
+                rem = ""
+                break
+            # Find longest prefix that fits in max_w
+            lo, hi = 1, len(rem)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if _calc_w(rem[:mid]) <= max_w:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            out.append(rem[:lo])
+            rem = rem[lo:]
+    return out or [""]
+
+
+def render_clip_tooltip(
+    item: ClipSearchResult,
+    *,
+    theme: ThemePalette,
+    fonts: FontManager,
+    style: ClipboardStyleConfig,
+    thumb_tex_id: int = 0,
+) -> None:
+    """Render a wrapped, readable hover tooltip for a clipboard item (text or image)."""
+    if item.source == "group_dir":
+        return
+    is_image = item.kind == "image" and item.source == "history"
+    full = item.full_text or ""
+    if not is_image and not full.strip():
+        return
+
+    vp = imgui.get_main_viewport()
+    wrap_w = max(340.0, min(560.0, vp.work_size.x * 0.40))
+    limit = int(style.tooltip_max_chars)
+    eff_limit = 20000 if limit <= 0 else max(100, limit)
+    truncated = len(full) > eff_limit
+    shown = full[:eff_limit] if truncated else full
+
+    imgui.begin_tooltip()
+    try:
+        if is_image and thumb_tex_id > 0:
+            iw = max(1, int(getattr(item.payload, "image_w", 0) or 1))
+            ih = max(1, int(getattr(item.payload, "image_h", 0) or 1))
+            scale = min(320.0 / iw, 220.0 / ih, 1.0)
+            imgui.image(imgui.ImTextureRef(thumb_tex_id), ImVec2(iw * scale, ih * scale))
+            imgui.text_colored(theme.text_muted, f"{iw}×{ih} · {item.source_label or '图片'}")
+        else:
+            imgui.push_text_wrap_pos(wrap_w)
+            try:
+                imgui.text_unformatted(shown)
+            finally:
+                imgui.pop_text_wrap_pos()
+            if truncated:
+                imgui.separator()
+                imgui.text_colored(
+                    theme.text_muted,
+                    f"…… 共 {len(full)} 字，已显示前 {eff_limit} 字（剩余 {len(full) - eff_limit} 字）",
+                )
+    finally:
+        imgui.end_tooltip()
+
+
 def draw_clip_card(
     item: ClipSearchResult,
     *,
@@ -117,10 +229,19 @@ def draw_clip_card(
     is_image = item.kind == "image" and item.source == "history"
     max_lines = max(1, min(8, int(style.body_max_lines)))
     src_lines = item.body_lines if item.body_lines else [item.title or ""]
-    vis_lines = src_lines[:max_lines] or [""]
+    thumb_sz = 38.0 if is_image else 0.0
+
+    # Compute left text offset & available body width BEFORE wrapping so height adapts accurately
+    left_pad = 10.0
+    if multi_pos >= 0:
+        left_pad = 9.0 + 24.0 + 8.0
+    elif is_image:
+        left_pad = 10.0 + thumb_sz + 10.0
+    max_tw = max(60.0, row_w - left_pad - 10.0)
 
     with fonts.use_ui(body_sz):
         body_lh = imgui.get_text_line_height()
+        vis_lines = _wrap_body_lines(src_lines, max_tw, max_lines, wrap=bool(style.body_wrap))
     with fonts.use_ui(meta_sz):
         meta_lh = imgui.get_text_line_height()
 
@@ -130,7 +251,6 @@ def draw_clip_card(
     body_h = len(vis_lines) * body_lh + max(0, len(vis_lines) - 1) * line_gap
     has_meta = bool(style.meta_fields) or (item.source == "history" and item.pinned)
     meta_block_h = (body_meta_gap + meta_lh + 2.0) if has_meta else 0.0
-    thumb_sz = 38.0 if is_image else 0.0
     min_h = max(34.0, (thumb_sz + 12.0) if is_image else 0.0)
     row_h = max(min_h, pad_top + body_h + meta_block_h + pad_bot)
     p1 = ImVec2(p0.x + row_w, p0.y + row_h)
@@ -207,13 +327,17 @@ def draw_clip_card(
 
     max_tw = max(60.0, p1.x - tx - 10.0)
 
-    # 3. Body lines (starting directly from line 1, preserving real line breaks)
-    cy = p0.y + pad_top
-    with fonts.use_ui(body_sz):
-        for ln in vis_lines:
-            if ln:
-                dl.add_text(ImVec2(tx, cy), u32(body_col), trim_label(ln, max_tw))
-            cy += body_lh + line_gap
+    # 3. Body lines (already wrapped/trimmed to max_tw, clipped to card bounds)
+    dl.push_clip_rect(p0, p1, True)
+    try:
+        cy = p0.y + pad_top
+        with fonts.use_ui(body_sz):
+            for ln in vis_lines:
+                if ln:
+                    dl.add_text(ImVec2(tx, cy), u32(body_col), ln)
+                cy += body_lh + line_gap
+    finally:
+        dl.pop_clip_rect()
 
     # 4. Bottom customizable meta line
     if has_meta:
@@ -733,9 +857,15 @@ class ClipboardOverlayView:
                                             self.multi_selected.remove(item.uid)
                             imgui.end_popup()
 
-                        if hovered and item.source != "group_dir" and len(item.full_text) > 40:
-                            tip = item.full_text[:600] + ("…" if len(item.full_text) > 600 else "")
-                            imgui.set_tooltip(tip)
+                        if hovered and item.source != "group_dir":
+                            if item.kind == "image" or len(item.full_text) > 30 or item.line_count > 1:
+                                render_clip_tooltip(
+                                    item,
+                                    theme=theme,
+                                    fonts=fonts,
+                                    style=card_style,
+                                    thumb_tex_id=thumb_id,
+                                )
                 finally:
                     imgui.pop_style_var()
         finally:

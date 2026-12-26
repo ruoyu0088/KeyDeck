@@ -23,6 +23,7 @@ DEFAULT_META_FIELDS: tuple[str, ...] = ("source", "title", "kind", "time", "char
 @dataclass
 class ClipboardStyleConfig:
     body_max_lines: int = 3
+    body_wrap: bool = True
     body_font_size: int = 0  # 0 = follow base font size
     body_line_spacing: int = 2
     body_color: str = ""  # "" = follow theme.text, or "#RRGGBB"
@@ -31,6 +32,7 @@ class ClipboardStyleConfig:
     meta_separator: str = " · "
     meta_fields: list[str] = field(default_factory=lambda: list(DEFAULT_META_FIELDS))
     clip_group_badge: bool = True
+    tooltip_max_chars: int = 2000  # 0 = up to 20000 safety cap
 
 
 @dataclass
@@ -100,6 +102,7 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         m_fields = list(DEFAULT_META_FIELDS)
     style = ClipboardStyleConfig(
         body_max_lines=max(1, min(8, int(st_sec.get("body_max_lines", 3)))),
+        body_wrap=bool(st_sec.get("body_wrap", True)),
         body_font_size=max(0, min(28, int(st_sec.get("body_font_size", 0)))),
         body_line_spacing=max(0, min(12, int(st_sec.get("body_line_spacing", 2)))),
         body_color=str(st_sec.get("body_color", "")).strip(),
@@ -108,6 +111,7 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         meta_separator=str(st_sec.get("meta_separator", " · ")),
         meta_fields=m_fields,
         clip_group_badge=bool(st_sec.get("clip_group_badge", True)),
+        tooltip_max_chars=max(0, min(20000, int(st_sec.get("tooltip_max_chars", 2000)))),
     )
     return ClipboardConfig(
         enabled=bool(sec.get("enabled", True)),
@@ -143,6 +147,7 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
         "",
         "[clipboard.style]",
         f"body_max_lines = {_toml_val(int(st.body_max_lines))}",
+        f"body_wrap = {_toml_val(bool(st.body_wrap))}",
         f"body_font_size = {_toml_val(int(st.body_font_size))}",
         f"body_line_spacing = {_toml_val(int(st.body_line_spacing))}",
         f"body_color = {_toml_val(st.body_color)}",
@@ -151,6 +156,7 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
         f"meta_separator = {_toml_val(st.meta_separator)}",
         f"meta_fields = {_toml_val(list(st.meta_fields))}",
         f"clip_group_badge = {_toml_val(bool(st.clip_group_badge))}",
+        f"tooltip_max_chars = {_toml_val(int(st.tooltip_max_chars))}",
         "",
     ]
     text = "\n".join(lines)

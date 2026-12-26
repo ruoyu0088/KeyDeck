@@ -403,6 +403,11 @@ class ClipboardSettingsTab:
                 st.body_max_lines = nv
                 changed = True
 
+            ch_w, nv_w = imgui.checkbox("超长单行自动软换行##st_bwrap", st.body_wrap)
+            if ch_w:
+                st.body_wrap = nv_w
+                changed = True
+
             imgui.align_text_to_frame_padding()
             imgui.text("正文字号 (0=自动):")
             imgui.same_line(158.0)
@@ -516,6 +521,14 @@ class ClipboardSettingsTab:
             ch_g, nv_g = imgui.checkbox("底栏 [分组名] 彩色胶囊", st.clip_group_badge)
             if ch_g:
                 st.clip_group_badge = nv_g
+                changed = True
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("悬停提示字数(0不限):")
+            imgui.same_line(158.0)
+            ch_tp, nv_tp = int_stepper("##st_tip_max", st.tooltip_max_chars, step=200, min_val=0, max_val=20000, width=130.0)
+            if ch_tp:
+                st.tooltip_max_chars = nv_tp
                 changed = True
 
             imgui.spacing()

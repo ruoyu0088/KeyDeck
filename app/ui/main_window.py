@@ -45,6 +45,7 @@ from ..core.toml_config import (
     save_app_config,
     save_profile_toml,
 )
+from ..launcher.popup_client import LauncherPopupClient
 from ..launcher.provider import LauncherEngine
 from .launcher_view import LauncherOverlayView
 from .tab_devices import DevicesAndMonitorTab
@@ -151,8 +152,20 @@ class KeyboardStudioApp(DesktopApp):
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
             enable_ime_thread=enable_ime_thread,
         )
-        self.launcher = LauncherEngine(self.configs_dir, on_log=self.engine._emit_log)
+        self.popup_client: LauncherPopupClient | None = None
+        self.launcher = LauncherEngine(
+            self.configs_dir,
+            on_log=self.engine._emit_log,
+            on_mutated=self._on_launcher_mutated,
+        )
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
+        if start_listener:
+            self.popup_client = LauncherPopupClient(
+                self.configs_dir,
+                theme=self.theme.name,
+                on_open_full_ui=self.exit_launcher_to_full,
+                on_log=lambda lvl, msg: self.console.append(msg, lvl),
+            )
         self.launcher_view = LauncherOverlayView(
             launcher=self.launcher,
             on_open_full_ui=self.exit_launcher_to_full,
@@ -465,11 +478,25 @@ class KeyboardStudioApp(DesktopApp):
         self.toast("输入法指示器已临时隐藏" if hidden else "输入法指示器已恢复显示", "info")
 
     # ---------------- Dual-mode Launcher / Full Window ----------------
+    def _on_launcher_mutated(self) -> None:
+        if self.popup_client is not None:
+            self.popup_client.reload()
+
     def _sync_launcher_hotkey(self) -> None:
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
 
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
-        # Toggle off if Launcher is already visible and focused
+        prev_win = target_win
+        if prev_win is not None and prev_win.pid == self.engine.own_pid:
+            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
+
+        # Use the independent WS_EX_TOOLWINDOW popup process so tiling WMs (Astur,
+        # GlazeWM, Komorebi) never manage it or switch workspaces.
+        if self.popup_client is not None:
+            self.popup_client.toggle(prev_win)
+            return
+
+        # Fallback for headless/preview (--no-listener) mode:
         if self._launcher_mode and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
             return
@@ -480,9 +507,6 @@ class KeyboardStudioApp(DesktopApp):
                 if r is not None and r[2] >= self.min_size[0]:
                     self._saved_full_rect = r
 
-        prev_win = target_win
-        if prev_win is not None and prev_win.pid == self.engine.own_pid:
-            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
         self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
 
         self.launcher_view.reset_for_open(prev_win)
@@ -498,10 +522,12 @@ class KeyboardStudioApp(DesktopApp):
             self.restore_from_tray()
 
     def exit_launcher_to_full(self) -> None:
+        was_inline = self._launcher_mode
         self._launcher_mode = False
         if self._hwnd and not self._hidden:
-            x, y, w, h = self._saved_full_rect
-            _u32.SetWindowPos(self._hwnd, _HWND_NOTOPMOST, x, y, w, h, _SWP_SHOWWINDOW)
+            if was_inline:
+                x, y, w, h = self._saved_full_rect
+                _u32.SetWindowPos(self._hwnd, _HWND_NOTOPMOST, x, y, w, h, _SWP_SHOWWINDOW)
             self.restore_from_tray()
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
@@ -588,6 +614,11 @@ class KeyboardStudioApp(DesktopApp):
         self._startup_frame += 1
         if self._want_listener and not self.engine.running and self._startup_frame >= 2:
             self.engine.start()
+            if self.popup_client is not None:
+                self.popup_client.start()
+
+        if self.popup_client is not None:
+            self.popup_client.poll_events()
 
         self._btn_remap.variant = "accent" if self.engine.remapper.enabled else "default"
         self._btn_deb.variant = "accent" if self.engine.debouncer.suppress_enabled else "default"
@@ -625,8 +656,14 @@ class KeyboardStudioApp(DesktopApp):
     def is_busy(self) -> bool:
         return self.engine.is_visual_busy() or self.dialogs.is_active()
 
+    def on_theme_changed(self, theme) -> None:
+        if self.popup_client is not None:
+            self.popup_client.set_theme(theme.name)
+
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)
+        if self.popup_client is not None:
+            self.popup_client.stop()
         self.engine.stop()
 
     def get_topbar_title(self) -> str:

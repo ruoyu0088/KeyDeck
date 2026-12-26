@@ -104,9 +104,11 @@ class LauncherEngine:
         configs_dir: Path,
         *,
         on_log: Callable[[str, str, str], None] | None = None,
+        on_mutated: Callable[[], None] | None = None,
     ) -> None:
         self.configs_dir = configs_dir
         self.on_log = on_log
+        self.on_mutated = on_mutated
 
         self.launcher_path = configs_dir / "launcher.toml"
         self.favorites_path = configs_dir / "favorites.toml"
@@ -133,14 +135,21 @@ class LauncherEngine:
     def group_map(self) -> dict[str, LauncherGroup]:
         return {g.id: g for g in self.groups}
 
+    def _notify_mutated(self) -> None:
+        if self.on_mutated is not None:
+            self.on_mutated()
+
     def save_config(self) -> None:
         save_launcher_config(self.config, self.launcher_path)
+        self._notify_mutated()
 
     def save_favorites(self) -> None:
         save_favorites(self.groups, self.favorites, self.favorites_path)
+        self._notify_mutated()
 
     def save_win_settings(self) -> None:
         save_win_settings(self.win_settings, self.win_settings_path)
+        self._notify_mutated()
 
     def refresh_programs(self) -> None:
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
@@ -151,6 +160,7 @@ class LauncherEngine:
         self.win_settings = load_win_settings(self.win_settings_path)
         self.commander.force_reload()
         self.refresh_programs()
+        self._notify_mutated()
         if self.commander.last_error:
             return f"Commander 配置有误: {self.commander.last_error}"
         return (

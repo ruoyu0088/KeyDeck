@@ -237,13 +237,11 @@ class LauncherOverlayView:
                         gsz = imgui.calc_text_size(glbl)
                         gw = gsz.x + 12.0
                         gh = gsz.y + 5.0
-                        gx1 = p1.x - (28.0 if sel else 10.0)
+                        gx1 = p1.x - 10.0
                         gx0 = gx1 - gw
                         gy0 = p0.y + (row_h - gh) * 0.5
                         dl.add_rect_filled(ImVec2(gx0, gy0), ImVec2(gx1, gy0 + gh), u32(with_alpha(col_vec, 0.16)), 4.0)
                         dl.add_text(ImVec2(gx0 + 6.0, gy0 + 2.5), u32(col_vec), glbl)
-                        if sel:
-                            dl.add_text(ImVec2(p1.x - 20.0, p0.y + (row_h - gsz.y) * 0.5), u32(theme.accent), "↵")
 
                         right_edge = gx0
                         if item.is_topmost:

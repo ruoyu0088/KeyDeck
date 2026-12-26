@@ -229,6 +229,7 @@ class KeyboardStudioApp(DesktopApp):
             launcher=self.launcher,
             on_hotkey_changed=self._sync_launcher_hotkey,
             on_open_launcher_now=lambda: self.open_launcher_mode(None),
+            on_open_font_modal=self.fonts.open_modal,
             toast=self._toast_proxy,
         )
 
@@ -659,6 +660,15 @@ class KeyboardStudioApp(DesktopApp):
     def on_theme_changed(self, theme) -> None:
         if self.popup_client is not None:
             self.popup_client.set_theme(theme.name)
+
+    def on_fonts_reloaded(self) -> None:
+        if self.popup_client is not None:
+            self.popup_client.set_fonts(
+                self.fonts.ui_path,
+                self.fonts.ui_size,
+                self.fonts.mono_path,
+                self.fonts.mono_size,
+            )
 
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)

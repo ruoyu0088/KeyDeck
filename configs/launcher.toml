@@ -21,6 +21,6 @@ max_depth = 3
 enabled = true
 
 [[scan_dirs]]
-path = "C:\\portable_apps"
+path = "C:\\portable_apps\\shortcuts"
 max_depth = 2
 enabled = true

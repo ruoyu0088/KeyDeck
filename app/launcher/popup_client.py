@@ -162,6 +162,17 @@ class LauncherPopupClient:
         self._theme = theme_name
         self._send({"cmd": "theme", "name": theme_name})
 
+    def set_fonts(self, ui_path: str, ui_size: float, mono_path: str, mono_size: float) -> None:
+        self._send(
+            {
+                "cmd": "fonts",
+                "ui_path": ui_path,
+                "ui_size": float(ui_size),
+                "mono_path": mono_path,
+                "mono_size": float(mono_size),
+            }
+        )
+
     def stop(self) -> None:
         with self._lock:
             self._stopped = True

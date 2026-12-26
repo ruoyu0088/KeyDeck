@@ -76,6 +76,8 @@ _u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 _u32.IsWindowVisible.argtypes = [wt.HWND]
 _u32.GetForegroundWindow.restype = wt.HWND
 _u32.SetForegroundWindow.argtypes = [wt.HWND]
+_u32.SetActiveWindow.argtypes = [wt.HWND]
+_u32.SetFocus.argtypes = [wt.HWND]
 _u32.BringWindowToTop.argtypes = [wt.HWND]
 _u32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 _u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
@@ -131,6 +133,8 @@ def _force_focus_window(hwnd: int) -> None:
     try:
         _u32.BringWindowToTop(hwnd)
         _u32.SetForegroundWindow(hwnd)
+        _u32.SetActiveWindow(hwnd)
+        _u32.SetFocus(hwnd)
     finally:
         if attached:
             _u32.AttachThreadInput(fg_tid, cur_tid, False)
@@ -152,6 +156,7 @@ class LauncherPopupApp(DesktopApp):
         self._cmd_q: queue.Queue[dict] = queue.Queue()
         self._visible: bool = False
         self._opened_ts: float = 0.0
+        self._focus_retry_until: float = 0.0
         self._prev_hwnd: int = 0
         self._own_pid: int = os.getpid()
 
@@ -237,6 +242,7 @@ class LauncherPopupApp(DesktopApp):
         self.launcher_view.reset_for_open(target_win)
         self._visible = True
         self._opened_ts = time.perf_counter()
+        self._focus_retry_until = self._opened_ts + 0.25
 
         if self._hwnd:
             _apply_toolwindow_style(self._hwnd)
@@ -306,12 +312,31 @@ class LauncherPopupApp(DesktopApp):
                 name = str(msg.get("name", "")).strip()
                 if name:
                     self.request_theme(name)
+            elif cmd == "fonts":
+                ui_path = str(msg.get("ui_path", "") or "")
+                mono_path = str(msg.get("mono_path", "") or "")
+                ui_size = float(msg.get("ui_size", self.fonts.ui_size) or self.fonts.ui_size)
+                mono_size = float(msg.get("mono_size", self.fonts.mono_size) or self.fonts.mono_size)
+                if ui_path:
+                    self.fonts.ui_path = ui_path
+                if mono_path:
+                    self.fonts.mono_path = mono_path
+                self.fonts.ui_size = max(11.0, min(32.0, ui_size))
+                self.fonts.mono_size = max(11.0, min(32.0, mono_size))
+                self.fonts._pending_reload = True
+
+        now = time.perf_counter()
+        # Re-assert OS focus during the first 250ms after opening to beat WM/hotkey races
+        if self._visible and now < self._focus_retry_until and self._hwnd:
+            fg = int(_u32.GetForegroundWindow() or 0)
+            if fg != self._hwnd:
+                _force_focus_window(self._hwnd)
 
         # Auto-hide when clicking outside the popup
         if (
             self._visible
             and self.launcher.config.auto_hide_on_blur
-            and (time.perf_counter() - self._opened_ts) > 0.35
+            and (now - self._opened_ts) > 0.45
         ):
             fg = int(_u32.GetForegroundWindow() or 0)
             if self._hwnd and fg and fg != self._hwnd:

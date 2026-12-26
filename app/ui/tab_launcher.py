@@ -34,11 +34,13 @@ class LauncherSettingsTab:
         launcher: LauncherEngine,
         on_hotkey_changed: Callable[[], None],
         on_open_launcher_now: Callable[[], None],
+        on_open_font_modal: Callable[[], None] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.launcher = launcher
         self.on_hotkey_changed = on_hotkey_changed
         self.on_open_launcher_now = on_open_launcher_now
+        self.on_open_font_modal = on_open_font_modal
         self.toast = toast
 
         self._hotkey_buf: str = launcher.config.hotkey
@@ -204,6 +206,26 @@ class LauncherSettingsTab:
                 self._hotkey_buf = self.launcher.config.hotkey
                 self.on_hotkey_changed()
                 self.toast(msg, "ok")
+
+            imgui.same_line(0.0, 14.0)
+            imgui.align_text_to_frame_padding()
+            imgui.text("启动器字号:")
+            imgui.same_line()
+            font_opts = [0, 13, 14, 15, 16, 17, 18, 20, 22, 24]
+            cur_lbl = "跟随全局" if cfg.font_size == 0 else f"{cfg.font_size} px"
+            imgui.set_next_item_width(114.0)
+            if imgui.begin_combo("##l_font_sz", cur_lbl):
+                for sz in font_opts:
+                    lbl = "跟随全局" if sz == 0 else f"{sz} px"
+                    if imgui.selectable(lbl, cfg.font_size == sz)[0]:
+                        cfg.font_size = sz
+                        self.launcher.save_config()
+                        self.toast(f"启动器字号已设为 {lbl}", "ok")
+                imgui.end_combo()
+            if self.on_open_font_modal is not None:
+                imgui.same_line()
+                if imgui.button("全局字体 (Aa)"):
+                    self.on_open_font_modal()
 
             # Row 2
             ch_bl, nv_bl = imgui.checkbox("点击外部自动隐藏", cfg.auto_hide_on_blur)

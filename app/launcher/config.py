@@ -50,6 +50,7 @@ class LauncherConfig:
     mix_commander_without_prefix: bool = False
     auto_hide_on_blur: bool = True
     max_results: int = 30
+    font_size: int = 0  # 0 = follow KeyDeck global UI font size; 12..28 = custom px
     extensions: list[str] = field(default_factory=lambda: [".exe", ".lnk", ".bat", ".cmd"])
     exclude_keywords: list[str] = field(
         default_factory=lambda: ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
@@ -103,6 +104,7 @@ def load_launcher_config(path: Path) -> LauncherConfig:
         mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", False)),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
+        font_size=max(0, min(28, int(sec.get("font_size", 0)))),
         extensions=[str(x).lower() for x in sec.get("extensions", [".exe", ".lnk", ".bat", ".cmd"])],
         exclude_keywords=[str(x).lower() for x in sec.get("exclude_keywords", [])],
         scan_dirs=dirs,
@@ -120,6 +122,7 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
         f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
         f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
         f"max_results = {_toml_val(int(cfg.max_results))}",
+        f"font_size = {_toml_val(int(cfg.font_size))}",
         f"extensions = {_toml_val(list(cfg.extensions))}",
         f"exclude_keywords = {_toml_val(list(cfg.exclude_keywords))}",
     ]

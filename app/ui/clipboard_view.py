@@ -287,12 +287,8 @@ class ClipboardOverlayView:
                 and not imgui.is_mouse_clicked(0)
                 and not imgui.is_mouse_clicked(1)
                 and (
-                    imgui.is_key_down(imgui.Key.enter)
-                    or imgui.is_key_pressed(imgui.Key.enter, False)
-                    or imgui.is_key_released(imgui.Key.enter)
-                    or imgui.is_key_down(imgui.Key.keypad_enter)
+                    imgui.is_key_pressed(imgui.Key.enter, False)
                     or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
-                    or imgui.is_key_released(imgui.Key.keypad_enter)
                 )
             )
             imgui.pop_style_var()

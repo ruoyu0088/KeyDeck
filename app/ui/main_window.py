@@ -784,6 +784,12 @@ class KeyboardStudioApp(DesktopApp):
         self._overlay_mode = "launcher"
         self._launcher_opened_ts = time.perf_counter()
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
+        try:
+            io = imgui.get_io()
+            io.clear_input_keys()
+            io.clear_events_queue()
+        except Exception:
+            pass
 
         if self._hwnd and not self._hidden:
             if _u32.IsIconic(self._hwnd):
@@ -824,6 +830,12 @@ class KeyboardStudioApp(DesktopApp):
         self._overlay_mode = "clipboard"
         self._launcher_opened_ts = time.perf_counter()
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
+        try:
+            io = imgui.get_io()
+            io.clear_input_keys()
+            io.clear_events_queue()
+        except Exception:
+            pass
 
         if self._hwnd and not self._hidden:
             if _u32.IsIconic(self._hwnd):
@@ -883,6 +895,12 @@ class KeyboardStudioApp(DesktopApp):
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
         self._overlay_mode = "full"
+        try:
+            io = imgui.get_io()
+            io.clear_input_keys()
+            io.clear_events_queue()
+        except Exception:
+            pass
         self.hide_to_tray()
         if restore_prev_focus and self._launcher_prev_hwnd:
             try:

@@ -152,7 +152,10 @@ class ClipboardOverlayView:
             self.filter_kind = cat_ids[(cur - 1 if io.key_shift else cur + 1) % len(cat_ids)]
             self.active_group_id = ""
             self.selected_idx = 0
-            self._want_focus = True
+            if self.filter_kind == "groups" and self.query and not self.query.startswith(";"):
+                self._clear_query_and_refocus()
+            else:
+                self._want_focus = True
         elif (
             ready_for_action
             and not popup_open
@@ -236,9 +239,15 @@ class ClipboardOverlayView:
                 ready_for_action
                 and imgui.is_item_deactivated()
                 and not popup_open
+                and not imgui.is_mouse_clicked(0)
+                and not imgui.is_mouse_clicked(1)
                 and (
                     imgui.is_key_down(imgui.Key.enter)
+                    or imgui.is_key_pressed(imgui.Key.enter, False)
+                    or imgui.is_key_released(imgui.Key.enter)
                     or imgui.is_key_down(imgui.Key.keypad_enter)
+                    or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+                    or imgui.is_key_released(imgui.Key.keypad_enter)
                 )
             )
             imgui.pop_style_var()
@@ -296,7 +305,10 @@ class ClipboardOverlayView:
                         if imgui.button(f"{lbl}##cc_{cid}"):
                             self.filter_kind = cid
                             self.selected_idx = 0
-                            self._want_focus = True
+                            if cid == "groups" and self.query and not self.query.startswith(";"):
+                                self._clear_query_and_refocus()
+                            else:
+                                self._want_focus = True
             imgui.pop_style_var(2)
 
         # ---- 2b. Multi-select Banner ----

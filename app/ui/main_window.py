@@ -45,7 +45,6 @@ from ..core.toml_config import (
     save_app_config,
     save_profile_toml,
 )
-from ..launcher.popup_client import LauncherPopupClient
 from ..launcher.provider import LauncherEngine
 from .launcher_view import LauncherOverlayView
 from .tab_devices import DevicesAndMonitorTab
@@ -57,9 +56,19 @@ from .tab_remote import RemoteConfigTab
 from .tab_tester import MainKeyboardTesterTab
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_GWL_EXSTYLE = -20
+_WS_EX_TOPMOST = 0x00000008
+_WS_EX_TOOLWINDOW = 0x00000080
+_WS_EX_APPWINDOW = 0x00040000
 _HWND_TOPMOST = -1
 _HWND_NOTOPMOST = -2
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOACTIVATE = 0x0010
+_SWP_FRAMECHANGED = 0x0020
 _SWP_SHOWWINDOW = 0x0040
+_SW_SHOW = 5
 _MONITOR_DEFAULTTONEAREST = 2
 
 
@@ -76,11 +85,23 @@ _u32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
 _u32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
 _u32.MonitorFromPoint.restype = wt.HMONITOR
 _u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONINFO)]
+_u32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+_u32.GetWindowLongW.restype = ctypes.c_long
+_u32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_long]
+_u32.SetWindowLongW.restype = ctypes.c_long
 _u32.SetWindowPos.argtypes = [
     wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT
 ]
+_u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
 _u32.GetForegroundWindow.restype = wt.HWND
 _u32.SetForegroundWindow.argtypes = [wt.HWND]
+_u32.SetActiveWindow.argtypes = [wt.HWND]
+_u32.SetFocus.argtypes = [wt.HWND]
+_u32.BringWindowToTop.argtypes = [wt.HWND]
+_u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+_u32.GetWindowThreadProcessId.restype = wt.DWORD
+_u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+_k32.GetCurrentThreadId.restype = wt.DWORD
 
 
 def _active_monitor_work_rect() -> tuple[int, int, int, int]:
@@ -94,6 +115,49 @@ def _active_monitor_work_rect() -> tuple[int, int, int, int]:
             r = mi.rcWork
             return r.left, r.top, r.right - r.left, r.bottom - r.top
     return 0, 0, 1920, 1080
+
+
+def _apply_toolwindow_style(hwnd: int, *, topmost: bool) -> None:
+    """Keep KeyDeck's window as a WS_EX_TOOLWINDOW so Astur / tiling WMs ignore it."""
+    if not hwnd:
+        return
+    ex = int(_u32.GetWindowLongW(hwnd, _GWL_EXSTYLE))
+    new_ex = (ex | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW
+    if topmost:
+        new_ex |= _WS_EX_TOPMOST
+    else:
+        new_ex &= ~_WS_EX_TOPMOST
+    if new_ex != ex:
+        _u32.SetWindowLongW(hwnd, _GWL_EXSTYLE, new_ex)
+    _u32.SetWindowPos(
+        hwnd,
+        _HWND_TOPMOST if topmost else _HWND_NOTOPMOST,
+        0,
+        0,
+        0,
+        0,
+        _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_FRAMECHANGED,
+    )
+
+
+def _force_focus_window(hwnd: int) -> None:
+    """Reliably bring the window to foreground and assign keyboard focus."""
+    if not hwnd:
+        return
+    fg = int(_u32.GetForegroundWindow() or 0)
+    cur_tid = int(_k32.GetCurrentThreadId())
+    fg_tid = int(_u32.GetWindowThreadProcessId(fg, None)) if fg else 0
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(_u32.AttachThreadInput(fg_tid, cur_tid, True))
+    try:
+        _u32.BringWindowToTop(hwnd)
+        _u32.SetForegroundWindow(hwnd)
+        _u32.SetActiveWindow(hwnd)
+        _u32.SetFocus(hwnd)
+    finally:
+        if attached:
+            _u32.AttachThreadInput(fg_tid, cur_tid, False)
 
 APP_ID = "KeyDeck.DesktopApp"
 APP_TITLE = "KeyDeck · 键盘助手"
@@ -152,20 +216,11 @@ class KeyboardStudioApp(DesktopApp):
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
             enable_ime_thread=enable_ime_thread,
         )
-        self.popup_client: LauncherPopupClient | None = None
         self.launcher = LauncherEngine(
             self.configs_dir,
             on_log=self.engine._emit_log,
-            on_mutated=self._on_launcher_mutated,
         )
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
-        if start_listener:
-            self.popup_client = LauncherPopupClient(
-                self.configs_dir,
-                theme=self.theme.name,
-                on_open_full_ui=self.exit_launcher_to_full,
-                on_log=lambda lvl, msg: self.console.append(msg, lvl),
-            )
         self.launcher_view = LauncherOverlayView(
             launcher=self.launcher,
             on_open_full_ui=self.exit_launcher_to_full,
@@ -479,25 +534,44 @@ class KeyboardStudioApp(DesktopApp):
         self.toast("输入法指示器已临时隐藏" if hidden else "输入法指示器已恢复显示", "info")
 
     # ---------------- Dual-mode Launcher / Full Window ----------------
-    def _on_launcher_mutated(self) -> None:
-        if self.popup_client is not None:
-            self.popup_client.reload()
+    def build_runner_params(self, **kwargs):
+        rp = super().build_runner_params(**kwargs)
+        # Create GLFW window hidden so WS_EX_TOOLWINDOW is applied BEFORE its
+        # very first ShowWindow -> Astur / tiling WMs never manage it or switch workspaces.
+        if not kwargs.get("hidden", False):
+            rp.app_window_params.hidden = True
+        return rp
+
+    def on_post_init(self) -> None:
+        self._launcher_focus_retry_until: float = 0.0
+        if self._hwnd and not self._hidden:
+            _apply_toolwindow_style(self._hwnd, topmost=False)
+            if self._start_in_tray:
+                self._tray_deferred_done = True
+                self.hide_to_tray()
+            else:
+                ml, mt, mw, mh = _active_monitor_work_rect()
+                w, h = self.default_size
+                x = ml + max(0, (mw - w) // 2)
+                y = mt + max(0, (mh - h) // 2)
+                self._saved_full_rect = (x, y, w, h)
+                _u32.SetWindowPos(
+                    self._hwnd,
+                    _HWND_NOTOPMOST,
+                    x,
+                    y,
+                    w,
+                    h,
+                    _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+                )
+                _u32.ShowWindow(self._hwnd, _SW_SHOW)
+                _force_focus_window(self._hwnd)
 
     def _sync_launcher_hotkey(self) -> None:
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
 
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
-        prev_win = target_win
-        if prev_win is not None and prev_win.pid == self.engine.own_pid:
-            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
-
-        # Use the independent WS_EX_TOOLWINDOW popup process so tiling WMs (Astur,
-        # GlazeWM, Komorebi) never manage it or switch workspaces.
-        if self.popup_client is not None:
-            self.popup_client.toggle(prev_win)
-            return
-
-        # Fallback for headless/preview (--no-listener) mode:
+        # Toggle off if Launcher is already visible
         if self._launcher_mode and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
             return
@@ -508,28 +582,61 @@ class KeyboardStudioApp(DesktopApp):
                 if r is not None and r[2] >= self.min_size[0]:
                     self._saved_full_rect = r
 
+        prev_win = target_win
+        if prev_win is not None and prev_win.pid == self.engine.own_pid:
+            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
         self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
 
         self.launcher_view.reset_for_open(prev_win)
         self._launcher_mode = True
         self._launcher_opened_ts = time.perf_counter()
+        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
 
         if self._hwnd and not self._hidden:
+            _apply_toolwindow_style(self._hwnd, topmost=True)
             ml, mt, mw, mh = _active_monitor_work_rect()
             lw, lh = 760, 500
             lx = ml + (mw - lw) // 2
             ly = mt + max(36, int(mh * 0.16))
-            _u32.SetWindowPos(self._hwnd, _HWND_TOPMOST, lx, ly, lw, lh, _SWP_SHOWWINDOW)
-            self.restore_from_tray()
+            self._in_tray = False
+            _u32.SetWindowPos(
+                self._hwnd,
+                _HWND_TOPMOST,
+                lx,
+                ly,
+                lw,
+                lh,
+                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+            )
+            _u32.ShowWindow(self._hwnd, _SW_SHOW)
+            _force_focus_window(self._hwnd)
 
     def exit_launcher_to_full(self) -> None:
-        was_inline = self._launcher_mode
         self._launcher_mode = False
         if self._hwnd and not self._hidden:
-            if was_inline:
-                x, y, w, h = self._saved_full_rect
-                _u32.SetWindowPos(self._hwnd, _HWND_NOTOPMOST, x, y, w, h, _SWP_SHOWWINDOW)
-            self.restore_from_tray()
+            _apply_toolwindow_style(self._hwnd, topmost=False)
+            ml, mt, mw, mh = _active_monitor_work_rect()
+            _, _, sw, sh = self._saved_full_rect
+            w = max(self.min_size[0], min(sw, mw))
+            h = max(self.min_size[1], min(sh, mh))
+            x = ml + max(0, (mw - w) // 2)
+            y = mt + max(0, (mh - h) // 2)
+            self._saved_full_rect = (x, y, w, h)
+            self._in_tray = False
+            _u32.SetWindowPos(
+                self._hwnd,
+                _HWND_NOTOPMOST,
+                x,
+                y,
+                w,
+                h,
+                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+            )
+            _u32.ShowWindow(self._hwnd, _SW_SHOW)
+            _force_focus_window(self._hwnd)
+
+    def restore_from_tray(self) -> None:
+        self.exit_launcher_to_full()
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
         self._launcher_mode = False
@@ -541,8 +648,7 @@ class KeyboardStudioApp(DesktopApp):
                 pass
 
     def on_second_instance(self) -> None:
-        if self._launcher_mode:
-            self.exit_launcher_to_full()
+        self.exit_launcher_to_full()
 
     def _toggle_remapper(self) -> None:
         new_state = not self.engine.remapper.enabled
@@ -615,11 +721,6 @@ class KeyboardStudioApp(DesktopApp):
         self._startup_frame += 1
         if self._want_listener and not self.engine.running and self._startup_frame >= 2:
             self.engine.start()
-            if self.popup_client is not None:
-                self.popup_client.start()
-
-        if self.popup_client is not None:
-            self.popup_client.poll_events()
 
         self._btn_remap.variant = "accent" if self.engine.remapper.enabled else "default"
         self._btn_deb.variant = "accent" if self.engine.debouncer.suppress_enabled else "default"
@@ -642,38 +743,36 @@ class KeyboardStudioApp(DesktopApp):
             elif evt.kind == "toggle_launcher":
                 self.open_launcher_mode(evt.payload)
 
+        now = time.perf_counter()
+        # Re-assert OS focus during the first 250ms after opening Launcher
+        if (
+            self._launcher_mode
+            and not self.is_in_tray
+            and not self._hidden
+            and now < getattr(self, "_launcher_focus_retry_until", 0.0)
+            and self._hwnd
+        ):
+            fg_hwnd = int(_u32.GetForegroundWindow() or 0)
+            if fg_hwnd != self._hwnd:
+                _force_focus_window(self._hwnd)
+
         # Auto-hide Launcher when user clicks another window
         if (
             self._launcher_mode
             and not self.is_in_tray
             and not self._hidden
             and self.launcher.config.auto_hide_on_blur
-            and (time.perf_counter() - self._launcher_opened_ts) > 0.40
+            and (now - self._launcher_opened_ts) > 0.45
         ):
             fg_hwnd = int(_u32.GetForegroundWindow() or 0)
             if self._hwnd and fg_hwnd and fg_hwnd != self._hwnd:
                 self.dismiss_launcher(False)
 
     def is_busy(self) -> bool:
-        return self.engine.is_visual_busy() or self.dialogs.is_active()
-
-    def on_theme_changed(self, theme) -> None:
-        if self.popup_client is not None:
-            self.popup_client.set_theme(theme.name)
-
-    def on_fonts_reloaded(self) -> None:
-        if self.popup_client is not None:
-            self.popup_client.set_fonts(
-                self.fonts.ui_path,
-                self.fonts.ui_size,
-                self.fonts.mono_path,
-                self.fonts.mono_size,
-            )
+        return self._launcher_mode or self.engine.is_visual_busy() or self.dialogs.is_active()
 
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)
-        if self.popup_client is not None:
-            self.popup_client.stop()
         self.engine.stop()
 
     def get_topbar_title(self) -> str:

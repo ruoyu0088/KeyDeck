@@ -852,8 +852,7 @@ class CommandConfig:
         self._lock = threading.Lock()
         self._last_error: str | None = None
         self._loaded_at: float = 0.0
-        self._dc_commands: list[dict[str, Any]] = []
-        self._dc_mtime: float = 0.0
+        self._dc_cmdline_hotkey: str = "shift+f2"
         self._files_sig: tuple[tuple[str, float, int], ...] = ()
         self._file_count: int = 0
         self._extra_errors: list[str] = []
@@ -893,9 +892,9 @@ class CommandConfig:
             return sum(len(r.commands) for r in self._rules)
 
     @property
-    def dc_command_count(self) -> int:
-        """Number of Double Commander commands in the generated catalogue."""
-        return len(self._dc_commands)
+    def dc_cmdline_hotkey(self) -> str:
+        """Hotkey used to focus Double Commander's command line (from ``[settings]``)."""
+        return self._dc_cmdline_hotkey
 
     @property
     def dc_expanded_count(self) -> int:
@@ -1014,8 +1013,12 @@ class CommandConfig:
         try:
             with open(self._path, "rb") as f:
                 data = tomllib.load(f)
-            self._load_dc_commands(force=force)
-            rules = _parse_rules(data, self._dc_commands)
+            settings = data.get("settings") or {}
+            if isinstance(settings, dict):
+                hk = str(settings.get("dc_cmdline_hotkey", "")).strip()
+                if hk:
+                    self._dc_cmdline_hotkey = hk
+            rules = _parse_rules(data, None)
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             logger.error("Failed to load config %s: %s", self._path, msg)
@@ -1032,11 +1035,10 @@ class CommandConfig:
                 if not (extra.get("rules") or extra.get("commands")):
                     continue
                 if "settings" in extra:
-                    logger.warning(
-                        "%s: [settings] is only read from %s — ignored here",
-                        path.name, self._path.name,
-                    )
-                rules.extend(_parse_rules(extra, self._dc_commands))
+                    ex_set = extra.get("settings") or {}
+                    if isinstance(ex_set, dict) and str(ex_set.get("dc_cmdline_hotkey", "")).strip():
+                        self._dc_cmdline_hotkey = str(ex_set["dc_cmdline_hotkey"]).strip()
+                rules.extend(_parse_rules(extra, None))
                 loaded_files += 1
             except Exception as e:
                 msg = f"{path.name}: {type(e).__name__}: {e}"

@@ -628,7 +628,11 @@ class LauncherEngine:
             def _run_cmd() -> None:
                 # Brief pause so Launcher finishes hiding and OS returns focus to target_hwnd
                 time.sleep(0.08)
-                ok = execute_action(cmd.action, target_hwnd)
+                ok = execute_action(
+                    cmd.action,
+                    target_hwnd,
+                    dc_cmdline_hotkey=self.commander.dc_cmdline_hotkey,
+                )
                 msg = f"已执行窗口命令: {cmd.name}" if ok else f"命令执行失败: {cmd.name}"
                 self._log("ok" if ok else "err", "CMD", msg)
                 if on_done is not None:

@@ -1119,7 +1119,12 @@ def execute_python(code: str, hwnd: int = 0, module: str = "") -> Any:
                 pass
 
 
-def execute_action(action: Action, hwnd: int) -> bool:
+def execute_action(
+    action: Action,
+    hwnd: int,
+    *,
+    dc_cmdline_hotkey: str = DC_CMDLINE_HOTKEY,
+) -> bool:
     """
     Execute a full Action against window *hwnd*.
 
@@ -1194,7 +1199,12 @@ def execute_action(action: Action, hwnd: int) -> bool:
         return True
 
     if action.action_type == "dc":
-        ok = execute_dc_command(hwnd, action.dc_command, action.dc_params)
+        ok = execute_dc_command(
+            hwnd,
+            action.dc_command,
+            action.dc_params,
+            hotkey=dc_cmdline_hotkey or DC_CMDLINE_HOTKEY,
+        )
         logger.info("execute_action: DC command complete, success=%s", ok)
         return ok
 

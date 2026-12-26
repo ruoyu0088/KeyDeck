@@ -88,6 +88,20 @@ class LauncherOverlayView:
         else:
             self.selected_idx = 0
 
+        # Trace Enter key state in Launcher for diagnosing double-Enter issues
+        _top_ent_p = imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+        _top_ent_r = imgui.is_key_released(imgui.Key.enter) or imgui.is_key_released(imgui.Key.keypad_enter)
+        if _top_ent_p or _top_ent_r:
+            log_event(
+                "LAUNCH",
+                "KEY_ENTER",
+                p=_top_ent_p,
+                r=_top_ent_r,
+                active=imgui.is_any_item_active(),
+                q=self.query,
+                n=len(items),
+            )
+
         # Keyboard shortcuts inside Launcher
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
@@ -182,6 +196,7 @@ class LauncherOverlayView:
                     category=self.category,
                     target_win=self.target_win,
                 )
+                log_event("LAUNCH", "QUERY_CHG", q=self.query, n=len(items))
             in_h = imgui.get_item_rect_size().y
             ent_p = imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
             ent_d = imgui.is_key_down(imgui.Key.enter) or imgui.is_key_down(imgui.Key.keypad_enter)
@@ -446,8 +461,8 @@ class LauncherOverlayView:
             item,
             target_hwnd=target_hwnd,
             on_copy=copy_text,
-            on_done=lambda ok, msg: (
-                log_event("LAUNCH", "EXEC_DONE", level="ok" if ok else "err", id=item.id, ok=ok, msg=msg),
-                self.toast(msg, "ok" if ok else "err"),
+            on_done=lambda ok, res_msg: (
+                log_event("LAUNCH", "EXEC_DONE", level="ok" if ok else "err", id=item.id, ok=ok, detail=res_msg),
+                self.toast(res_msg, "ok" if ok else "err"),
             ),
         )

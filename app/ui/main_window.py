@@ -1076,7 +1076,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def is_busy(self) -> bool:
         return (
-            (self._overlay_mode != "full" and (time.perf_counter() - self._launcher_opened_ts) < 0.6)
+            self._overlay_mode != "full"
             or self.engine.is_visual_busy()
             or self.dialogs.is_active()
         )

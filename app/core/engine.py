@@ -457,18 +457,27 @@ class KeyboardEngine:
         # Stage 1: Main-keyboard-only debouncer
         is_remote = self.remapper.mode.is_remote()
         if self.debouncer.on_hook_key(event, is_remote=is_remote):
+            if event.vk == 0x0D and event.down:
+                log_event("HOOK", "ENTER_SWALLOWED", stage="debouncer", ext=bool(event.flags & 0x01), scan=hex(event.scan))
             self._note_swallowed_key(event, "双击拦截")
             return True
 
         # Stage 2: Main-keyboard enhancer (F13/NumpadEnter/j layers, app hotkeys, JIS, hotstrings)
         if self.enhancer.on_hook_key(event, is_remote=is_remote):
+            if event.vk == 0x0D and event.down:
+                log_event("HOOK", "ENTER_SWALLOWED", stage="enhancer", ext=bool(event.flags & 0x01), scan=hex(event.scan))
             self._note_swallowed_key(event, "主键盘增强拦截")
             return True
 
         # Stage 3: Device-aware remapper
         if self.remapper.on_key(event):
+            if event.vk == 0x0D and event.down:
+                log_event("HOOK", "ENTER_SWALLOWED", stage="remapper", ext=bool(event.flags & 0x01), scan=hex(event.scan))
             self._note_swallowed_key(event, "遥控器映射拦截")
             return True
+        if event.vk == 0x0D and event.down:
+            fg = foreground_info()
+            log_event("HOOK", "ENTER_PASS", ext=bool(event.flags & 0x01), scan=hex(event.scan), fg_proc=fg.process, fg_hwnd=fg.hwnd)
         return False
 
     def _note_swallowed_key(self, event: HookKey, reason: str) -> None:

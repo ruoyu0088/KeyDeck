@@ -30,6 +30,7 @@ _KNOWN_META: dict[str, tuple[str, str, str]] = {
     "clipboard.toml": ("剪贴板", "主配置", "停靠方向、宽高、样式与排除进程"),
     "clips.toml": ("剪贴板", "分组片段", "剪贴板常用分组与固定文本片段"),
     "commander/commands.toml": ("窗口命令", "主规则", "Flow Commander 窗口快捷键与宏"),
+    "commander/dc_commands.toml": ("窗口命令", "DC 命令", "Double Commander 内部命令清单 (cm_Xxx)"),
     "enhancements.toml": ("键盘配置", "键盘增强", "F13 / j 键层、应用热键与文本展开"),
     "app.toml": ("键盘配置", "应用状态", "防抖阈值、映射开关与当前方案"),
 }

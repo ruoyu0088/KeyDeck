@@ -1085,6 +1085,7 @@ class KeyboardStudioApp(DesktopApp):
             | imgui.WindowFlags_.no_collapse
             | imgui.WindowFlags_.no_scrollbar
             | imgui.WindowFlags_.no_scroll_with_mouse
+            | imgui.WindowFlags_.no_nav_inputs
         )
         imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(14.0, 12.0))
         imgui.begin("##keydeck_overlay_root", None, flags)

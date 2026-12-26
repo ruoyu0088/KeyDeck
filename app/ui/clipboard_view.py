@@ -323,7 +323,8 @@ class ClipboardOverlayView:
                             imgui.set_scroll_here_y(0.5)
                             self._scroll_to_selected = False
 
-                    if imgui.invisible_button(f"##c_item_{idx}", ImVec2(row_w, row_h)):
+                    imgui.invisible_button(f"##c_item_{idx}", ImVec2(row_w, row_h))
+                    if imgui.is_item_clicked(imgui.MouseButton_.left):
                         if io.key_ctrl and item.source != "group_dir":
                             self._toggle_multi(item.uid)
                             self._last_click_idx = idx

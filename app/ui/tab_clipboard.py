@@ -48,12 +48,16 @@ class ClipboardSettingsTab:
         on_hotkey_changed: Callable[[], None],
         on_open_clipboard_now: Callable[[], None],
         on_open_toml_file: Callable[[Path | None], None] | None = None,
+        get_hotkey_text: Callable[[], str] | None = None,
+        on_open_enhancer: Callable[[], None] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.clipboard = clipboard
         self.on_hotkey_changed = on_hotkey_changed
         self.on_open_clipboard_now = on_open_clipboard_now
         self.on_open_toml_file = on_open_toml_file
+        self.get_hotkey_text = get_hotkey_text
+        self.on_open_enhancer = on_open_enhancer
         self.toast = toast
 
         self._hk_buf: str = clipboard.config.hotkey
@@ -232,20 +236,14 @@ class ClipboardSettingsTab:
 
             imgui.same_line(0.0, 14.0)
             imgui.align_text_to_frame_padding()
-            imgui.text("独立热键(可选):")
+            hk_txt = self.get_hotkey_text() if self.get_hotkey_text is not None else "j+tab"
+            imgui.text("呼出热键:")
             imgui.same_line()
-            imgui.set_next_item_width(96.0)
-            _, self._hk_buf = imgui.input_text_with_hint("##clip_hk", "已绑 j+tab", self._hk_buf)
-            imgui.same_line()
-            if imgui.button("应用##clip_hk_ok"):
-                sp = self._hk_buf.strip()
-                if sp and parse_trigger(sp) is None:
-                    self.toast(f"无效热键: {sp}", "err")
-                else:
-                    cfg.hotkey = sp
-                    self.clipboard.save_config()
-                    self.on_hotkey_changed()
-                    self.toast(f"剪贴板独立热键已设为 {sp or '(仅 j+tab)'}", "ok")
+            imgui.text_colored(theme.accent, hk_txt)
+            if self.on_open_enhancer is not None:
+                imgui.same_line(0.0, 6.0)
+                if imgui.small_button("在「增强」配置##c_go_enh"):
+                    self.on_open_enhancer()
 
             imgui.same_line(0.0, 14.0)
             imgui.text_colored(

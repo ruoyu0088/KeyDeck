@@ -31,6 +31,7 @@ from imgui_kit.win32 import get_window_rect, is_window_maximized
 from ..core.engine import KeyboardEngine
 from ..core.enhancements_config import (
     EnhancementsConfig,
+    describe_enhancer_hotkeys,
     load_enhancements_toml,
     save_enhancements_toml,
 )
@@ -368,6 +369,8 @@ class KeyboardStudioApp(DesktopApp):
             on_open_launcher_now=lambda: self.open_launcher_mode(None),
             on_open_font_modal=self.fonts.open_modal,
             on_open_toml_file=self._open_all_toml_editor,
+            get_hotkey_text=lambda: describe_enhancer_hotkeys(self.enhancements_cfg, "toggle_launcher"),
+            on_open_enhancer=lambda: self.tabs.select("enhancer"),
             toast=self._toast_proxy,
         )
         self.tab_clipboard = ClipboardSettingsTab(
@@ -375,6 +378,8 @@ class KeyboardStudioApp(DesktopApp):
             on_hotkey_changed=self._sync_clipboard_hotkey,
             on_open_clipboard_now=lambda: self.open_clipboard_mode(None),
             on_open_toml_file=self._open_all_toml_editor,
+            get_hotkey_text=lambda: describe_enhancer_hotkeys(self.enhancements_cfg, "toggle_clipboard"),
+            on_open_enhancer=lambda: self.tabs.select("enhancer"),
             toast=self._toast_proxy,
         )
         self.toml_panel = TomlEditorPanel(

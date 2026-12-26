@@ -583,6 +583,15 @@ app_filter = ""
 enabled = true
 note = "KeyDeck 剪贴板"
 
+[[layer_bindings]]
+layer = "global"
+trigger = "pause"
+action_type = "toggle_launcher"
+action_value = ""
+app_filter = ""
+enabled = true
+note = "KeyDeck 快速启动器"
+
 [[app_groups]]
 name = "JupyterLab (Chrome)"
 enabled = true

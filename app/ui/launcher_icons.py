@@ -2,32 +2,48 @@
 
 from __future__ import annotations
 
-from imgui_bundle import ImVec2, imgui
+from imgui_bundle import ImVec2, ImVec4, imgui
 from imgui_kit import ThemePalette, u32, with_alpha
 
 ICON_KEYS: tuple[tuple[str, str], ...] = (
     ("folder", "文件夹"),
     ("config", "配置 / 滑块"),
     ("dev", "开发 / 终端"),
+    ("code", "代码 / 括号"),
     ("tools", "工具 / 闪电"),
     ("device", "硬件 / 屏幕"),
     ("win_settings", "系统设置"),
     ("commander", "窗口命令"),
     ("calc", "计算器"),
     ("app", "应用程序"),
+    ("note", "笔记 / 文档"),
+    ("star", "收藏 / 星标"),
+    ("link", "链接 / 网址"),
+    ("mail", "邮箱 / 消息"),
+    ("key", "密钥 / 账号"),
+    ("cloud", "云端 / 网络"),
+    ("server", "服务器 / SSH"),
+    ("chat", "对话 / 模板"),
 )
 
 COLOR_KEYS: tuple[tuple[str, str], ...] = (
     ("accent", "主题蓝"),
     ("cyan", "青色"),
     ("teal", "蓝绿"),
-    ("purple", "紫色"),
-    ("amber", "琥珀黄"),
     ("green", "绿色"),
+    ("lime", "青柠"),
+    ("amber", "琥珀黄"),
+    ("orange", "橙色"),
+    ("red", "红色"),
+    ("rose", "玫红"),
+    ("purple", "紫色"),
+    ("indigo", "靛蓝"),
+    ("slate", "灰蓝"),
 )
 
 
 def resolve_icon_color(theme: ThemePalette, color_key: str) -> imgui.ImVec4:
+    dark = bool(theme.is_dark)
     return {
         "accent": theme.accent,
         "cyan": theme.cyan,
@@ -36,6 +52,11 @@ def resolve_icon_color(theme: ThemePalette, color_key: str) -> imgui.ImVec4:
         "amber": theme.amber,
         "green": theme.green,
         "red": theme.red,
+        "orange": ImVec4(0.98, 0.57, 0.24, 1.0) if dark else ImVec4(0.85, 0.39, 0.08, 1.0),
+        "rose": ImVec4(0.96, 0.45, 0.65, 1.0) if dark else ImVec4(0.82, 0.18, 0.46, 1.0),
+        "indigo": ImVec4(0.51, 0.55, 0.98, 1.0) if dark else ImVec4(0.31, 0.27, 0.85, 1.0),
+        "lime": ImVec4(0.64, 0.89, 0.28, 1.0) if dark else ImVec4(0.36, 0.62, 0.09, 1.0),
+        "slate": ImVec4(0.62, 0.70, 0.80, 1.0) if dark else ImVec4(0.36, 0.44, 0.54, 1.0),
     }.get(color_key, theme.accent)
 
 
@@ -149,6 +170,74 @@ def draw_launcher_icon(
         dl.add_rect_filled(ImVec2(cx + g, cy - r * 0.82), ImVec2(cx + r * 0.82, cy - g), fg, 1.2)
         dl.add_rect_filled(ImVec2(cx - r * 0.82, cy + g), ImVec2(cx - g, cy + r * 0.82), fg, 1.2)
         dl.add_rect_filled(ImVec2(cx + g, cy + g), ImVec2(cx + r * 0.82, cy + r * 0.82), fg, 1.2)
+
+    elif icon_key == "code":
+        # Angle brackets </>
+        dl.add_line(ImVec2(cx - r * 0.42, cy - r * 0.45), ImVec2(cx - r * 0.85, cy), fg, t)
+        dl.add_line(ImVec2(cx - r * 0.85, cy), ImVec2(cx - r * 0.42, cy + r * 0.45), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.42, cy - r * 0.45), ImVec2(cx + r * 0.85, cy), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.85, cy), ImVec2(cx + r * 0.42, cy + r * 0.45), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.14, cy - r * 0.62), ImVec2(cx - r * 0.14, cy + r * 0.62), fg, t)
+
+    elif icon_key == "note":
+        # Document page with text lines
+        dl.add_rect(ImVec2(cx - r * 0.68, cy - r * 0.86), ImVec2(cx + r * 0.68, cy + r * 0.86), fg, 2.0, t)
+        dl.add_line(ImVec2(cx - r * 0.36, cy - r * 0.34), ImVec2(cx + r * 0.36, cy - r * 0.34), fg, t * 0.9)
+        dl.add_line(ImVec2(cx - r * 0.36, cy + r * 0.04), ImVec2(cx + r * 0.36, cy + r * 0.04), fg, t * 0.9)
+        dl.add_line(ImVec2(cx - r * 0.36, cy + r * 0.42), ImVec2(cx + r * 0.14, cy + r * 0.42), fg, t * 0.9)
+
+    elif icon_key == "star":
+        # 5-point star outline
+        import math
+        pts: list[ImVec2] = []
+        for k in range(10):
+            ang = -math.pi * 0.5 + k * math.pi / 5.0
+            rad = r * 0.90 if k % 2 == 0 else r * 0.40
+            pts.append(ImVec2(cx + math.cos(ang) * rad, cy + math.sin(ang) * rad))
+        for k in range(10):
+            dl.add_line(pts[k], pts[(k + 1) % 10], fg, t)
+
+    elif icon_key == "link":
+        # Two interlocked chain rings
+        dl.add_rect(ImVec2(cx - r * 0.92, cy - r * 0.36), ImVec2(cx + r * 0.12, cy + r * 0.36), fg, r * 0.36, t)
+        dl.add_rect(ImVec2(cx - r * 0.12, cy - r * 0.36), ImVec2(cx + r * 0.92, cy + r * 0.36), fg, r * 0.36, t)
+
+    elif icon_key == "mail":
+        # Envelope
+        dl.add_rect(ImVec2(cx - r * 0.88, cy - r * 0.62), ImVec2(cx + r * 0.88, cy + r * 0.62), fg, 2.0, t)
+        dl.add_line(ImVec2(cx - r * 0.82, cy - r * 0.52), ImVec2(cx, cy + r * 0.08), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.82, cy - r * 0.52), ImVec2(cx, cy + r * 0.08), fg, t)
+
+    elif icon_key == "key":
+        # Key head + shaft + teeth
+        dl.add_circle(ImVec2(cx - r * 0.44, cy), r * 0.38, fg, 16, t)
+        dl.add_line(ImVec2(cx - r * 0.06, cy), ImVec2(cx + r * 0.86, cy), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.44, cy), ImVec2(cx + r * 0.44, cy + r * 0.36), fg, t)
+        dl.add_line(ImVec2(cx + r * 0.78, cy), ImVec2(cx + r * 0.78, cy + r * 0.28), fg, t)
+
+    elif icon_key == "cloud":
+        # Cloud outline
+        dl.add_circle(ImVec2(cx - r * 0.42, cy + r * 0.12), r * 0.36, fg, 16, t)
+        dl.add_circle(ImVec2(cx + r * 0.06, cy - r * 0.14), r * 0.46, fg, 18, t)
+        dl.add_circle(ImVec2(cx + r * 0.52, cy + r * 0.16), r * 0.32, fg, 16, t)
+        dl.add_line(ImVec2(cx - r * 0.46, cy + r * 0.48), ImVec2(cx + r * 0.56, cy + r * 0.48), fg, t)
+
+    elif icon_key == "server":
+        # Stacked 2U server rack
+        dl.add_rect(ImVec2(cx - r * 0.86, cy - r * 0.76), ImVec2(cx + r * 0.86, cy - r * 0.10), fg, 2.0, t)
+        dl.add_rect(ImVec2(cx - r * 0.86, cy + r * 0.10), ImVec2(cx + r * 0.86, cy + r * 0.76), fg, 2.0, t)
+        dl.add_circle_filled(ImVec2(cx - r * 0.50, cy - r * 0.43), t * 0.75, fg, 8)
+        dl.add_circle_filled(ImVec2(cx - r * 0.50, cy + r * 0.43), t * 0.75, fg, 8)
+        dl.add_line(ImVec2(cx + r * 0.08, cy - r * 0.43), ImVec2(cx + r * 0.56, cy - r * 0.43), fg, t * 0.9)
+        dl.add_line(ImVec2(cx + r * 0.08, cy + r * 0.43), ImVec2(cx + r * 0.56, cy + r * 0.43), fg, t * 0.9)
+
+    elif icon_key == "chat":
+        # Speech bubble
+        dl.add_rect(ImVec2(cx - r * 0.84, cy - r * 0.72), ImVec2(cx + r * 0.84, cy + r * 0.38), fg, 3.0, t)
+        dl.add_line(ImVec2(cx - r * 0.34, cy + r * 0.38), ImVec2(cx - r * 0.56, cy + r * 0.82), fg, t)
+        dl.add_line(ImVec2(cx - r * 0.56, cy + r * 0.82), ImVec2(cx + r * 0.06, cy + r * 0.38), fg, t)
+        dl.add_line(ImVec2(cx - r * 0.44, cy - r * 0.24), ImVec2(cx + r * 0.44, cy - r * 0.24), fg, t * 0.85)
+        dl.add_line(ImVec2(cx - r * 0.44, cy + r * 0.06), ImVec2(cx + r * 0.18, cy + r * 0.06), fg, t * 0.85)
 
     else:  # "app"
         # App window frame

@@ -98,6 +98,7 @@ class KeyboardEngine:
             layout_switcher=switch_to_layout,
             on_toggle_ime_indicator=self.toggle_ime_indicator_visibility,
             on_show_window=self.request_show_window,
+            on_toggle_launcher=self.request_toggle_launcher,
             on_toggle_clipboard=self.request_toggle_clipboard,
             on_log=self._emit_log,
         )
@@ -264,18 +265,25 @@ class KeyboardEngine:
         self.last_activity_ts = time.perf_counter()
         self.events.put(EngineEvent("show_window", None))
 
+    def request_toggle_launcher(self) -> None:
+        self.last_activity_ts = time.perf_counter()
+        fg = foreground_info()
+        self.events.put(EngineEvent("toggle_launcher", fg))
+
     def request_toggle_clipboard(self) -> None:
         self.last_activity_ts = time.perf_counter()
         fg = foreground_info()
         self.events.put(EngineEvent("toggle_clipboard", fg))
 
     def set_launcher_hotkey(self, enabled: bool, spec: str) -> None:
-        self._launcher_hotkey_enabled = bool(enabled)
-        self._launcher_trigger = parse_trigger(spec) if spec else None
+        # Unified into MainKeyboardEnhancer (configs/enhancements.toml action_type="toggle_launcher")
+        self._launcher_hotkey_enabled = False
+        self._launcher_trigger = None
 
     def set_clipboard_hotkey(self, enabled: bool, spec: str) -> None:
-        self._clipboard_hotkey_enabled = bool(enabled) and bool(spec.strip())
-        self._clipboard_trigger = parse_trigger(spec.strip()) if spec.strip() else None
+        # Unified into MainKeyboardEnhancer (configs/enhancements.toml action_type="toggle_clipboard")
+        self._clipboard_hotkey_enabled = False
+        self._clipboard_trigger = None
 
     def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
         compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)

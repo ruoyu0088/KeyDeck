@@ -249,6 +249,32 @@ def _norm_hex(val: Any, default: str) -> str:
     return s.upper()
 
 
+def describe_enhancer_hotkeys(cfg: EnhancementsConfig, action_type: str) -> str:
+    """Return a concise human-readable summary of all enabled hotkeys bound to ``action_type``."""
+    found: list[str] = []
+    for b in cfg.layer_bindings:
+        if not b.enabled or b.action_type != action_type:
+            continue
+        trig = b.trigger.strip()
+        if not trig:
+            continue
+        lbl = trig if b.layer == "global" else f"{b.layer}+{trig}"
+        if lbl not in found:
+            found.append(lbl)
+    for g in cfg.app_groups:
+        if not g.enabled:
+            continue
+        for ab in g.bindings:
+            if not ab.enabled or ab.action_type != action_type:
+                continue
+            trig = ab.trigger.strip()
+            if trig:
+                lbl = f"{trig} ({g.name})"
+                if lbl not in found:
+                    found.append(lbl)
+    return " / ".join(found) if found else "未绑定"
+
+
 def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
     lines: list[str] = [
         "# Keyboard Studio 主键盘增强、文本展开与输入法指示器配置 (全可配 TOML)",

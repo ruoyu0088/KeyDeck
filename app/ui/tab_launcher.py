@@ -85,6 +85,8 @@ class LauncherSettingsTab:
         on_open_launcher_now: Callable[[], None],
         on_open_font_modal: Callable[[], None] | None = None,
         on_open_toml_file: Callable[[Path | None], None] | None = None,
+        get_hotkey_text: Callable[[], str] | None = None,
+        on_open_enhancer: Callable[[], None] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.launcher = launcher
@@ -92,6 +94,8 @@ class LauncherSettingsTab:
         self.on_open_launcher_now = on_open_launcher_now
         self.on_open_font_modal = on_open_font_modal
         self.on_open_toml_file = on_open_toml_file
+        self.get_hotkey_text = get_hotkey_text
+        self.on_open_enhancer = on_open_enhancer
         self.toast = toast
 
         self._hotkey_buf: str = launcher.config.hotkey
@@ -336,22 +340,14 @@ class LauncherSettingsTab:
 
             imgui.same_line(0.0, 14.0)
             imgui.align_text_to_frame_padding()
+            hk_txt = self.get_hotkey_text() if self.get_hotkey_text is not None else "pause"
             imgui.text("唤醒热键:")
             imgui.same_line()
-            imgui.set_next_item_width(120.0)
-            ch_hk, nv_hk = imgui.input_text_with_hint("##l_hk", "pause / alt+space", self._hotkey_buf)
-            if ch_hk:
-                self._hotkey_buf = nv_hk
-            imgui.same_line()
-            if imgui.button("应用热键"):
-                spec = self._hotkey_buf.strip()
-                if not spec or parse_trigger(spec) is None:
-                    self.toast(f"无效热键: {spec!r}（例如 pause、alt+space）", "err")
-                else:
-                    cfg.hotkey = spec
-                    self.launcher.save_config()
-                    self.on_hotkey_changed()
-                    self.toast(f"启动器唤醒热键已设为 {spec}", "ok")
+            imgui.text_colored(theme.accent, hk_txt)
+            if self.on_open_enhancer is not None:
+                imgui.same_line(0.0, 6.0)
+                if imgui.small_button("在「增强」配置##l_go_enh"):
+                    self.on_open_enhancer()
 
             imgui.same_line(0.0, 16.0)
             with accent_button(theme):

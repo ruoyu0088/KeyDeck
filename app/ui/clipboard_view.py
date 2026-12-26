@@ -147,7 +147,7 @@ def draw_clip_card(
     elif selected:
         bg = with_alpha(theme.accent, 0.22 if theme.is_dark else 0.14)
         dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.55)), 6.0, 0, 1.0)
+        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.55)), 6.0, 1.0)
         bar_col = grp_col if (is_clip and style.clip_accent_bar) else theme.accent
         dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(bar_col), 2.0)
         if scroll_to_me:
@@ -156,7 +156,7 @@ def draw_clip_card(
         if style.clip_tint_bg:
             bg = with_alpha(grp_col, 0.09 if theme.is_dark else 0.07)
             dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-            dl.add_rect(p0, p1, u32(with_alpha(grp_col, 0.22 if theme.is_dark else 0.18)), 6.0, 0, 1.0)
+            dl.add_rect(p0, p1, u32(with_alpha(grp_col, 0.22 if theme.is_dark else 0.18)), 6.0, 1.0)
         if style.clip_accent_bar:
             dl.add_rect_filled(
                 ImVec2(p0.x, p0.y + 4.0),

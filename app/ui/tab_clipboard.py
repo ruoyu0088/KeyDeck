@@ -399,7 +399,7 @@ class ClipboardSettingsTab:
 
             imgui.align_text_to_frame_padding()
             imgui.text("正文最多行数:")
-            imgui.same_line(130.0)
+            imgui.same_line(158.0)
             ch, nv = int_stepper("##st_lines", st.body_max_lines, step=1, min_val=1, max_val=8, width=120.0)
             if ch:
                 st.body_max_lines = nv
@@ -407,7 +407,7 @@ class ClipboardSettingsTab:
 
             imgui.align_text_to_frame_padding()
             imgui.text("正文字号 (0=自动):")
-            imgui.same_line(130.0)
+            imgui.same_line(158.0)
             ch, nv = int_stepper("##st_bfsz", st.body_font_size, step=1, min_val=0, max_val=28, width=120.0)
             if ch:
                 st.body_font_size = nv
@@ -415,7 +415,7 @@ class ClipboardSettingsTab:
 
             imgui.align_text_to_frame_padding()
             imgui.text("正文行距 (px):")
-            imgui.same_line(130.0)
+            imgui.same_line(158.0)
             ch, nv = int_stepper("##st_bgap", st.body_line_spacing, step=1, min_val=0, max_val=12, width=120.0)
             if ch:
                 st.body_line_spacing = nv
@@ -447,7 +447,7 @@ class ClipboardSettingsTab:
 
             imgui.align_text_to_frame_padding()
             imgui.text("底栏字号 (0=自动):")
-            imgui.same_line(130.0)
+            imgui.same_line(158.0)
             ch, nv = int_stepper("##st_mfsz", st.meta_font_size, step=1, min_val=0, max_val=24, width=120.0)
             if ch:
                 st.meta_font_size = nv
@@ -455,7 +455,7 @@ class ClipboardSettingsTab:
 
             imgui.align_text_to_frame_padding()
             imgui.text("字段分隔符:")
-            imgui.same_line(130.0)
+            imgui.same_line(158.0)
             imgui.set_next_item_width(90.0)
             ch_ms, nms = imgui.input_text("##st_msep", self._meta_sep_buf)
             if ch_ms:

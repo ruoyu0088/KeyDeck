@@ -35,6 +35,7 @@ class HotstringEntry:
     trigger: str
     replacement: str
     enabled: bool = True
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -48,6 +49,7 @@ class LayerBinding:
     app_filter: str = ""    # optional substring match on process/title; prefix "!" means exclude
     enabled: bool = True
     note: str = ""
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -405,6 +407,7 @@ def _parse_enhancements_dict(data: dict[str, Any]) -> EnhancementsConfig:
                 app_filter=str(x.get("app_filter", "")),
                 enabled=bool(x.get("enabled", True)),
                 note=str(x.get("note", "")),
+                source=str(x.get("_source", "repo")),
             )
             for x in raw_lb
             if isinstance(x, dict) and str(x.get("trigger", "")).strip()
@@ -455,6 +458,7 @@ def _parse_enhancements_dict(data: dict[str, Any]) -> EnhancementsConfig:
                 trigger=str(it["trigger"]),
                 replacement=str(it.get("replacement", "")),
                 enabled=bool(it.get("enabled", True)),
+                source=str(it.get("_source", "repo")),
             )
             for it in raw_items
             if isinstance(it, dict) and str(it.get("trigger", "")).strip()
@@ -525,8 +529,16 @@ def load_enhancements_merged(
 
     if isinstance(base.get("layer_bindings"), list) or isinstance(over.get("layer_bindings"), list):
         merged["layer_bindings"] = merge_table_list(
-            base.get("layer_bindings", []) if isinstance(base.get("layer_bindings"), list) else [],
-            over.get("layer_bindings", []) if isinstance(over.get("layer_bindings"), list) else [],
+            [
+                {**b, "_source": "repo"}
+                for b in (base.get("layer_bindings", []) if isinstance(base.get("layer_bindings"), list) else [])
+                if isinstance(b, dict)
+            ],
+            [
+                {**b, "_source": "local"}
+                for b in (over.get("layer_bindings", []) if isinstance(over.get("layer_bindings"), list) else [])
+                if isinstance(b, dict)
+            ],
             lambda b: (
                 str(b.get("layer", "f13")).strip().lower(),
                 str(b.get("trigger", "")).strip().lower(),
@@ -549,8 +561,16 @@ def load_enhancements_merged(
     )
     if isinstance(base_hs.get("items"), list) or isinstance(over_hs.get("items"), list):
         merged_hs["items"] = merge_table_list(
-            base_hs.get("items", []) if isinstance(base_hs.get("items"), list) else [],
-            over_hs.get("items", []) if isinstance(over_hs.get("items"), list) else [],
+            [
+                {**it, "_source": "repo"}
+                for it in (base_hs.get("items", []) if isinstance(base_hs.get("items"), list) else [])
+                if isinstance(it, dict)
+            ],
+            [
+                {**it, "_source": "local"}
+                for it in (over_hs.get("items", []) if isinstance(over_hs.get("items"), list) else [])
+                if isinstance(it, dict)
+            ],
             lambda it: str(it.get("trigger", "")).strip() or None,
         )
     merged["hotstrings"] = merged_hs
@@ -618,27 +638,21 @@ def save_enhancements_delta(
     def _lb_key(b: LayerBinding) -> tuple[str, str, str]:
         return (b.layer.strip().lower(), b.trigger.strip().lower(), b.app_filter.strip().lower())
 
-    base_lb = {_lb_key(b): b for b in base.layer_bindings}
-    cur_lb_keys = set()
-    delta_lb: list[LayerBinding] = []
+    local_lb = [b for b in cfg.layer_bindings if b.source != "repo"]
+    local_lb_keys = {_lb_key(b) for b in local_lb}
+    repo_lb_target: list[LayerBinding] = []
+    seen_lb_keys: set[tuple[str, str, str]] = set()
     for b in cfg.layer_bindings:
-        k = _lb_key(b)
-        cur_lb_keys.add(k)
-        if base_lb.get(k) != b:
-            delta_lb.append(b)
-    for k, bb in base_lb.items():
-        if k not in cur_lb_keys and bb.enabled:
-            delta_lb.append(
-                LayerBinding(
-                    layer=bb.layer,
-                    trigger=bb.trigger,
-                    action_type=bb.action_type,
-                    action_value=bb.action_value,
-                    app_filter=bb.app_filter,
-                    enabled=False,
-                    note=bb.note,
-                )
-            )
+        if b.source == "repo":
+            k = _lb_key(b)
+            seen_lb_keys.add(k)
+            repo_lb_target.append(b)
+    for bb in base.layer_bindings:
+        k = _lb_key(bb)
+        if k in local_lb_keys and k not in seen_lb_keys:
+            repo_lb_target.append(bb)
+            seen_lb_keys.add(k)
+    delta_lb = local_lb
 
     base_ag = {g.name.strip().lower(): g for g in base.app_groups}
     cur_ag_keys = set()
@@ -661,17 +675,26 @@ def save_enhancements_delta(
                 )
             )
 
-    base_hs_items = {e.trigger.strip(): e for e in base.hotstrings}
-    cur_hs_keys = set()
-    delta_hs_items: list[HotstringEntry] = []
+    local_hs = [e for e in cfg.hotstrings if e.source != "repo"]
+    local_hs_keys = {e.trigger.strip() for e in local_hs}
+    repo_hs_target: list[HotstringEntry] = []
+    seen_hs_keys: set[str] = set()
     for e in cfg.hotstrings:
-        k = e.trigger.strip()
-        cur_hs_keys.add(k)
-        if base_hs_items.get(k) != e:
-            delta_hs_items.append(e)
-    for k, be in base_hs_items.items():
-        if k not in cur_hs_keys and be.enabled:
-            delta_hs_items.append(HotstringEntry(trigger=be.trigger, replacement=be.replacement, enabled=False))
+        if e.source == "repo":
+            k = e.trigger.strip()
+            seen_hs_keys.add(k)
+            repo_hs_target.append(e)
+    for be in base.hotstrings:
+        k = be.trigger.strip()
+        if k in local_hs_keys and k not in seen_hs_keys:
+            repo_hs_target.append(be)
+            seen_hs_keys.add(k)
+    delta_hs_items = local_hs
+
+    if repo_lb_target != base.layer_bindings or repo_hs_target != base.hotstrings:
+        base.layer_bindings = repo_lb_target
+        base.hotstrings = repo_hs_target
+        save_enhancements_toml(base, repo_path)
 
     if (
         not layer_diffs

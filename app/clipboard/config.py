@@ -51,6 +51,7 @@ class ClipItem:
     group: str = "common"
     keywords: str = ""
     enabled: bool = True
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -237,7 +238,7 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _parse_clips_dict(data: dict) -> tuple[list[ClipGroup], list[ClipItem]]:
+def _parse_clips_dict(data: dict, *, default_source: str = "repo") -> tuple[list[ClipGroup], list[ClipItem]]:
     raw_groups = data.get("groups")
     if isinstance(raw_groups, list) and raw_groups:
         groups = [
@@ -263,6 +264,7 @@ def _parse_clips_dict(data: dict) -> tuple[list[ClipGroup], list[ClipItem]]:
                     group=str(it.get("group", "common")).strip() or "common",
                     keywords=str(it.get("keywords", "")).strip(),
                     enabled=bool(it.get("enabled", True)),
+                    source=str(it.get("_source", default_source)),
                 )
             )
     return groups, items
@@ -277,7 +279,7 @@ def load_clips(path: Path) -> tuple[list[ClipGroup], list[ClipItem]]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default_clip_groups(), []
-    return _parse_clips_dict(data)
+    return _parse_clips_dict(data, default_source="repo")
 
 
 def load_clips_merged(
@@ -294,6 +296,16 @@ def load_clips_merged(
         return grps, []
     base = read_toml_dict(repo_path) if has_repo and repo_path is not None else {}
     over = read_toml_dict(local_path) if has_local and local_path is not None else {}
+    base_clips = [
+        {**c, "_source": "repo"}
+        for c in (base.get("clips", []) if isinstance(base.get("clips"), list) else [])
+        if isinstance(c, dict)
+    ]
+    over_clips = [
+        {**c, "_source": "local"}
+        for c in (over.get("clips", []) if isinstance(over.get("clips"), list) else [])
+        if isinstance(c, dict)
+    ]
     merged = {
         "groups": merge_table_list(
             base.get("groups", []) if isinstance(base.get("groups"), list) else [],
@@ -301,8 +313,8 @@ def load_clips_merged(
             lambda g: str(g.get("id", "")).strip().lower() or None,
         ),
         "clips": merge_table_list(
-            base.get("clips", []) if isinstance(base.get("clips"), list) else [],
-            over.get("clips", []) if isinstance(over.get("clips"), list) else [],
+            base_clips,
+            over_clips,
             lambda it: (
                 (str(it.get("group", "common")).strip().lower() or "common", str(it.get("title", "")).strip().lower())
                 if str(it.get("title", "")).strip()
@@ -319,39 +331,42 @@ def save_clips_delta(
     repo_path: Path | None,
     local_path: Path,
 ) -> None:
-    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+    if repo_path is None or repo_path.resolve() == local_path.resolve():
         save_clips(groups, items, local_path)
         return
-    base_groups, base_items = load_clips(repo_path)
+
+    base_groups, base_items = load_clips(repo_path) if repo_path.exists() else (default_clip_groups(), [])
     base_g_map = {g.id.lower(): g for g in base_groups}
     delta_groups = [g for g in groups if base_g_map.get(g.id.lower()) != g]
 
     def _key(it: ClipItem) -> tuple[str, str]:
         return (it.group.strip().lower() or "common", it.title.strip().lower())
 
-    base_i_map = {_key(it): it for it in base_items}
-    cur_keys = set()
-    delta_items: list[ClipItem] = []
+    orig_repo_map = {_key(it): it for it in base_items}
+    local_items = [it for it in items if it.source != "repo"]
+    local_keys = {_key(it) for it in local_items}
+
+    # Build the target repo item list: explicit "repo" items + untouched repo items that are only overridden locally
+    repo_items_target: list[ClipItem] = []
+    seen_repo_keys: set[tuple[str, str]] = set()
     for it in items:
-        k = _key(it)
-        cur_keys.add(k)
-        if base_i_map.get(k) != it:
-            delta_items.append(it)
-    for k, bit in base_i_map.items():
-        if k not in cur_keys and bit.enabled:
-            delta_items.append(
-                ClipItem(
-                    title=bit.title,
-                    content=bit.content,
-                    group=bit.group,
-                    keywords=bit.keywords,
-                    enabled=False,
-                )
-            )
-    if not delta_groups and not delta_items:
+        if it.source == "repo":
+            k = _key(it)
+            seen_repo_keys.add(k)
+            repo_items_target.append(it)
+    for bit in base_items:
+        k = _key(bit)
+        if k in local_keys and k not in seen_repo_keys:
+            repo_items_target.append(bit)
+            seen_repo_keys.add(k)
+
+    if repo_items_target != base_items:
+        save_clips(base_groups if base_groups else groups, repo_items_target, repo_path)
+
+    if not delta_groups and not local_items:
         local_path.unlink(missing_ok=True)
         return
-    save_clips(delta_groups, delta_items, local_path)
+    save_clips(delta_groups, local_items, local_path)
 
 
 def save_clips(groups: list[ClipGroup], items: list[ClipItem], path: Path) -> None:

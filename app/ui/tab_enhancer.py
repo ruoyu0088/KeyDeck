@@ -29,6 +29,7 @@ from ..core.enhancements_config import (
     default_layer_bindings,
 )
 from ..core.main_kb_enhancer import parse_trigger
+from .source_picker import render_source_selector, source_col_label
 
 LAYER_META: tuple[tuple[str, str], ...] = (
     ("f13", "F13 功能层"),
@@ -89,6 +90,7 @@ class MainKbEnhancerTab:
             "##enh_rules_tbl",
             columns=[
                 Column("enabled", "状态", lambda r: "✓ 启用" if r.enabled else "停用", width=68.0),
+                Column("source", "来源", source_col_label, width=56.0),
                 Column("trigger", "触发键", lambda r: r.trigger, width=120.0),
                 Column("atype", "动作类型", lambda r: ACTION_TYPE_LABELS.get(r.action_type, r.action_type), width=92.0),
                 Column("aval", "目标输出", lambda r: r.action_value or "—", stretch=True),
@@ -110,6 +112,7 @@ class MainKbEnhancerTab:
         self._ed_filter: str = ""
         self._ed_note: str = ""
         self._ed_enabled: bool = True
+        self._ed_source: str = "local"
 
         self.binding_modal = ModalDialog(
             "##enh_binding_modal",
@@ -403,6 +406,7 @@ class MainKbEnhancerTab:
             self._ed_filter = getattr(obj, "app_filter", "")
             self._ed_note = obj.note
             self._ed_enabled = obj.enabled
+            self._ed_source = getattr(obj, "source", "local")
         else:
             self._ed_trigger = ""
             self._ed_atype = "chord"
@@ -410,6 +414,7 @@ class MainKbEnhancerTab:
             self._ed_filter = ""
             self._ed_note = ""
             self._ed_enabled = True
+            self._ed_source = "local"
         self.binding_modal.open()
 
     def _render_binding_modal_body(self) -> None:
@@ -487,6 +492,10 @@ class MainKbEnhancerTab:
         if ch_e:
             self._ed_enabled = nv_e
 
+        if self._sel_kind == "layer":
+            imgui.spacing()
+            self._ed_source = render_source_selector("enh_layer_binding", self._ed_source)
+
     def _on_launch_file_picked(self, paths: str | list[str]) -> None:
         if not paths:
             return
@@ -509,6 +518,7 @@ class MainKbEnhancerTab:
             self._editing_obj.enabled = self._ed_enabled
             if isinstance(self._editing_obj, LayerBinding):
                 self._editing_obj.app_filter = self._ed_filter.strip()
+                self._editing_obj.source = self._ed_source
             self.on_changed(f"已更新快捷键 {trig}")
         else:
             if self._sel_kind == "layer":
@@ -521,6 +531,7 @@ class MainKbEnhancerTab:
                         app_filter=self._ed_filter.strip(),
                         enabled=self._ed_enabled,
                         note=self._ed_note.strip(),
+                        source=self._ed_source,
                     )
                 )
             elif 0 <= self._sel_app_idx < len(cfg.app_groups):

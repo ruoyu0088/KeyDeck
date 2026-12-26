@@ -38,6 +38,7 @@ from ..clipboard.store import HistoryEntry
 from ..core.main_kb_enhancer import parse_trigger
 from .clipboard_view import draw_clip_card, resolve_style_color
 from .launcher_icons import color_picker_combo, draw_launcher_icon, icon_picker_combo
+from .source_picker import render_source_selector, source_col_label
 
 
 class ClipboardSettingsTab:
@@ -73,6 +74,7 @@ class ClipboardSettingsTab:
             "##clips_tbl",
             columns=[
                 Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=52.0),
+                Column("src", "来源", source_col_label, width=56.0),
                 Column("title", "标题", lambda r: r.title, width=180.0),
                 Column("grp", "分组", self._group_name, width=100.0),
                 Column("content", "内容摘要", lambda r: _one_line_preview(r.content, 80), stretch=True),
@@ -108,6 +110,7 @@ class ClipboardSettingsTab:
         self._c_content = ""
         self._c_kw = ""
         self._c_en = True
+        self._c_source = "local"
         self.clip_modal = ModalDialog(
             "##clip_item_modal",
             "编辑常用片段",
@@ -700,12 +703,14 @@ class ClipboardSettingsTab:
             self._c_content = item.content
             self._c_kw = item.keywords
             self._c_en = item.enabled
+            self._c_source = item.source
         else:
             self._c_title = ""
             self._c_group = self._sel_group_id if self._sel_group_id != "all" else (self.clipboard.groups[0].id if self.clipboard.groups else "common")
             self._c_content = ""
             self._c_kw = ""
             self._c_en = True
+            self._c_source = "local"
         self.clip_modal.open()
 
     def _render_clip_modal(self) -> None:
@@ -734,6 +739,8 @@ class ClipboardSettingsTab:
 
         imgui.spacing()
         _, self._c_en = imgui.checkbox("启用", self._c_en)
+        imgui.spacing()
+        self._c_source = render_source_selector("clip_item", self._c_source)
 
     def _confirm_clip_modal(self) -> None:
         if not self._c_title.strip() or not self._c_content:
@@ -745,6 +752,7 @@ class ClipboardSettingsTab:
             self._ed_clip.content = self._c_content
             self._ed_clip.keywords = self._c_kw.strip()
             self._ed_clip.enabled = self._c_en
+            self._ed_clip.source = self._c_source
         else:
             self.clipboard.clips.append(
                 ClipItem(
@@ -753,10 +761,12 @@ class ClipboardSettingsTab:
                     group=self._c_group,
                     keywords=self._c_kw.strip(),
                     enabled=self._c_en,
+                    source=self._c_source,
                 )
             )
         self.clipboard.save_clips()
-        self.toast("已保存常用片段", "ok")
+        where = "仓库 configs" if self._c_source == "repo" else "本地 configs.local"
+        self.toast(f"已保存常用片段到 {where}", "ok")
 
     def _open_grp_modal(self, grp: ClipGroup | None) -> None:
         self._ed_grp = grp

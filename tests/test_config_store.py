@@ -288,6 +288,52 @@ class TestConfigStore(unittest.TestCase):
             self.assertEqual(prof.mappings["2"], "alt+2")
             self.assertEqual(prof.mappings["3"], "alt+3")
 
+    def test_per_item_source_routing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "configs"
+            user = root / "configs.local"
+            data = root / "data"
+            repo.mkdir()
+            user.mkdir()
+
+            (repo / "clipboard.toml").write_text('[clipboard]\ndock = "right"\n', encoding="utf-8")
+            (repo / "clips.toml").write_text(
+                '[[groups]]\nid = "common"\nname = "常用"\n\n'
+                '[[clips]]\ntitle = "Shared"\ngroup = "common"\ncontent = "repo-val"\n',
+                encoding="utf-8",
+            )
+            (user / "clips.toml").write_text(
+                '[[clips]]\ntitle = "Private"\ngroup = "common"\ncontent = "local-val"\n',
+                encoding="utf-8",
+            )
+
+            store = ConfigStore(repo, user)
+            clip = ClipboardEngine(user, data, config_store=store)
+            by_t = {c.title: c for c in clip.clips}
+            self.assertEqual(by_t["Shared"].source, "repo")
+            self.assertEqual(by_t["Private"].source, "local")
+
+            # 1. Add a new repo-targeted clip -> written to configs/clips.toml, NOT configs.local/clips.toml
+            clip.clips.append(ClipItem(title="NewShared", group="common", content="shared-2", source="repo"))
+            clip.save_clips()
+            self.assertIn("NewShared", (repo / "clips.toml").read_text(encoding="utf-8"))
+            self.assertNotIn("NewShared", (user / "clips.toml").read_text(encoding="utf-8"))
+
+            # 2. Promote Private from local -> repo -> moves from configs.local to configs
+            by_t["Private"].source = "repo"
+            clip.save_clips()
+            self.assertIn("Private", (repo / "clips.toml").read_text(encoding="utf-8"))
+            self.assertFalse((user / "clips.toml").exists())  # no local items left -> clean removal!
+
+            # 3. Override Shared locally (source="local") -> repo keeps original "repo-val", local gets "work-val"
+            by_t["Shared"].content = "work-val"
+            by_t["Shared"].source = "local"
+            clip.save_clips()
+            self.assertIn("repo-val", (repo / "clips.toml").read_text(encoding="utf-8"))
+            self.assertIn("work-val", (user / "clips.toml").read_text(encoding="utf-8"))
+            clip.store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

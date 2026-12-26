@@ -25,6 +25,7 @@ class OpenerRule:
     program: str = ""
     args: str = "{path}"
     enabled: bool = True
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -44,6 +45,7 @@ class FavoriteItem:
     keywords: str = ""
     enabled: bool = True
     opener: str = ""  # "" = auto by type, "system" = force OS default, or OpenerRule.id
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -52,6 +54,7 @@ class WinSettingItem:
     command: str
     keywords: str = ""
     enabled: bool = True
+    source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
 @dataclass
@@ -117,6 +120,7 @@ def _parse_launcher_config_dict(data: dict) -> LauncherConfig:
                         program=str(o["program"]).strip(),
                         args=str(o.get("args", "{path}")).strip() or "{path}",
                         enabled=bool(o.get("enabled", True)),
+                        source=str(o.get("_source", "repo")),
                     )
                 )
     return LauncherConfig(
@@ -178,8 +182,16 @@ def load_launcher_config_merged(repo_path: Path | None, local_path: Path | None)
             lambda d: str(d.get("path", "")).strip().lower() or None,
         ),
         "openers": merge_table_list(
-            base.get("openers", []) if isinstance(base.get("openers"), list) else [],
-            over.get("openers", []) if isinstance(over.get("openers"), list) else [],
+            [
+                {**o, "_source": "repo"}
+                for o in (base.get("openers", []) if isinstance(base.get("openers"), list) else [])
+                if isinstance(o, dict)
+            ],
+            [
+                {**o, "_source": "local"}
+                for o in (over.get("openers", []) if isinstance(over.get("openers"), list) else [])
+                if isinstance(o, dict)
+            ],
             lambda o: str(o.get("id", "")).strip().lower() or None,
         ),
     }
@@ -221,19 +233,24 @@ def save_launcher_config_delta(cfg: LauncherConfig, repo_path: Path | None, loca
         if k not in cur_dir_keys and bd.enabled:
             delta_dirs.append(ScanDirSpec(path=bd.path, max_depth=bd.max_depth, enabled=False))
 
-    base_openers = {o.id.strip().lower(): o for o in base.openers}
-    cur_op_keys = set()
-    delta_openers: list[OpenerRule] = []
+    local_openers = [o for o in cfg.openers if o.source != "repo"]
+    local_op_keys = {o.id.strip().lower() for o in local_openers}
+    repo_openers_target: list[OpenerRule] = []
+    seen_op_keys: set[str] = set()
     for o in cfg.openers:
-        k = o.id.strip().lower()
-        cur_op_keys.add(k)
-        if base_openers.get(k) != o:
-            delta_openers.append(o)
-    for k, bo in base_openers.items():
-        if k not in cur_op_keys and bo.enabled:
-            delta_openers.append(
-                OpenerRule(id=bo.id, name=bo.name, match=list(bo.match), program=bo.program, args=bo.args, enabled=False)
-            )
+        if o.source == "repo":
+            k = o.id.strip().lower()
+            seen_op_keys.add(k)
+            repo_openers_target.append(o)
+    for bo in base.openers:
+        k = bo.id.strip().lower()
+        if k in local_op_keys and k not in seen_op_keys:
+            repo_openers_target.append(bo)
+            seen_op_keys.add(k)
+    if repo_openers_target != base.openers:
+        base.openers = repo_openers_target
+        save_launcher_config(base, repo_path)
+    delta_openers = local_openers
 
     if not diff_scalars and not delta_dirs and not delta_openers:
         local_path.unlink(missing_ok=True)
@@ -316,7 +333,7 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _parse_favorites_dict(data: dict) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
+def _parse_favorites_dict(data: dict, *, default_source: str = "repo") -> tuple[list[LauncherGroup], list[FavoriteItem]]:
     raw_groups = data.get("groups")
     if isinstance(raw_groups, list) and raw_groups:
         groups = [
@@ -344,6 +361,7 @@ def _parse_favorites_dict(data: dict) -> tuple[list[LauncherGroup], list[Favorit
                     keywords=str(it.get("keywords", "")).strip(),
                     enabled=bool(it.get("enabled", True)),
                     opener=str(it.get("opener", "")).strip(),
+                    source=str(it.get("_source", default_source)),
                 )
             )
     return groups, items
@@ -356,7 +374,7 @@ def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return default_groups(), []
-    return _parse_favorites_dict(data)
+    return _parse_favorites_dict(data, default_source="repo")
 
 
 def load_favorites_merged(
@@ -367,6 +385,16 @@ def load_favorites_merged(
     over = read_toml_dict(local_path) if local_path is not None and local_path.exists() else {}
     if not base and not over:
         return default_groups(), []
+    base_items = [
+        {**it, "_source": "repo"}
+        for it in (base.get("items", []) if isinstance(base.get("items"), list) else [])
+        if isinstance(it, dict)
+    ]
+    over_items = [
+        {**it, "_source": "local"}
+        for it in (over.get("items", []) if isinstance(over.get("items"), list) else [])
+        if isinstance(it, dict)
+    ]
     merged = {
         "groups": merge_table_list(
             base.get("groups", []) if isinstance(base.get("groups"), list) else [],
@@ -374,8 +402,8 @@ def load_favorites_merged(
             lambda g: str(g.get("id", "")).strip().lower() or None,
         ),
         "items": merge_table_list(
-            base.get("items", []) if isinstance(base.get("items"), list) else [],
-            over.get("items", []) if isinstance(over.get("items"), list) else [],
+            base_items,
+            over_items,
             lambda it: (
                 (str(it.get("group", "tools")).strip().lower() or "tools", str(it.get("name", "")).strip().lower())
                 if str(it.get("name", "")).strip()
@@ -392,41 +420,39 @@ def save_favorites_delta(
     repo_path: Path | None,
     local_path: Path,
 ) -> None:
-    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+    if repo_path is None or repo_path.resolve() == local_path.resolve():
         save_favorites(groups, items, local_path)
         return
-    base_groups, base_items = load_favorites(repo_path)
+    base_groups, base_items = load_favorites(repo_path) if repo_path.exists() else (default_groups(), [])
     base_g_map = {g.id.lower(): g for g in base_groups}
     delta_groups = [g for g in groups if base_g_map.get(g.id.lower()) != g]
 
     def _key(it: FavoriteItem) -> tuple[str, str]:
         return (it.group.strip().lower() or "tools", it.name.strip().lower())
 
-    base_i_map = {_key(it): it for it in base_items}
-    cur_keys = set()
-    delta_items: list[FavoriteItem] = []
+    local_items = [it for it in items if it.source != "repo"]
+    local_keys = {_key(it) for it in local_items}
+
+    repo_items_target: list[FavoriteItem] = []
+    seen_repo_keys: set[tuple[str, str]] = set()
     for it in items:
-        k = _key(it)
-        cur_keys.add(k)
-        if base_i_map.get(k) != it:
-            delta_items.append(it)
-    for k, bit in base_i_map.items():
-        if k not in cur_keys and bit.enabled:
-            delta_items.append(
-                FavoriteItem(
-                    name=bit.name,
-                    command=bit.command,
-                    group=bit.group,
-                    subtitle=bit.subtitle,
-                    keywords=bit.keywords,
-                    enabled=False,
-                    opener=bit.opener,
-                )
-            )
-    if not delta_groups and not delta_items:
+        if it.source == "repo":
+            k = _key(it)
+            seen_repo_keys.add(k)
+            repo_items_target.append(it)
+    for bit in base_items:
+        k = _key(bit)
+        if k in local_keys and k not in seen_repo_keys:
+            repo_items_target.append(bit)
+            seen_repo_keys.add(k)
+
+    if repo_items_target != base_items:
+        save_favorites(base_groups if base_groups else groups, repo_items_target, repo_path)
+
+    if not delta_groups and not local_items:
         local_path.unlink(missing_ok=True)
         return
-    save_favorites(delta_groups, delta_items, local_path)
+    save_favorites(delta_groups, local_items, local_path)
 
 
 def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path: Path) -> None:
@@ -460,7 +486,7 @@ def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path:
     path.write_text(text, encoding="utf-8")
 
 
-def _parse_win_settings_dict(data: dict) -> list[WinSettingItem]:
+def _parse_win_settings_dict(data: dict, *, default_source: str = "repo") -> list[WinSettingItem]:
     items: list[WinSettingItem] = []
     for it in data.get("items", []):
         if isinstance(it, dict) and str(it.get("name", "")).strip():
@@ -470,6 +496,7 @@ def _parse_win_settings_dict(data: dict) -> list[WinSettingItem]:
                     command=str(it.get("command", "")).strip(),
                     keywords=str(it.get("keywords", "")).strip(),
                     enabled=bool(it.get("enabled", True)),
+                    source=str(it.get("_source", default_source)),
                 )
             )
     return items
@@ -482,7 +509,7 @@ def load_win_settings(path: Path) -> list[WinSettingItem]:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return []
-    return _parse_win_settings_dict(data)
+    return _parse_win_settings_dict(data, default_source="repo")
 
 
 def load_win_settings_merged(repo_path: Path | None, local_path: Path | None) -> list[WinSettingItem]:
@@ -490,10 +517,20 @@ def load_win_settings_merged(repo_path: Path | None, local_path: Path | None) ->
     over = read_toml_dict(local_path) if local_path is not None and local_path.exists() else {}
     if not base and not over:
         return []
+    base_items = [
+        {**it, "_source": "repo"}
+        for it in (base.get("items", []) if isinstance(base.get("items"), list) else [])
+        if isinstance(it, dict)
+    ]
+    over_items = [
+        {**it, "_source": "local"}
+        for it in (over.get("items", []) if isinstance(over.get("items"), list) else [])
+        if isinstance(it, dict)
+    ]
     merged = {
         "items": merge_table_list(
-            base.get("items", []) if isinstance(base.get("items"), list) else [],
-            over.get("items", []) if isinstance(over.get("items"), list) else [],
+            base_items,
+            over_items,
             lambda it: str(it.get("name", "")).strip().lower() or None,
         )
     }
@@ -505,25 +542,33 @@ def save_win_settings_delta(
     repo_path: Path | None,
     local_path: Path,
 ) -> None:
-    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+    if repo_path is None or repo_path.resolve() == local_path.resolve():
         save_win_settings(items, local_path)
         return
-    base_items = load_win_settings(repo_path)
-    base_map = {it.name.strip().lower(): it for it in base_items}
-    cur_keys = set()
-    delta: list[WinSettingItem] = []
+    base_items = load_win_settings(repo_path) if repo_path.exists() else []
+    local_items = [it for it in items if it.source != "repo"]
+    local_keys = {it.name.strip().lower() for it in local_items}
+
+    repo_items_target: list[WinSettingItem] = []
+    seen_repo_keys: set[str] = set()
     for it in items:
-        k = it.name.strip().lower()
-        cur_keys.add(k)
-        if base_map.get(k) != it:
-            delta.append(it)
-    for k, bit in base_map.items():
-        if k not in cur_keys and bit.enabled:
-            delta.append(WinSettingItem(name=bit.name, command=bit.command, keywords=bit.keywords, enabled=False))
-    if not delta:
+        if it.source == "repo":
+            k = it.name.strip().lower()
+            seen_repo_keys.add(k)
+            repo_items_target.append(it)
+    for bit in base_items:
+        k = bit.name.strip().lower()
+        if k in local_keys and k not in seen_repo_keys:
+            repo_items_target.append(bit)
+            seen_repo_keys.add(k)
+
+    if repo_items_target != base_items:
+        save_win_settings(repo_items_target, repo_path)
+
+    if not local_items:
         local_path.unlink(missing_ok=True)
         return
-    save_win_settings(delta, local_path)
+    save_win_settings(local_items, local_path)
 
 
 def save_win_settings(items: list[WinSettingItem], path: Path) -> None:

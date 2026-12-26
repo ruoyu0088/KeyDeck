@@ -27,6 +27,7 @@ from ..launcher.commander.command_config import Action, Command, WindowRule
 from ..launcher.config import FavoriteItem, LauncherGroup, OpenerRule, ScanDirSpec, WinSettingItem
 from ..launcher.provider import LauncherEngine, _launch_command_detached
 from .launcher_icons import color_picker_combo, draw_launcher_icon, icon_picker_combo
+from .source_picker import render_source_selector, source_col_label
 
 
 def _rule_label(rule: WindowRule) -> str:
@@ -114,7 +115,8 @@ class LauncherSettingsTab:
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
             columns=[
-                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=58.0),
+                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=54.0),
+                Column("src", "来源", source_col_label, width=56.0),
                 Column("name", "名称", lambda r: r.name, width=170.0),
                 Column("grp", "分组", self._group_name, width=90.0),
                 Column("sub", "说明", lambda r: r.subtitle or "—", width=180.0),
@@ -131,7 +133,8 @@ class LauncherSettingsTab:
         self.ws_table = DataTable[WinSettingItem](
             "##ws_tbl",
             columns=[
-                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=58.0),
+                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=54.0),
+                Column("src", "来源", source_col_label, width=56.0),
                 Column("name", "设置名称", lambda r: r.name, width=210.0),
                 Column("cmd", "命令 / URI", lambda r: r.command, width=230.0),
                 Column("kw", "搜索关键词", lambda r: r.keywords, stretch=True),
@@ -153,6 +156,7 @@ class LauncherSettingsTab:
         self._f_kw = ""
         self._f_opener = ""
         self._f_en = True
+        self._f_source = "local"
         self.fav_modal = ModalDialog(
             "##fav_modal",
             "编辑自定义启动项",
@@ -185,6 +189,7 @@ class LauncherSettingsTab:
         self._w_cmd = ""
         self._w_kw = ""
         self._w_en = True
+        self._w_source = "local"
         self.ws_modal = ModalDialog(
             "##ws_modal",
             "编辑 Windows 设置项",
@@ -250,6 +255,7 @@ class LauncherSettingsTab:
             "##opener_tbl",
             columns=[
                 Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=54.0),
+                Column("src", "来源", source_col_label, width=56.0),
                 Column("id", "ID", lambda r: r.id, width=120.0),
                 Column("name", "名称", lambda r: r.name, width=190.0),
                 Column("match", "匹配类型 (dir / 扩展名)", lambda r: ", ".join(r.match) or "—", width=210.0),
@@ -846,6 +852,7 @@ class LauncherSettingsTab:
             self._o_prog = rule.program
             self._o_args = rule.args
             self._o_en = rule.enabled
+            self._o_source = rule.source
         else:
             self._o_id = ""
             self._o_name = ""
@@ -853,6 +860,7 @@ class LauncherSettingsTab:
             self._o_prog = ""
             self._o_args = "{path}"
             self._o_en = True
+            self._o_source = "local"
         self.opener_modal.open()
 
     def _render_opener_modal(self) -> None:
@@ -889,6 +897,8 @@ class LauncherSettingsTab:
 
         imgui.spacing()
         _, self._o_en = imgui.checkbox("启用该打开方式", self._o_en)
+        imgui.spacing()
+        self._o_source = render_source_selector("opener_rule", getattr(self, "_o_source", "local"))
 
     def _on_opener_prog_picked(self, paths: str | list[str]) -> None:
         if not paths:
@@ -913,12 +923,22 @@ class LauncherSettingsTab:
             self._ed_opener.program = prog
             self._ed_opener.args = args
             self._ed_opener.enabled = self._o_en
+            self._ed_opener.source = getattr(self, "_o_source", "local")
         else:
             self.launcher.config.openers.append(
-                OpenerRule(id=oid, name=name, match=matches, program=prog, args=args, enabled=self._o_en)
+                OpenerRule(
+                    id=oid,
+                    name=name,
+                    match=matches,
+                    program=prog,
+                    args=args,
+                    enabled=self._o_en,
+                    source=getattr(self, "_o_source", "local"),
+                )
             )
         self.launcher.save_config()
-        self.toast(f"已保存打开方式 {name}", "ok")
+        where = "仓库" if getattr(self, "_o_source", "local") == "repo" else "本地"
+        self.toast(f"已保存打开方式 {name}（{where}）", "ok")
 
     # ---------------- Modals ----------------
     def _open_fav_modal(self, item: FavoriteItem | None) -> None:
@@ -931,6 +951,7 @@ class LauncherSettingsTab:
             self._f_kw = item.keywords
             self._f_opener = item.opener
             self._f_en = item.enabled
+            self._f_source = item.source
         else:
             self._f_name = ""
             self._f_group = self._sel_group_id if self._sel_group_id != "all" else "tools"
@@ -939,6 +960,7 @@ class LauncherSettingsTab:
             self._f_kw = ""
             self._f_opener = ""
             self._f_en = True
+            self._f_source = "local"
         self.fav_modal.open()
 
     def _render_fav_modal(self) -> None:
@@ -999,6 +1021,8 @@ class LauncherSettingsTab:
 
         imgui.spacing()
         _, self._f_en = imgui.checkbox("启用", self._f_en)
+        imgui.spacing()
+        self._f_source = render_source_selector("fav_item", self._f_source)
 
     def _on_fav_file_picked(self, paths: str | list[str]) -> None:
         if not paths:
@@ -1019,6 +1043,7 @@ class LauncherSettingsTab:
             self._ed_fav.keywords = self._f_kw.strip()
             self._ed_fav.opener = self._f_opener
             self._ed_fav.enabled = self._f_en
+            self._ed_fav.source = self._f_source
         else:
             self.launcher.favorites.append(
                 FavoriteItem(
@@ -1029,10 +1054,12 @@ class LauncherSettingsTab:
                     keywords=self._f_kw.strip(),
                     enabled=self._f_en,
                     opener=self._f_opener,
+                    source=self._f_source,
                 )
             )
         self.launcher.save_favorites()
-        self.toast("已保存自定义启动项", "ok")
+        where = "仓库 configs" if self._f_source == "repo" else "本地 configs.local"
+        self.toast(f"已保存自定义启动项到 {where}", "ok")
 
     def _open_grp_modal(self, grp: LauncherGroup | None) -> None:
         self._ed_grp = grp
@@ -1101,11 +1128,13 @@ class LauncherSettingsTab:
             self._w_cmd = item.command
             self._w_kw = item.keywords
             self._w_en = item.enabled
+            self._w_source = item.source
         else:
             self._w_name = ""
             self._w_cmd = "ms-settings:"
             self._w_kw = ""
             self._w_en = True
+            self._w_source = "local"
         self.ws_modal.open()
 
     def _render_ws_modal(self) -> None:
@@ -1122,6 +1151,8 @@ class LauncherSettingsTab:
         _, self._w_kw = imgui.input_text("##wk", self._w_kw)
         imgui.spacing()
         _, self._w_en = imgui.checkbox("启用", self._w_en)
+        imgui.spacing()
+        self._w_source = render_source_selector("ws_item", self._w_source)
 
     def _confirm_ws_modal(self) -> None:
         if not self._w_name.strip() or not self._w_cmd.strip():
@@ -1132,6 +1163,7 @@ class LauncherSettingsTab:
             self._ed_ws.command = self._w_cmd.strip()
             self._ed_ws.keywords = self._w_kw.strip()
             self._ed_ws.enabled = self._w_en
+            self._ed_ws.source = self._w_source
         else:
             self.launcher.win_settings.append(
                 WinSettingItem(
@@ -1139,7 +1171,9 @@ class LauncherSettingsTab:
                     command=self._w_cmd.strip(),
                     keywords=self._w_kw.strip(),
                     enabled=self._w_en,
+                    source=self._w_source,
                 )
             )
         self.launcher.save_win_settings()
-        self.toast("已保存 Windows 设置项", "ok")
+        where = "仓库 configs" if self._w_source == "repo" else "本地 configs.local"
+        self.toast(f"已保存 Windows 设置项到 {where}", "ok")

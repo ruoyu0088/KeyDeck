@@ -16,6 +16,7 @@ from imgui_kit import (
 )
 
 from ..core.enhancements_config import EnhancementsConfig, HotstringEntry, default_hotstrings
+from .source_picker import render_source_selector, source_col_label
 
 
 class HotstringsTab:
@@ -35,11 +36,13 @@ class HotstringsTab:
         self._edit_trigger: str = ""
         self._edit_replacement: str = ""
         self._edit_enabled: bool = True
+        self._edit_source: str = "local"
 
         self.table = DataTable[HotstringEntry](
             "##hotstrings_tbl",
             columns=[
                 Column("enabled", "状态", lambda e: "✓ 启用" if e.enabled else "停用", width=74.0),
+                Column("source", "来源", source_col_label, width=56.0),
                 Column("trigger", "触发词", lambda e: e.trigger, width=130.0),
                 Column(
                     "replacement",
@@ -85,10 +88,12 @@ class HotstringsTab:
             self._edit_trigger = item.trigger
             self._edit_replacement = item.replacement
             self._edit_enabled = item.enabled
+            self._edit_source = item.source
         else:
             self._edit_trigger = ";"
             self._edit_replacement = ""
             self._edit_enabled = True
+            self._edit_source = "local"
         self.edit_modal.open()
 
     def _render_edit_modal_body(self) -> None:
@@ -102,6 +107,9 @@ class HotstringsTab:
         ch_e, nv_e = imgui.checkbox("启用此词条", self._edit_enabled)
         if ch_e:
             self._edit_enabled = nv_e
+
+        imgui.spacing()
+        self._edit_source = render_source_selector("hotstring", self._edit_source)
 
         imgui.spacing()
         imgui.text("展开内容（支持多行，以及 {left} / {left 2} / {enter} 光标占位符）:")
@@ -130,12 +138,20 @@ class HotstringsTab:
             item.trigger = trig
             item.replacement = self._edit_replacement
             item.enabled = self._edit_enabled
-            self.on_changed(f"已更新词条 {trig}")
+            item.source = self._edit_source
+            where = "仓库" if self._edit_source == "repo" else "本地"
+            self.on_changed(f"已更新词条 {trig}（{where}）")
         else:
             cfg.hotstrings.append(
-                HotstringEntry(trigger=trig, replacement=self._edit_replacement, enabled=self._edit_enabled)
+                HotstringEntry(
+                    trigger=trig,
+                    replacement=self._edit_replacement,
+                    enabled=self._edit_enabled,
+                    source=self._edit_source,
+                )
             )
-            self.on_changed(f"已新增词条 {trig}")
+            where = "仓库" if self._edit_source == "repo" else "本地"
+            self.on_changed(f"已新增词条 {trig}（{where}）")
 
     def render(self, theme: ThemePalette) -> None:
         cfg = self.get_config()

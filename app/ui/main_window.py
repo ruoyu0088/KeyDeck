@@ -42,6 +42,7 @@ from ..core.toml_config import (
     import_legacy_json,
     load_app_config,
     load_profile_toml,
+    parse_profile_toml_text,
     save_app_config,
     save_profile_toml,
 )
@@ -285,6 +286,7 @@ class KeyboardStudioApp(DesktopApp):
             on_hotkey_changed=self._sync_launcher_hotkey,
             on_open_launcher_now=lambda: self.open_launcher_mode(None),
             on_open_font_modal=self.fonts.open_modal,
+            on_save_toml_file=self._save_any_toml_file,
             toast=self._toast_proxy,
         )
 
@@ -362,6 +364,7 @@ class KeyboardStudioApp(DesktopApp):
                 CommandItem("toggle_j", "切换 j 键双角色宏层", self._toggle_j_macro, category="主键盘"),
                 CommandItem("toggle_ime", "显示 / 隐藏输入法悬浮指示器", self._toggle_ime_manual_hidden, category="输入法"),
                 CommandItem("reset_tester", "重置主键盘按键统计", self.engine.debouncer.reset, category="主键盘"),
+                CommandItem("edit_all_toml", "打开全部 TOML 配置编辑器", self._open_all_toml_editor, category="配置"),
                 CommandItem("view_toml", "查看 / 编辑当前方案 TOML 源码", self.tab_devices.open_toml_viewer, category="配置"),
                 CommandItem("toggle_log", "展开 / 折叠运行日志", self.split.toggle_collapsed, category="视图"),
                 CommandItem("quit_app", "退出键盘助手", self.request_exit, category="窗口"),
@@ -373,9 +376,17 @@ class KeyboardStudioApp(DesktopApp):
         self.toast(message, tone)  # type: ignore[arg-type]
 
     def _list_profile_files(self) -> list[Path]:
+        non_profiles = {
+            "app.toml",
+            "enhancements.toml",
+            "launcher.toml",
+            "favorites.toml",
+            "win_settings.toml",
+            "launcher_mru.toml",
+        }
         files = sorted(
             p for p in self.configs_dir.glob("*.toml")
-            if p.name.lower() not in ("app.toml", "enhancements.toml")
+            if p.name.lower() not in non_profiles
         )
         if not files:
             default_path = self.configs_dir / "default.toml"
@@ -510,6 +521,63 @@ class KeyboardStudioApp(DesktopApp):
             self._save_and_apply_profile(f"已将 {token} 设为遥控器")
         else:
             self.toast(f"{token} 已在遥控器匹配列表中", "info")
+
+    def _open_all_toml_editor(self, path: Path | None = None) -> None:
+        self.tabs.select("launcher")
+        self.tab_launcher.open_toml_file(path)
+
+    def _save_any_toml_file(self, path: Path, text: str) -> tuple[bool, str]:
+        resolved = path.resolve()
+        try:
+            # Special validation for remote profile files
+            is_remote_profile = (
+                resolved.parent == self.configs_dir
+                and resolved.name
+                not in (
+                    "app.toml",
+                    "enhancements.toml",
+                    "launcher.toml",
+                    "favorites.toml",
+                    "win_settings.toml",
+                    "launcher_mru.toml",
+                )
+            )
+            if is_remote_profile:
+                parsed = parse_profile_toml_text(
+                    text,
+                    base_dir=resolved.parent,
+                    default_name=resolved.stem,
+                    path=resolved,
+                )
+                resolved.write_text(text, encoding="utf-8")
+                if self.profile.path and self.profile.path.resolve() == resolved:
+                    self.profile = parsed
+                    self.engine.apply_profile(self.profile)
+                    self.tab_remote.sync_after_profile_change()
+                return True, f"遥控器方案 {resolved.name} 已保存并热生效"
+
+            resolved.write_text(text, encoding="utf-8")
+
+            if resolved == self.enhancements_toml_path.resolve():
+                self.enhancements_cfg = load_enhancements_toml(self.enhancements_toml_path)
+                self.engine.apply_enhancements(self.enhancements_cfg)
+                return True, "主键盘增强配置 enhancements.toml 已保存并热生效"
+
+            if resolved == self.app_toml_path.resolve():
+                self.app_cfg = load_app_config(self.app_toml_path)
+                self.engine.set_remapper_enabled(self.app_cfg.remapper_enabled)
+                self.engine.set_debouncer_config(
+                    self.app_cfg.debouncer_threshold_ms, self.app_cfg.debouncer_enabled
+                )
+                return True, "应用配置 app.toml 已保存并热生效"
+
+            # Launcher / Favorites / Win Settings / Commander TOMLs
+            msg = self.launcher.reload_all()
+            self.tab_launcher._hotkey_buf = self.launcher.config.hotkey
+            self._sync_launcher_hotkey()
+            return True, f"已保存 {resolved.name} · {msg}"
+        except Exception as exc:
+            return False, f"保存/校验失败: {exc}"
 
     def _apply_raw_toml_profile(self, parsed: RemapperProfile) -> None:
         self.profile = parsed

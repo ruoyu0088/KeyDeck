@@ -1085,6 +1085,12 @@ class CommandConfig:
     def reload_if_changed(self) -> None:
         self._load()
 
+    def list_rules(self) -> list[WindowRule]:
+        """Return a thread-safe snapshot of all loaded WindowRule entries."""
+        self.reload_if_changed()
+        with self._lock:
+            return list(self._rules)
+
     def get_commands_for_window(
         self, exe_name: str, class_name: str, title: str
     ) -> list[Command]:

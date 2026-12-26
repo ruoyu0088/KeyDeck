@@ -3,11 +3,73 @@
 from __future__ import annotations
 
 import os
+import struct
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from .config import LauncherConfig
+
+_LNK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+
+
+def read_lnk_description(path: Path) -> str:
+    """Fast, pure-Python MS-SHLLINK (.lnk) parser extracting the Description (NAME_STRING)."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    if len(data) < 76:
+        return ""
+    header_size = struct.unpack_from("<I", data, 0)[0]
+    if header_size != 0x4C or data[4:20] != _LNK_CLSID:
+        return ""
+
+    flags = struct.unpack_from("<I", data, 0x14)[0]
+    has_idlist = bool(flags & 0x01)
+    has_linkinfo = bool(flags & 0x02)
+    has_name = bool(flags & 0x04)
+    is_unicode = bool(flags & 0x80)
+    if not has_name:
+        return ""
+
+    pos = 0x4C
+    if has_idlist:
+        if pos + 2 > len(data):
+            return ""
+        id_size = struct.unpack_from("<H", data, pos)[0]
+        pos += 2 + id_size
+
+    if has_linkinfo:
+        if pos + 4 > len(data):
+            return ""
+        li_size = struct.unpack_from("<I", data, pos)[0]
+        if li_size < 4:
+            return ""
+        pos += li_size
+
+    if pos + 2 > len(data):
+        return ""
+    char_count = struct.unpack_from("<H", data, pos)[0]
+    pos += 2
+    if char_count <= 0:
+        return ""
+
+    if is_unicode:
+        byte_len = char_count * 2
+        if pos + byte_len > len(data):
+            return ""
+        text = data[pos : pos + byte_len].decode("utf-16-le", errors="replace")
+    else:
+        if pos + char_count > len(data):
+            return ""
+        raw = data[pos : pos + char_count]
+        try:
+            text = raw.decode("mbcs", errors="replace")
+        except LookupError:
+            text = raw.decode("utf-8", errors="replace")
+
+    return " ".join(text.replace("\x00", "").split()).strip()
 
 
 @dataclass(frozen=True)
@@ -16,6 +78,7 @@ class ScannedProgram:
     path: str
     ext: str
     folder: str
+    description: str = ""
 
 
 class ProgramScanner:
@@ -94,12 +157,14 @@ class ProgramScanner:
                     if key in seen_names:
                         continue
                     seen_names.add(key)
+                    desc = read_lnk_description(p) if ext == ".lnk" else ""
                     results.append(
                         ScannedProgram(
                             name=stem,
                             path=str(p),
                             ext=ext,
                             folder=p.parent.name,
+                            description=desc,
                         )
                     )
         results.sort(key=lambda x: x.name.lower())

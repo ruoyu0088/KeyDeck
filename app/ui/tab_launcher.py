@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from imgui_bundle import ImVec2, imgui
@@ -22,9 +23,58 @@ from imgui_kit import (
 )
 
 from ..core.main_kb_enhancer import parse_trigger
+from ..launcher.commander.command_config import Action, Command, WindowRule
 from ..launcher.config import FavoriteItem, LauncherGroup, ScanDirSpec, WinSettingItem
 from ..launcher.provider import LauncherEngine, _launch_command_detached
 from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
+from .toml_editor_panel import TomlEditorPanel
+
+
+def _rule_label(rule: WindowRule) -> str:
+    parts: list[str] = []
+    if rule.exe:
+        parts.append(rule.exe)
+    if rule.class_name:
+        parts.append(f"class:{rule.class_name}")
+    if rule.title:
+        parts.append(f"title:{rule.title}")
+    base = " · ".join(parts) if parts else "全局规则"
+    if rule.builtin:
+        base += f" [{rule.builtin}]"
+    return base
+
+
+def _action_type_label(act: Action | None) -> str:
+    if act is None:
+        return "无"
+    return {
+        "keys": "按键/宏",
+        "dc": "DC 内置",
+        "menu": "菜单 ID",
+        "python": "Python",
+    }.get(act.action_type, act.action_type)
+
+
+def _action_summary(act: Action | None) -> str:
+    if act is None:
+        return "—"
+    if act.action_type == "dc":
+        return f"{act.dc_command} {act.dc_params}".strip()
+    if act.action_type == "menu":
+        return f"WM_COMMAND {act.menu_id} (0x{act.menu_id:X})"
+    if act.action_type == "python":
+        first = next((ln.strip() for ln in act.code.splitlines() if ln.strip()), "")
+        return first[:80] if first else (act.module or "python")
+    parts: list[str] = []
+    for st in act.sequence[:5]:
+        if st.verb == "keys":
+            rep = f"×{st.repeat}" if st.repeat > 1 else ""
+            parts.append(f"{st.value}{rep}")
+        else:
+            parts.append(f"@{st.verb}:{st.value}" if st.value else f"@{st.verb}")
+    if len(act.sequence) > 5:
+        parts.append(f"…(+{len(act.sequence) - 5})")
+    return " → ".join(parts) if parts else "—"
 
 
 class LauncherSettingsTab:
@@ -35,12 +85,14 @@ class LauncherSettingsTab:
         on_hotkey_changed: Callable[[], None],
         on_open_launcher_now: Callable[[], None],
         on_open_font_modal: Callable[[], None] | None = None,
+        on_save_toml_file: Callable[[Path, str], tuple[bool, str]] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.launcher = launcher
         self.on_hotkey_changed = on_hotkey_changed
         self.on_open_launcher_now = on_open_launcher_now
         self.on_open_font_modal = on_open_font_modal
+        self.on_save_toml_file = on_save_toml_file
         self.toast = toast
 
         self._hotkey_buf: str = launcher.config.hotkey
@@ -48,6 +100,8 @@ class LauncherSettingsTab:
         self._sel_fav: FavoriteItem | None = None
         self._sel_ws: WinSettingItem | None = None
         self._sel_dir_idx: int | None = None
+        self._sel_cmd_rule_idx: int = -1
+        self._sel_cmd_row: tuple[str, Command] | None = None
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -132,6 +186,39 @@ class LauncherSettingsTab:
             on_confirm=self._confirm_ws_modal,
         )
 
+        self.cmd_table = DataTable[tuple[str, Command]](
+            "##cmd_tbl",
+            columns=[
+                Column("rule", "所属窗口规则", lambda r: r[0], width=145.0),
+                Column("name", "命令名称", lambda r: r[1].name, width=185.0),
+                Column("kind", "类型", lambda r: _action_type_label(r[1].action), width=76.0),
+                Column("act", "动作内容", lambda r: _action_summary(r[1].action), width=230.0),
+                Column("sub", "说明", lambda r: r[1].subtitle or "—", stretch=True),
+            ],
+            row_key=lambda r: f"{r[0]}|{r[1].name}|{id(r[1])}",
+            searchable=True,
+            search_hint="搜索窗口命令名称、动作或说明...",
+            empty_text="当前规则下没有命令",
+            on_select=lambda rows: setattr(self, "_sel_cmd_row", rows[0] if rows else None),
+            on_double_click=self._open_cmd_detail,
+        )
+        self._detail_cmd: tuple[str, Command] | None = None
+        self.cmd_detail_modal = ModalDialog(
+            "##cmd_detail_modal",
+            "窗口命令详情",
+            content=self._render_cmd_detail_modal,
+            size=(560.0, 0.0),
+            confirm_label="在 TOML 编辑器中编辑",
+            cancel_label="关闭",
+            on_confirm=lambda: self.open_toml_file(self.launcher.commander_path),
+        )
+
+        self.toml_panel = TomlEditorPanel(
+            configs_dir=self.launcher.configs_dir,
+            on_saved=self._handle_toml_saved,
+            toast=self.toast,
+        )
+
         self.sub_tabs = TabControl(
             "##launcher_subtabs",
             [
@@ -139,10 +226,29 @@ class LauncherSettingsTab:
                 TabItem("dirs", "程序扫描目录", self._render_dirs_pane),
                 TabItem("win", "Windows 设置清单", self._render_win_pane),
                 TabItem("cmd", "窗口命令 (Commander)", self._render_commander_pane),
+                TabItem("toml", "TOML 编辑器", self._render_toml_pane),
             ],
             active_key="favs",
         )
         self._theme: ThemePalette | None = None
+
+    def open_toml_file(self, path: Path | None = None) -> None:
+        self.toml_panel.refresh_file_list()
+        if path is not None and path.exists():
+            self.toml_panel.select_file(path)
+        self.sub_tabs.select("toml")
+
+    def _handle_toml_saved(self, path: Path, text: str) -> tuple[bool, str]:
+        if self.on_save_toml_file is not None:
+            return self.on_save_toml_file(path, text)
+        try:
+            path.write_text(text, encoding="utf-8")
+            msg = self.launcher.reload_all()
+            self._hotkey_buf = self.launcher.config.hotkey
+            self.on_hotkey_changed()
+            return True, msg
+        except Exception as exc:
+            return False, f"保存失败: {exc}"
 
     def _group_name(self, fav: FavoriteItem) -> str:
         g = self.launcher.group_map().get(fav.group)
@@ -157,6 +263,7 @@ class LauncherSettingsTab:
         self.fav_modal.render()
         self.grp_modal.render()
         self.ws_modal.render()
+        self.cmd_detail_modal.render()
 
     def _render_top_bar(self, theme: ThemePalette) -> None:
         cfg = self.launcher.config
@@ -429,29 +536,134 @@ class LauncherSettingsTab:
         self.ws_table.render(self.launcher.win_settings, height=0.0)
 
     # ---------------- Sub-tab 4: Flow Commander ----------------
+    def _open_cmd_detail(self, row: tuple[str, Command]) -> None:
+        self._detail_cmd = row
+        self.cmd_detail_modal.open()
+
+    def _render_cmd_detail_modal(self) -> None:
+        if self._detail_cmd is None:
+            return
+        rule_lbl, cmd = self._detail_cmd
+        act = cmd.action
+        imgui.text(f"所属规则：{rule_lbl}")
+        imgui.text(f"命令名称：{cmd.name}")
+        if cmd.subtitle:
+            imgui.text_wrapped(f"说明：{cmd.subtitle}")
+        imgui.separator()
+        imgui.text(f"动作类型：{_action_type_label(act)}")
+        if act is None:
+            imgui.text("（无动作定义）")
+        elif act.action_type == "dc":
+            imgui.text(f"DC 命令：{act.dc_command}")
+            if act.dc_params:
+                imgui.text(f"参数：{act.dc_params}")
+        elif act.action_type == "menu":
+            imgui.text(f"WM_COMMAND ID：{act.menu_id} (0x{act.menu_id:X})")
+        elif act.action_type == "python":
+            imgui.text("Python 脚本：")
+            imgui.input_text_multiline(
+                "##cmd_py_ro",
+                act.code or act.module,
+                ImVec2(-1.0, 160.0),
+                imgui.InputTextFlags_.read_only,
+            )
+        else:
+            imgui.text("执行步骤：")
+            for i, st in enumerate(act.sequence, 1):
+                rep = f" ×{st.repeat}" if st.repeat > 1 else ""
+                imgui.bullet_text(f"{i}. [{st.verb}] {st.value}{rep}  (delay {st.delay_after:.2f}s)")
+
     def _render_commander_pane(self) -> None:
         theme = self._theme
         assert theme is not None
         cmd_cfg = self.launcher.commander
-        with Card("##cmd_info_card", "已内置合并的 Flow Commander 窗口命令引擎"):
-            imgui.text(f"配置目录：{self.launcher.commander_path.parent}")
-            imgui.text(
-                f"已加载：{cmd_cfg.file_count} 个 TOML 文件 · {cmd_cfg.rule_count} 条窗口规则 · "
-                f"{cmd_cfg.command_count} 条命令（含 {cmd_cfg.dc_expanded_count} 条 Double Commander 内置命令）"
-            )
-            if cmd_cfg.last_error:
-                imgui.text_colored(theme.red, f"解析错误: {cmd_cfg.last_error}")
-            imgui.spacing()
-            with accent_button(theme):
-                if imgui.button("热重载 Commander 配置"):
-                    cmd_cfg.force_reload()
-                    if cmd_cfg.last_error:
-                        self.toast(f"重载失败: {cmd_cfg.last_error}", "err")
-                    else:
-                        self.toast(f"Commander 已重载 ({cmd_cfg.command_count} 命令)", "ok")
-            imgui.same_line()
-            if imgui.button("打开 configs/commander 目录"):
-                open_in_explorer(str(self.launcher.commander_path.parent))
+        rules = cmd_cfg.list_rules()
+
+        with accent_button(theme):
+            if imgui.button("热重载 Commander"):
+                cmd_cfg.force_reload()
+                if cmd_cfg.last_error:
+                    self.toast(f"重载失败: {cmd_cfg.last_error}", "err")
+                else:
+                    self.toast(f"Commander 已重载 ({cmd_cfg.command_count} 命令)", "ok")
+        imgui.same_line()
+        if imgui.button("编辑 commands.toml"):
+            self.open_toml_file(self.launcher.commander_path)
+        imgui.same_line()
+        if imgui.button("打开目录"):
+            open_in_explorer(str(self.launcher.commander_path.parent))
+        imgui.same_line(0.0, 14.0)
+        summary = (
+            f"{cmd_cfg.file_count} 文件 · {cmd_cfg.rule_count} 条规则 · "
+            f"{cmd_cfg.command_count} 条命令（含 {cmd_cfg.dc_expanded_count} 条 DC 内置）"
+        )
+        imgui.text_colored(theme.text_muted, summary)
+        if cmd_cfg.last_error:
+            imgui.text_colored(theme.red, f"解析错误: {cmd_cfg.last_error}")
+        imgui.separator()
+
+        avail = imgui.get_content_region_avail()
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(210.0, min(265.0, avail.x * 0.25))
+        right_w = max(320.0, avail.x - left_w - gap)
+        h = max(200.0, avail.y)
+
+        if self._sel_cmd_rule_idx >= len(rules):
+            self._sel_cmd_rule_idx = -1
+
+        # Left: Window rules list
+        imgui.begin_child("##CmdRulesList", ImVec2(left_w, h), imgui.ChildFlags_.borders)
+        try:
+            total_cmds = sum(len(r.commands) for r in rules)
+            if imgui.selectable(f"全部窗口规则 ({total_cmds})##cr_all", self._sel_cmd_rule_idx == -1)[0]:
+                self._sel_cmd_rule_idx = -1
+            imgui.separator()
+            for idx, r in enumerate(rules):
+                lbl = _rule_label(r)
+                if imgui.selectable(f"{lbl} ({len(r.commands)})##cr_{idx}", self._sel_cmd_rule_idx == idx)[0]:
+                    self._sel_cmd_rule_idx = idx
+                if imgui.is_item_hovered():
+                    tip = f"exe: {r.exe or '*'}\nclass: {r.class_name or '*'}\ntitle: {r.title or '*'}"
+                    if r.builtin:
+                        tip += f"\nbuiltin: {r.builtin}"
+                    imgui.set_tooltip(tip)
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        # Right: Commands table
+        imgui.begin_child("##CmdItemsPane", ImVec2(right_w, h), imgui.ChildFlags_.borders)
+        try:
+            rows: list[tuple[str, Command]] = []
+            if self._sel_cmd_rule_idx == -1:
+                for r in rules:
+                    rl = _rule_label(r)
+                    for c in r.commands:
+                        rows.append((rl, c))
+            else:
+                r = rules[self._sel_cmd_rule_idx]
+                rl = _rule_label(r)
+                imgui.text_colored(
+                    theme.teal,
+                    f"匹配条件：exe={r.exe or '*'}  |  class={r.class_name or '*'}  |  title={r.title or '*'}",
+                )
+                if r.exclude:
+                    imgui.same_line(0.0, 12.0)
+                    imgui.text_colored(theme.text_muted, f"排除: {', '.join(r.exclude[:4])}")
+                for c in r.commands:
+                    rows.append((rl, c))
+                imgui.separator()
+
+            self.cmd_table.render(rows, height=0.0)
+        finally:
+            imgui.end_child()
+
+    # ---------------- Sub-tab 5: All TOML Editor ----------------
+    def _render_toml_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        self.toml_panel.render(theme)
 
     # ---------------- Modals ----------------
     def _open_fav_modal(self, item: FavoriteItem | None) -> None:

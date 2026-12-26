@@ -152,6 +152,57 @@ class TestProductionLauncherEngine(unittest.TestCase):
         self.assertTrue(res_reload)
         self.assertEqual(res_reload[0].kind, "commander_reload")
 
+        rules = self.engine.commander.list_rules()
+        self.assertGreaterEqual(len(rules), 3)
+
+
+class TestLnkDescriptionAndSearch(unittest.TestCase):
+    def test_read_lnk_description_unicode(self) -> None:
+        import struct
+        from app.launcher.scanner import _LNK_CLSID, read_lnk_description
+
+        desc = "轻量级高性能代码编辑器"
+        encoded = desc.encode("utf-16-le")
+        # Header: 76 bytes, flags = HasIDList(1) | HasLinkInfo(2) | HasName(4) | IsUnicode(0x80)
+        header = bytearray(76)
+        struct.pack_into("<I", header, 0, 0x4C)
+        header[4:20] = _LNK_CLSID
+        struct.pack_into("<I", header, 0x14, 0x01 | 0x02 | 0x04 | 0x80)
+        # IDList (2-byte size = 4, plus 4 dummy bytes)
+        idlist = struct.pack("<H", 4) + b"\x00\x00\x00\x00"
+        # LinkInfo (4-byte total size = 8, plus 4 dummy bytes)
+        linkinfo = struct.pack("<I", 8) + b"\x00\x00\x00\x00"
+        # StringData NAME_STRING (uint16 char count + utf-16-le bytes)
+        name_str = struct.pack("<H", len(desc)) + encoded
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "MyApp.lnk"
+            p.write_bytes(bytes(header) + idlist + linkinfo + name_str)
+            self.assertEqual(read_lnk_description(p), desc)
+
+            bad = Path(tmp) / "not_a_lnk.lnk"
+            bad.write_bytes(b"hello world")
+            self.assertEqual(read_lnk_description(bad), "")
+
+    def test_search_matches_lnk_description(self) -> None:
+        from app.launcher.scanner import ScannedProgram
+
+        eng = LauncherEngine(REPO_CONFIGS)
+        with eng.scanner._lock:
+            eng.scanner._items = [
+                ScannedProgram(
+                    name="CodeRunner",
+                    path=r"C:\StartMenu\CodeRunner.lnk",
+                    ext=".lnk",
+                    folder="Tools",
+                    description="快速运行多语言代码片段",
+                )
+            ]
+        res = eng.search("多语言代码", category="app")
+        self.assertTrue(res)
+        self.assertEqual(res[0].title, "CodeRunner")
+        self.assertIn("快速运行多语言代码片段", res[0].subtitle)
+
 
 if __name__ == "__main__":
     unittest.main()

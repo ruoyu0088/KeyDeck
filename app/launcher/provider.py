@@ -359,15 +359,16 @@ class LauncherEngine:
                         continue  # show favorites/MRU on empty query; show apps when typing or filtering "app"
                     sc = 50 + self._mru_bonus(item_id)
                 else:
-                    sc = self._score_fields(q, prog.name, prog.folder)
+                    sc = self._score_fields(q, prog.name, prog.description, prog.folder)
                     if sc < MIN_SCORE:
                         continue
                     sc += self._mru_bonus(item_id)
+                sub = f"{prog.description} · {prog.folder}" if prog.description else prog.path
                 results.append(
                     LauncherResult(
                         id=item_id,
                         title=prog.name,
-                        subtitle=prog.path,
+                        subtitle=sub,
                         group_id="app",
                         group_label="程序",
                         icon_key="app",

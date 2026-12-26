@@ -30,8 +30,6 @@ class ClipboardStyleConfig:
     meta_color: str = ""  # "" = follow theme.text_muted, or "#RRGGBB"
     meta_separator: str = " · "
     meta_fields: list[str] = field(default_factory=lambda: list(DEFAULT_META_FIELDS))
-    clip_accent_bar: bool = True
-    clip_tint_bg: bool = False
     clip_group_badge: bool = True
 
 
@@ -109,8 +107,6 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         meta_color=str(st_sec.get("meta_color", "")).strip(),
         meta_separator=str(st_sec.get("meta_separator", " · ")),
         meta_fields=m_fields,
-        clip_accent_bar=bool(st_sec.get("clip_accent_bar", True)),
-        clip_tint_bg=bool(st_sec.get("clip_tint_bg", False)),
         clip_group_badge=bool(st_sec.get("clip_group_badge", True)),
     )
     return ClipboardConfig(
@@ -154,8 +150,6 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
         f"meta_color = {_toml_val(st.meta_color)}",
         f"meta_separator = {_toml_val(st.meta_separator)}",
         f"meta_fields = {_toml_val(list(st.meta_fields))}",
-        f"clip_accent_bar = {_toml_val(bool(st.clip_accent_bar))}",
-        f"clip_tint_bg = {_toml_val(bool(st.clip_tint_bg))}",
         f"clip_group_badge = {_toml_val(bool(st.clip_group_badge))}",
         "",
     ]

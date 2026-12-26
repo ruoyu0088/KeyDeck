@@ -21,6 +21,4 @@ meta_font_size = 0
 meta_color = ""
 meta_separator = " · "
 meta_fields = ["source", "title", "kind", "time", "chars", "lines"]
-clip_accent_bar = true
-clip_tint_bg = true
 clip_group_badge = true

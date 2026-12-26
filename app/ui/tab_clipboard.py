@@ -515,14 +515,6 @@ class ClipboardSettingsTab:
             imgui.spacing()
             imgui.text_colored(theme.accent, "分组项目视觉区分")
             imgui.separator()
-            ch_b, nv_b = imgui.checkbox("分组左侧彩色竖条", st.clip_accent_bar)
-            if ch_b:
-                st.clip_accent_bar = nv_b
-                changed = True
-            ch_t, nv_t = imgui.checkbox("分组卡片微底色与边框", st.clip_tint_bg)
-            if ch_t:
-                st.clip_tint_bg = nv_t
-                changed = True
             ch_g, nv_g = imgui.checkbox("底栏 [分组名] 彩色胶囊", st.clip_group_badge)
             if ch_g:
                 st.clip_group_badge = nv_g

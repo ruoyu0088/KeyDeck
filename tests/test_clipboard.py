@@ -46,8 +46,6 @@ class TestClipboardTomlAndStore(unittest.TestCase):
                     meta_color="#94A3B8",
                     meta_separator=" | ",
                     meta_fields=["source", "kind", "chars", "lines"],
-                    clip_accent_bar=True,
-                    clip_tint_bg=False,
                     clip_group_badge=True,
                 ),
             )
@@ -64,7 +62,7 @@ class TestClipboardTomlAndStore(unittest.TestCase):
             self.assertEqual(loaded.style.meta_color, "#94A3B8")
             self.assertEqual(loaded.style.meta_separator, " | ")
             self.assertEqual(loaded.style.meta_fields, ["source", "kind", "chars", "lines"])
-            self.assertFalse(loaded.style.clip_tint_bg)
+            self.assertTrue(loaded.style.clip_group_badge)
 
             clips_p = t / "clips.toml"
             grps = [ClipGroup("sql", "SQL 模板", "dev", "cyan")]

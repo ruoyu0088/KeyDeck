@@ -490,6 +490,8 @@ class ClipboardOverlayView:
         self._scroll_to_selected: bool = False
         self._input_ver: int = 0
         self._opened_ts: float = 0.0
+        self._order_freeze: list[str] = []
+        self._freeze_key: tuple[str, str, str] = ("", "", "")
         self._dbg_log_path: Path = self.clipboard.data_dir / "clipboard_debug.log"
 
         # Lazy OpenGL thumbnail cache for clipboard PNG images
@@ -525,6 +527,8 @@ class ClipboardOverlayView:
         self._last_click_idx = -1
         self._input_ver += 1
         self._opened_ts = time.perf_counter()
+        self._order_freeze.clear()
+        self._freeze_key = ("", "", "")
         self._want_focus = True
         self._focus_after_frames = 1
         self._scroll_to_selected = False
@@ -575,11 +579,24 @@ class ClipboardOverlayView:
         ]
         cat_ids = [c[0] for c in cats]
 
-        items = self.clipboard.search(
+        raw_items = self.clipboard.search(
             self.query,
             filter_kind=self.filter_kind,
             active_group_id=self.active_group_id,
         )
+        cur_key = (self.query, self.filter_kind, self.active_group_id)
+        if cur_key != self._freeze_key or not self._order_freeze:
+            self._freeze_key = cur_key
+            self._order_freeze = [it.uid for it in raw_items]
+            items = raw_items
+        else:
+            rank = {uid: i for i, uid in enumerate(self._order_freeze)}
+            new_items = [it for it in raw_items if it.uid not in rank]
+            old_items = sorted((it for it in raw_items if it.uid in rank), key=lambda it: rank[it.uid])
+            items = new_items + old_items
+            if new_items:
+                self._order_freeze = [it.uid for it in items]
+
         if items:
             self.selected_idx = max(0, min(self.selected_idx, len(items) - 1))
         else:

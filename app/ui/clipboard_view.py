@@ -71,7 +71,6 @@ class ClipboardOverlayView:
     def _clear_query_and_refocus(self) -> None:
         self.query = ""
         self._input_ver += 1
-        imgui.clear_active_id()
         self._want_focus = True
         self._focus_after_frames = 0
 
@@ -217,10 +216,9 @@ class ClipboardOverlayView:
             if ch:
                 cleaned = nv.replace(" ", "")
                 if cleaned != nv:
-                    # Space is reserved for multi-select; strip it cleanly and reset active buffer
+                    # Space is reserved for multi-select; strip it cleanly via new widget ID
                     self.query = cleaned
                     self._input_ver += 1
-                    imgui.clear_active_id()
                     self._want_focus = True
                     self._focus_after_frames = 0
                 else:

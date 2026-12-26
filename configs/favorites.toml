@@ -1,4 +1,4 @@
-# KeyDeck 自定义启动项与分组配置 (由 Favorites.conf 迁移并分组)
+# KeyDeck 自定义启动项与分组配置 (TOML)
 
 [[groups]]
 id = "folder"
@@ -30,28 +30,30 @@ name = "硬件桌面"
 icon = "device"
 color = "teal"
 
-# ---- 常用文件夹 ----
 [[items]]
 name = "workspace"
 subtitle = "打开工作区目录"
 group = "folder"
 command = "C:\\Users\\ruoyu\\workspace"
 keywords = "dir folder project 工作区"
+enabled = true
 
 [[items]]
-name = "portable_apps"
-subtitle = "打开便携软件目录"
+name = "pixi_env"
+subtitle = "Python的Pixi环境"
 group = "folder"
-command = "C:\\portable_apps"
-keywords = "dir folder portable 便携软件"
+command = "C:\\pixi_env"
+keywords = "dir folder python"
+opener = "dir_dc"
+enabled = true
 
-# ---- 配置相关 ----
 [[items]]
 name = "edit-favorites"
 subtitle = "编辑 KeyDeck 自定义启动项 (favorites.toml)"
 group = "config"
 command = "C:\\Users\\ruoyu\\workspace\\keyboard\\configs\\favorites.toml"
 keywords = "favorites toml conf 启动项"
+enabled = true
 
 [[items]]
 name = "edit-keys"
@@ -60,6 +62,7 @@ group = "config"
 command = "C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
 keywords = "ahk keys"
 opener = "text_cudatext"
+enabled = true
 
 [[items]]
 name = "edit-jwno"
@@ -67,6 +70,7 @@ subtitle = "编辑 jwno 窗口管理配置"
 group = "config"
 command = "C:\\portable_apps\\jwno\\jwno-config.janet"
 keywords = "jwno janet wm"
+enabled = true
 
 [[items]]
 name = "edit-startup"
@@ -75,6 +79,7 @@ group = "config"
 command = "C:\\portable_apps\\scripts\\startup.bat"
 keywords = "startup boot 开机"
 opener = "text_cudatext"
+enabled = true
 
 [[items]]
 name = "edit-astur"
@@ -82,14 +87,15 @@ subtitle = "编辑 Astur 配置文件"
 group = "config"
 command = "C:\\Users\\ruoyu\\.astur\\astur.conf; C:\\Users\\ruoyu\\.astur\\navbar.conf"
 keywords = "astur conf"
+enabled = true
 
-# ---- 开发相关 ----
 [[items]]
 name = "lab-thinking-code"
 subtitle = "JupyterLab · thinking-code"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-thinking-code"
 keywords = "jupyter lab python"
+enabled = true
 
 [[items]]
 name = "lab-thinking-code-cn"
@@ -97,6 +103,7 @@ subtitle = "JupyterLab · thinking-code (中文)"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-thinking-code-cn"
 keywords = "jupyter lab python cn"
+enabled = true
 
 [[items]]
 name = "lab-polars-guide"
@@ -104,6 +111,7 @@ subtitle = "JupyterLab · polars-guide"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-polars-guide"
 keywords = "jupyter lab polars"
+enabled = true
 
 [[items]]
 name = "lab-polars-guide-cn"
@@ -111,6 +119,7 @@ subtitle = "JupyterLab · polars-guide (中文)"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-polars-guide-cn"
 keywords = "jupyter lab polars cn"
+enabled = true
 
 [[items]]
 name = "lab-scipybook"
@@ -118,6 +127,7 @@ subtitle = "JupyterLab · scipybook"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-scipybook"
 keywords = "jupyter lab scipy"
+enabled = true
 
 [[items]]
 name = "lab-scipybook-cn"
@@ -125,6 +135,7 @@ subtitle = "JupyterLab · scipybook (中文)"
 group = "dev"
 command = "pixi run -m C:\\pixi_env\\pixi.toml lab-scipybook-cn"
 keywords = "jupyter lab scipy cn"
+enabled = true
 
 [[items]]
 name = "notebook-diff"
@@ -132,6 +143,7 @@ subtitle = "Notebook 历史版本对比工具"
 group = "dev"
 command = "C:\\Users\\ruoyu\\workspace\\notebook-history-diff\\start.bat"
 keywords = "ipynb diff git"
+enabled = true
 
 [[items]]
 name = "pixi-env-manager-gui"
@@ -139,6 +151,7 @@ subtitle = "Pixi 环境管理器 GUI"
 group = "dev"
 command = "C:\\Users\\ruoyu\\workspace\\pixi-env-manager\\start.bat"
 keywords = "pixi env conda"
+enabled = true
 
 [[items]]
 name = "ai-patch-web"
@@ -146,6 +159,7 @@ subtitle = "PatchBridge Web 工具"
 group = "dev"
 command = "C:\\Users\\ruoyu\\workspace\\patchbridge\\start.bat"
 keywords = "patchbridge ai patch"
+enabled = true
 
 [[items]]
 name = "windowspy"
@@ -153,14 +167,15 @@ subtitle = "AHK WindowSpy 窗口探测工具"
 group = "dev"
 command = "C:\\portable_apps\\autohotkey2\\WindowSpy.ahk"
 keywords = "spy hwnd class window"
+enabled = true
 
-# ---- 效率工具 ----
 [[items]]
 name = "run-astur"
 subtitle = "启动 Astur"
 group = "tools"
 command = "C:\\Users\\ruoyu\\workspace\\Astur\\target\\release\\astur.exe"
 keywords = "astur"
+enabled = true
 
 [[items]]
 name = "hermes-chats-viewer"
@@ -168,6 +183,7 @@ subtitle = "Hermes 聊天记录查看器"
 group = "tools"
 command = "C:\\Users\\ruoyu\\workspace\\hermes-chat-viewer\\run.bat"
 keywords = "chat hermes viewer"
+enabled = true
 
 [[items]]
 name = "dsh-chats-viewer"
@@ -175,6 +191,7 @@ subtitle = "DeepSeek Harness 聊天记录查看器"
 group = "tools"
 command = "C:\\Users\\ruoyu\\workspace\\dsh-chat-viewer\\run.bat"
 keywords = "chat deepseek dsh viewer"
+enabled = true
 
 [[items]]
 name = "kanji-gui"
@@ -182,6 +199,7 @@ subtitle = "日语汉字 PDF 转文本 GUI"
 group = "tools"
 command = "C:\\Users\\ruoyu\\workspace\\kanji-pdf2txt\\run.bat"
 keywords = "kanji pdf ocr"
+enabled = true
 
 [[items]]
 name = "youtube-download-gui"
@@ -189,6 +207,7 @@ subtitle = "yt-dlp 视频下载 GUI"
 group = "tools"
 command = "C:\\Users\\ruoyu\\workspace\\yt-dlp-gui\\yt-dlp-GUI.bat"
 keywords = "youtube ytdlp download video"
+enabled = true
 
 [[items]]
 name = "run-portable-apps-manager"
@@ -196,6 +215,7 @@ subtitle = "便携软件管理器"
 group = "tools"
 command = "C:\\portable_apps\\启动软件管理器.bat"
 keywords = "portable apps manager"
+enabled = true
 
 [[items]]
 name = "run-keys"
@@ -203,6 +223,7 @@ subtitle = "启动旧版 AutoHotkey keys2.ahk"
 group = "tools"
 command = "C:\\portable_apps\\autohotkey2\\AutoHotkey64.exe C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
 keywords = "ahk keys"
+enabled = true
 
 [[items]]
 name = "run-keyboard"
@@ -210,14 +231,15 @@ subtitle = "启动 KeyDeck"
 group = "tools"
 command = "C:\\pixi_env\\.pixi\\envs\\default\\pythonw.exe C:\\Users\\ruoyu\\workspace\\keyboard\\main.py"
 keywords = "keydeck keyboard"
+enabled = true
 
-# ---- 硬件与桌面 ----
 [[items]]
 name = "mini-printer-gui"
 subtitle = "SC03H 迷你热敏打印机 GUI"
 group = "device"
 command = "C:\\Users\\ruoyu\\workspace\\sc03h-printer\\启动打印.bat"
 keywords = "printer sc03h 打印"
+enabled = true
 
 [[items]]
 name = "run-keyboard-cat"
@@ -225,6 +247,7 @@ subtitle = "KuroCat 桌面键鼠猫"
 group = "device"
 command = "C:\\portable_apps\\kurocat\\KuroCat.exe"
 keywords = "kurocat cat 桌面宠物"
+enabled = true
 
 [[items]]
 name = "run-geekmagic"
@@ -232,6 +255,7 @@ subtitle = "GeekMagic 桌面小屏幕控制"
 group = "device"
 command = "C:\\Users\\ruoyu\\workspace\\geekmagic\\start_gui.bat"
 keywords = "geekmagic screen clock"
+enabled = true
 
 [[items]]
 name = "run-ky-42c-desk"
@@ -239,6 +263,7 @@ subtitle = "KY-42C 桌面端控制"
 group = "device"
 command = "C:\\Users\\ruoyu\\workspace\\KY-42C\\ky42c-desk\\pc\\start_desk.bat"
 keywords = "ky42c phone desk"
+enabled = true
 
 [[items]]
 name = "run-desk-server"
@@ -246,3 +271,22 @@ subtitle = "PocketDesk 本地服务"
 group = "device"
 command = "py C:\\Users\\ruoyu\\workspace\\KY-42C\\PocketDesk\\pc\\desk_server.py"
 keywords = "pocketdesk server"
+enabled = true
+
+[[items]]
+name = "portable_apps"
+subtitle = "便携应用程序"
+group = "folder"
+command = "C:\\portable_apps"
+keywords = "dir folder portable"
+opener = "dir_dc"
+enabled = true
+
+[[items]]
+name = "youtube download music"
+subtitle = "从YouTube上下载的音乐"
+group = "folder"
+command = "C:\\Users\\ruoyu\\Downloads\\yt-dlp\\NA"
+keywords = "dir folder music"
+opener = "dir_dc"
+enabled = true

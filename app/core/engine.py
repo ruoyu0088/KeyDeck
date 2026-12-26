@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from .app_log import log_event
 from .debouncer import DebouncerEngine
 from .enhancements_config import EnhancementsConfig
 from .ime_indicator import ImeIndicatorThread, get_cur_layout, switch_to_layout
@@ -318,6 +319,7 @@ class KeyboardEngine:
 
     # ---------------- Internal hook & raw callbacks ----------------
     def _emit_log(self, level: str, src: str, msg: str) -> None:
+        log_event(src, msg, level=level)
         ts = time.strftime("%H:%M:%S")
         self.events.put(EngineEvent("log", (level, f"[{ts}] {src:<6} {msg}")))
 

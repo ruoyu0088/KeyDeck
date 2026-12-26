@@ -19,6 +19,7 @@ from imgui_kit import (
 )
 from imgui_kit.widgets.helpers import open_in_explorer, trim_label
 
+from ..core.app_log import log_event
 from ..core.config_store import ConfigStore
 
 _KNOWN_META: dict[str, tuple[str, str, str]] = {
@@ -163,6 +164,7 @@ class TomlEditorPanel(_KitTomlEditorPanel):
         if not self._current_rel_name or self.config_store.is_direct_repo_mode:
             return
         rel = self._current_rel_name
+        log_event("TOML", "SWITCH_LAYER", rel=rel, layer=layer)
         if layer == "repo":
             if not self.config_store.has_repo_default(rel):
                 return

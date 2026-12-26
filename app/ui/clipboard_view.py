@@ -27,6 +27,7 @@ from imgui_kit import (
 from ..clipboard.config import ClipGroup, ClipboardStyleConfig
 from ..clipboard.engine import ClipSearchResult, ClipboardEngine, format_relative_time
 from ..clipboard.store import HistoryEntry
+from ..core.app_log import log_event
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
 _CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
@@ -385,6 +386,7 @@ class ClipboardOverlayView:
         self._thumb_cache: dict[str, GLTexture | None] = {}
 
     def _dbg(self, event: str, **kv) -> None:
+        log_event("CLIP_UI", event, **kv)
         try:
             ts = time.strftime("%H:%M:%S")
             dt_ms = int((time.perf_counter() - self._opened_ts) * 1000) if self._opened_ts else 0
@@ -635,16 +637,16 @@ class ClipboardOverlayView:
                     self.query = nv
                     self.selected_idx = 0
             in_h = imgui.get_item_rect_size().y
+            ent_p = imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+            ent_d = imgui.is_key_down(imgui.Key.enter) or imgui.is_key_down(imgui.Key.keypad_enter)
+            ent_r = imgui.is_key_released(imgui.Key.enter) or imgui.is_key_released(imgui.Key.keypad_enter)
             deactivated_by_enter = (
                 ready_for_action
                 and imgui.is_item_deactivated()
                 and not popup_open
                 and not imgui.is_mouse_clicked(0)
                 and not imgui.is_mouse_clicked(1)
-                and (
-                    imgui.is_key_pressed(imgui.Key.enter, False)
-                    or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
-                )
+                and (ent_p or ent_d or ent_r)
             )
             imgui.pop_style_var()
             if imgui.is_item_deactivated():

@@ -8,6 +8,7 @@ from typing import Callable
 from imgui_bundle import ImVec2, imgui
 from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, draw_gear_icon, trim_label, u32, with_alpha
 
+from ..core.app_log import log_event
 from ..core.keymap import WindowInfo
 from ..launcher.provider import LauncherEngine, LauncherResult
 from .app_icon_cache import AppIconCache
@@ -50,6 +51,12 @@ class LauncherOverlayView:
         self._want_focus = True
         self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
+        log_event(
+            "LAUNCH",
+            "OPEN",
+            target_proc=target_win.process if target_win else "",
+            target_hwnd=target_win.hwnd if target_win else 0,
+        )
 
     def _category_tabs(self) -> list[tuple[str, str]]:
         cfg = self.launcher.config
@@ -116,6 +123,14 @@ class LauncherOverlayView:
         elif (
             imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
         ) and items:
+            log_event(
+                "LAUNCH",
+                "ENTER_TOP",
+                q=self.query,
+                sel=self.selected_idx,
+                n=len(items),
+                item=items[self.selected_idx].id,
+            )
             self._execute_item(items[self.selected_idx])
             return
 
@@ -162,19 +177,44 @@ class LauncherOverlayView:
             if ch:
                 self.query = nv
                 self.selected_idx = 0
+                items = self.launcher.search(
+                    self.query,
+                    category=self.category,
+                    target_win=self.target_win,
+                )
             in_h = imgui.get_item_rect_size().y
+            ent_p = imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+            ent_d = imgui.is_key_down(imgui.Key.enter) or imgui.is_key_down(imgui.Key.keypad_enter)
+            ent_r = imgui.is_key_released(imgui.Key.enter) or imgui.is_key_released(imgui.Key.keypad_enter)
+            is_deact = imgui.is_item_deactivated()
             deactivated_by_enter = (
-                imgui.is_item_deactivated()
+                is_deact
                 and not popup_open
                 and not imgui.is_mouse_clicked(0)
                 and not imgui.is_mouse_clicked(1)
-                and (
-                    imgui.is_key_pressed(imgui.Key.enter, False)
-                    or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
-                )
+                and (ent_p or ent_d or ent_r)
             )
             imgui.pop_style_var()
+            if is_deact:
+                log_event(
+                    "LAUNCH",
+                    "INPUT_DEACT",
+                    deact_ent=deactivated_by_enter,
+                    ent_p=ent_p,
+                    ent_d=ent_d,
+                    ent_r=ent_r,
+                    m0=imgui.is_mouse_clicked(0),
+                    q=self.query,
+                    n=len(items),
+                )
             if deactivated_by_enter and items:
+                log_event(
+                    "LAUNCH",
+                    "ENTER_DEACT",
+                    q=self.query,
+                    sel=self.selected_idx,
+                    item=items[self.selected_idx].id,
+                )
                 self._execute_item(items[self.selected_idx])
                 return
 
@@ -386,6 +426,14 @@ class LauncherOverlayView:
             self.toast(f"已将「{item.title}」设为「{q_disp}」置顶", "ok")
 
     def _execute_item(self, item: LauncherResult) -> None:
+        log_event(
+            "LAUNCH",
+            "EXEC",
+            id=item.id,
+            kind=item.kind,
+            title=item.title,
+            target_hwnd=self.target_win.hwnd if self.target_win else 0,
+        )
         if item.kind == "commander_reload":
             msg = self.launcher.reload_all()
             self.toast(msg, "ok")
@@ -398,5 +446,8 @@ class LauncherOverlayView:
             item,
             target_hwnd=target_hwnd,
             on_copy=copy_text,
-            on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
+            on_done=lambda ok, msg: (
+                log_event("LAUNCH", "EXEC_DONE", level="ok" if ok else "err", id=item.id, ok=ok, msg=msg),
+                self.toast(msg, "ok" if ok else "err"),
+            ),
         )

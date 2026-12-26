@@ -31,6 +31,7 @@ from imgui_kit import (
 )
 from imgui_kit.win32 import get_window_rect, is_window_maximized
 
+from ..core.app_log import get_log_path, init_app_log, log_event
 from ..core.config_store import ConfigStore
 from ..core.engine import KeyboardEngine
 from ..core.enhancements_config import (
@@ -107,6 +108,15 @@ class KeyboardStudioApp(DesktopApp):
             self.config_store = ConfigStore.resolve(repo_configs_dir, cli_config_dir=config_dir)
             data_dir = repo_configs_dir.parent / "data"
         self.config_store.ensure_user_dir()
+        self.data_dir = data_dir.resolve()
+        init_app_log(self.data_dir)
+        log_event(
+            "APP",
+            "INIT",
+            repo_dir=str(self.config_store.repo_dir),
+            user_dir=str(self.config_store.user_dir),
+            direct_repo=self.config_store.is_direct_repo_mode,
+        )
         self.configs_dir = self.config_store.user_dir
         self.app_toml_path = self.config_store.write_path("app.toml")
         self.enhancements_toml_path = self.config_store.read_path("enhancements.toml")
@@ -327,6 +337,7 @@ class KeyboardStudioApp(DesktopApp):
             [
                 CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
                 CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
+                CommandItem("open_debug_log", "打开运行调试日志 · Open keydeck.log", self._open_debug_log_file, category="调试 / Debug", keywords="log debug keydeck"),
                 CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
                 CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
                 CommandItem("reset_local", "重置为主键盘模式 · Reset to Local Keyboard", self._reset_local, category="遥控器 / Remote", keywords="local main"),
@@ -345,7 +356,19 @@ class KeyboardStudioApp(DesktopApp):
 
     # ---------------- Profile & settings management ----------------
     def _toast_proxy(self, message: str, tone: str = "info") -> None:
+        log_event("TOAST", message, level=tone)
         self.toast(message, tone)  # type: ignore[arg-type]
+
+    def _open_debug_log_file(self) -> None:
+        import os
+        p = get_log_path() or (self.data_dir / "keydeck.log")
+        if p.exists():
+            try:
+                os.startfile(str(p))  # type: ignore[attr-defined]
+                return
+            except Exception:
+                pass
+        self._toast_proxy(f"日志文件位置: {p}", "info")
 
     def _list_profile_files(self) -> list[Path]:
         non_profiles = {
@@ -749,6 +772,7 @@ class KeyboardStudioApp(DesktopApp):
                     self._saved_full_rect = r
 
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
+        log_event("UI", "OPEN_LAUNCHER", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
         # Toggle off if Launcher is already visible
         if self._overlay_mode == "launcher" and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
@@ -793,6 +817,7 @@ class KeyboardStudioApp(DesktopApp):
             force_focus_window(self._hwnd)
 
     def open_clipboard_mode(self, target_win: WindowInfo | None) -> None:
+        log_event("UI", "OPEN_CLIPBOARD", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
         # Toggle off if Clipboard sidebar is already visible
         if self._overlay_mode == "clipboard" and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
@@ -889,6 +914,7 @@ class KeyboardStudioApp(DesktopApp):
                     pass
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
+        log_event("UI", "DISMISS_OVERLAY", mode=self._overlay_mode, restore=restore_prev_focus, prev_hwnd=self._launcher_prev_hwnd)
         self._overlay_mode = "full"
         self.clear_input_state()
         self.hide_to_tray()

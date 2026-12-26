@@ -638,6 +638,9 @@ class ClipboardOverlayView:
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
+        if not popup_open and io.key_ctrl and imgui.is_key_pressed(imgui.Key.p, False):
+            self.pinned_open = not self.pinned_open
+            self.toast("已固定侧边栏 (Ctrl+P 取消)" if self.pinned_open else "已取消固定侧边栏", "info")
         if not popup_open and imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
             if io.key_shift and items[self.selected_idx].source != "group_dir":
                 uid = items[self.selected_idx].uid
@@ -792,7 +795,7 @@ class ClipboardOverlayView:
                 self.pinned_open,
             )
             if imgui.is_item_hovered():
-                imgui.set_tooltip("固定侧边栏（点亮后失焦不自动隐藏，便于连续粘贴）")
+                imgui.set_tooltip("固定侧边栏 (Ctrl+P)：点亮后失焦不自动隐藏，便于连续粘贴")
 
             imgui.same_line(0.0, 6.0)
             if imgui.button("F1##clip_set", ImVec2(set_w, in_h)):

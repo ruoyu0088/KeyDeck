@@ -60,9 +60,7 @@ from .toml_editor_panel import TomlEditorPanel
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 _imm32 = ctypes.WinDLL("imm32", use_last_error=True)
-_WM_IME_CONTROL = 0x0283
-_IMC_SETCONVERSIONMODE = 0x0002
-_IMC_SETOPENSTATUS = 0x0006
+_IACE_DEFAULT = 0x0010
 _GWL_EXSTYLE = -20
 _WS_EX_TOPMOST = 0x00000008
 _WS_EX_TOOLWINDOW = 0x00000080
@@ -107,36 +105,22 @@ _u32.BringWindowToTop.argtypes = [wt.HWND]
 _u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 _u32.GetWindowThreadProcessId.restype = wt.DWORD
 _u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
-_u32.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 _k32.GetCurrentThreadId.restype = wt.DWORD
-_imm32.ImmGetContext.argtypes = [wt.HWND]
-_imm32.ImmGetContext.restype = wt.HANDLE
-_imm32.ImmReleaseContext.argtypes = [wt.HWND, wt.HANDLE]
-_imm32.ImmSetOpenStatus.argtypes = [wt.HANDLE, wt.BOOL]
-_imm32.ImmSetConversionStatus.argtypes = [wt.HANDLE, wt.DWORD, wt.DWORD]
-_imm32.ImmGetDefaultIMEWnd.argtypes = [wt.HWND]
-_imm32.ImmGetDefaultIMEWnd.restype = wt.HWND
+_imm32.ImmAssociateContextEx.argtypes = [wt.HWND, wt.HANDLE, wt.DWORD]
+_imm32.ImmAssociateContextEx.restype = wt.BOOL
 
 
-def _switch_ime_to_english(hwnd: int) -> None:
-    """Force the window's IME into direct English/alphanumeric mode (works for CN & JP IMEs)."""
+def _set_window_ime_enabled(hwnd: int, enabled: bool) -> None:
+    """Enable or disable IME on *hwnd* via ImmAssociateContextEx.
+
+    Detaching IME (flags=0) forces direct English WM_CHAR delivery for Launcher
+    without corrupting TSF state or affecting other windows' IME state.
+    Re-attaching (IACE_DEFAULT) restores normal Chinese/Japanese IME for full UI.
+    """
     if not hwnd:
         return
     try:
-        himc = _imm32.ImmGetContext(hwnd)
-        if himc:
-            try:
-                _imm32.ImmSetConversionStatus(himc, 0, 0)
-                _imm32.ImmSetOpenStatus(himc, False)
-            finally:
-                _imm32.ImmReleaseContext(hwnd, himc)
-    except Exception:
-        pass
-    try:
-        ime_wnd = _imm32.ImmGetDefaultIMEWnd(hwnd)
-        if ime_wnd:
-            _u32.SendMessageW(ime_wnd, _WM_IME_CONTROL, _IMC_SETCONVERSIONMODE, 0)
-            _u32.SendMessageW(ime_wnd, _WM_IME_CONTROL, _IMC_SETOPENSTATUS, 0)
+        _imm32.ImmAssociateContextEx(hwnd, 0, _IACE_DEFAULT if enabled else 0)
     except Exception:
         pass
 
@@ -707,6 +691,7 @@ class KeyboardStudioApp(DesktopApp):
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
 
         if self._hwnd and not self._hidden:
+            _set_window_ime_enabled(self._hwnd, False)
             _apply_toolwindow_style(self._hwnd, topmost=True)
             ml, mt, mw, mh = _active_monitor_work_rect()
             lw, lh = 760, 500
@@ -724,11 +709,11 @@ class KeyboardStudioApp(DesktopApp):
             )
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
             _force_focus_window(self._hwnd)
-            _switch_ime_to_english(self._hwnd)
 
     def exit_launcher_to_full(self) -> None:
         self._launcher_mode = False
         if self._hwnd and not self._hidden:
+            _set_window_ime_enabled(self._hwnd, True)
             _apply_toolwindow_style(self._hwnd, topmost=False)
             ml, mt, mw, mh = _active_monitor_work_rect()
             _, _, sw, sh = self._saved_full_rect
@@ -870,7 +855,6 @@ class KeyboardStudioApp(DesktopApp):
             fg_hwnd = int(_u32.GetForegroundWindow() or 0)
             if fg_hwnd != self._hwnd:
                 _force_focus_window(self._hwnd)
-            _switch_ime_to_english(self._hwnd)
 
         # Auto-hide Launcher when user clicks another window
         if (

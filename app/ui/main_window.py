@@ -46,6 +46,8 @@ from ..core.toml_config import (
     save_app_config,
     save_profile_toml,
 )
+from ..launcher.commander.matcher import MIN_SCORE
+from ..launcher.pinyin_match import fuzzy_pinyin_score
 from ..launcher.provider import LauncherEngine
 from .launcher_view import LauncherOverlayView
 from .tab_devices import DevicesAndMonitorTab
@@ -184,6 +186,38 @@ APP_ID = "KeyDeck.DesktopApp"
 APP_TITLE = "KeyDeck · 键盘助手"
 
 
+class _PinyinCommandPalette(CommandPalette):
+    """CommandPalette subclass supporting Chinese full-pinyin, initials, and fuzzy-pinyin filtering."""
+
+    def filter_commands(self, query: str) -> list[CommandItem]:
+        q = query.strip().lower()
+        if not q:
+            return list(self.commands)
+        tokens = q.split()
+        scored: list[tuple[int, int, CommandItem]] = []
+        for idx, cmd in enumerate(self.commands):
+            cat = cmd.category() if callable(cmd.category) else str(cmd.category)
+            title = cmd.title() if callable(cmd.title) else str(cmd.title)
+            hay = f"{cat} {title} {cmd.keywords} {cmd.shortcut}"
+            hay_low = hay.lower()
+            total = 0
+            matched = True
+            for tok in tokens:
+                if tok in hay_low:
+                    total += 100
+                else:
+                    sc = fuzzy_pinyin_score(tok, hay)
+                    if sc >= MIN_SCORE:
+                        total += sc
+                    else:
+                        matched = False
+                        break
+            if matched:
+                scored.append((total, -idx, cmd))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [x[2] for x in scored]
+
+
 class KeyboardStudioApp(DesktopApp):
     def __init__(
         self,
@@ -209,6 +243,7 @@ class KeyboardStudioApp(DesktopApp):
         self._saved_full_rect: tuple[int, int, int, int] = (140, 90, 1300, 790)
         self._launcher_opened_ts: float = 0.0
         self._launcher_prev_hwnd: int = 0
+        self.restart_requested: bool = False
 
         icon_png = Path(__file__).resolve().parents[2] / "assets" / "keyboard.png"
         super().__init__(
@@ -379,22 +414,24 @@ class KeyboardStudioApp(DesktopApp):
             ],
         )
 
-        self.palette = CommandPalette(
+        self.palette = _PinyinCommandPalette(
             "##studio_palette",
             [
-                CommandItem("open_launcher", "呼出快速启动器 (Launcher)", lambda: self.open_launcher_mode(None), category="启动器", shortcut="Pause"),
-                CommandItem("hide_tray", "隐藏到系统托盘", self.hide_to_tray, category="窗口", shortcut="Esc"),
-                CommandItem("reset_local", "重置为主键盘 (Local) 模式", self._reset_local, category="遥控器"),
-                CommandItem("toggle_remap", "切换遥控器映射开关", self._toggle_remapper, category="遥控器"),
-                CommandItem("toggle_deb", "切换主键盘双击拦截开关", self._toggle_debouncer, category="主键盘"),
-                CommandItem("toggle_j", "切换 j 键双角色宏层", self._toggle_j_macro, category="主键盘"),
-                CommandItem("toggle_ime", "显示 / 隐藏输入法悬浮指示器", self._toggle_ime_manual_hidden, category="输入法"),
-                CommandItem("reset_tester", "重置主键盘按键统计", self.engine.debouncer.reset, category="主键盘"),
-                CommandItem("edit_all_toml", "打开全部 TOML 配置编辑器", self._open_all_toml_editor, category="配置"),
-                CommandItem("view_toml", "查看 / 编辑当前方案 TOML 源码", self.tab_devices.open_toml_viewer, category="配置"),
-                CommandItem("toggle_log", "展开 / 折叠运行日志", self.split.toggle_collapsed, category="视图"),
-                CommandItem("quit_app", "退出键盘助手", self.request_exit, category="窗口"),
+                CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
+                CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
+                CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
+                CommandItem("reset_local", "重置为主键盘模式 · Reset to Local Keyboard", self._reset_local, category="遥控器 / Remote", keywords="local main"),
+                CommandItem("toggle_remap", "切换遥控器映射开关 · Toggle Remote Remapper", self._toggle_remapper, category="遥控器 / Remote", keywords="remap"),
+                CommandItem("toggle_deb", "切换主键盘双击拦截 · Toggle Key Debouncer", self._toggle_debouncer, category="主键盘 / Keyboard", keywords="chatter debounce"),
+                CommandItem("toggle_j", "切换 j 键双角色宏层 · Toggle j-Key Macro Layer", self._toggle_j_macro, category="主键盘 / Keyboard", keywords="macro layer"),
+                CommandItem("toggle_ime", "显示 / 隐藏输入法指示器 · Toggle IME Indicator", self._toggle_ime_manual_hidden, category="输入法 / IME", keywords="badge"),
+                CommandItem("reset_tester", "重置主键盘按键统计 · Reset Key Stats", self.engine.debouncer.reset, category="主键盘 / Keyboard", keywords="clear tester"),
+                CommandItem("edit_all_toml", "打开全部 TOML 编辑器 · Open All TOML Editor", self._open_all_toml_editor, category="配置 / Config", keywords="settings"),
+                CommandItem("view_toml", "查看当前方案 TOML 源码 · View Profile TOML", self.tab_devices.open_toml_viewer, category="配置 / Config", keywords="source"),
+                CommandItem("toggle_log", "展开 / 折叠运行日志 · Toggle Console Log", self.split.toggle_collapsed, category="视图 / View", keywords="console"),
+                CommandItem("quit_app", "退出程序 · Quit KeyDeck", self.request_exit, category="窗口 / Window", keywords="exit close"),
             ],
+            width=600.0,
         )
 
     # ---------------- Profile & settings management ----------------
@@ -815,7 +852,13 @@ class KeyboardStudioApp(DesktopApp):
             ("切换输入法指示器 (F13)", self._toggle_ime_manual_hidden),
             ("重置为主键盘模式", self._reset_local),
             ("-", None),
+            ("重启 KeyDeck", self.request_restart),
+            ("-", None),
         ]
+
+    def request_restart(self) -> None:
+        self.restart_requested = True
+        self.request_exit()
 
     def on_pre_new_frame(self) -> None:
         self._startup_frame += 1

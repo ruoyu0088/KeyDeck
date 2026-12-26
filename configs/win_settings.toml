@@ -1,156 +1,156 @@
-# KeyDeck Windows 常用系统设置直达清单 (纯 TOML 可自由增删改)
+# KeyDeck Windows 常用系统设置直达清单 (中英文双语，纯 TOML 可自由增删改)
 
 [[items]]
-name = "网络和 Internet · Wi-Fi"
+name = "网络和 Internet · Wi-Fi & Wireless"
 command = "ms-settings:network-wifi"
-keywords = "wifi wireless network 网络 无线"
+keywords = "wifi wireless wlan network 网络 无线"
 
 [[items]]
-name = "以太网与网络状态"
+name = "以太网与网络状态 · Ethernet & Network Status"
 command = "ms-settings:network-status"
-keywords = "ethernet network status 网络 状态"
+keywords = "ethernet lan network status 以太网 网络 状态"
 
 [[items]]
-name = "代理设置 (Proxy)"
+name = "代理设置 · Proxy & VPN"
 command = "ms-settings:network-proxy"
 keywords = "proxy vpn 代理"
 
 [[items]]
-name = "蓝牙和其他设备"
+name = "蓝牙和其他设备 · Bluetooth & Devices"
 command = "ms-settings:bluetooth"
-keywords = "bluetooth device 蓝牙 设备"
+keywords = "bluetooth bt device 蓝牙 设备"
 
 [[items]]
-name = "声音与音频设备"
+name = "声音与音频设备 · Sound & Audio"
 command = "ms-settings:sound"
-keywords = "sound audio volume mic speaker 声音 音频 麦克风"
+keywords = "sound audio volume mic speaker 声音 音频 音量 麦克风 扬声器"
 
 [[items]]
-name = "显示 · 分辨率与多屏"
+name = "显示与多屏 · Display & Resolution"
 command = "ms-settings:display"
-keywords = "display monitor screen resolution dpi 显示 屏幕 分辨率"
+keywords = "display monitor screen resolution dpi scale 显示 屏幕 分辨率 缩放"
 
 [[items]]
-name = "应用和功能 · 卸载软件"
+name = "应用和功能 · Apps & Uninstall"
 command = "ms-settings:appsfeatures"
-keywords = "apps uninstall programs 应用 卸载 软件"
+keywords = "apps uninstall programs software 应用 卸载 软件 程序"
 
 [[items]]
-name = "默认应用"
+name = "默认应用 · Default Apps"
 command = "ms-settings:defaultapps"
-keywords = "default apps browser 默认应用"
+keywords = "default apps browser 默认应用 浏览器"
 
 [[items]]
-name = "开机启动应用"
+name = "开机启动应用 · Startup Apps"
 command = "ms-settings:startupapps"
-keywords = "startup boot 开机 自启"
+keywords = "startup boot autostart 开机 自启 启动项"
 
 [[items]]
-name = "电源与睡眠"
+name = "电源与睡眠 · Power & Sleep"
 command = "ms-settings:powersleep"
-keywords = "power sleep battery 电源 睡眠"
+keywords = "power sleep battery 电源 睡眠 电池"
 
 [[items]]
-name = "存储空间管理"
+name = "存储空间管理 · Storage Sense"
 command = "ms-settings:storagesense"
-keywords = "storage disk space 存储 磁盘"
+keywords = "storage disk space cleanup 存储 磁盘 空间"
 
 [[items]]
-name = "Windows 更新"
+name = "Windows 更新 · Windows Update"
 command = "ms-settings:windowsupdate"
-keywords = "update windows 更新"
+keywords = "update windows patch 更新 升级"
 
 [[items]]
-name = "时间和语言 · 输入法"
+name = "时间和语言 · Language & IME"
 command = "ms-settings:regionlanguage"
-keywords = "language ime keyboard 语言 输入法 键盘"
+keywords = "language ime keyboard region time 语言 输入法 键盘 时间"
 
 [[items]]
-name = "个性化 · 主题与颜色"
+name = "个性化与主题 · Personalization & Theme"
 command = "ms-settings:personalization"
-keywords = "theme color wallpaper 个性化 主题 壁纸"
+keywords = "theme color wallpaper dark light 个性化 主题 壁纸 颜色"
 
 [[items]]
-name = "任务栏设置"
+name = "任务栏设置 · Taskbar Settings"
 command = "ms-settings:taskbar"
-keywords = "taskbar 任务栏"
+keywords = "taskbar tray 任务栏 托盘"
 
 [[items]]
-name = "通知与专注助手"
+name = "通知与专注助手 · Notifications & Focus"
 command = "ms-settings:notifications"
-keywords = "notifications focus 通知"
+keywords = "notifications focus dnd 通知 专注"
 
 [[items]]
-name = "打印机和扫描仪"
+name = "打印机和扫描仪 · Printers & Scanners"
 command = "ms-settings:printers"
-keywords = "printer scanner 打印机"
+keywords = "printer scanner 打印机 扫描仪"
 
 [[items]]
-name = "鼠标与触控板"
+name = "鼠标与触控板 · Mouse & Touchpad"
 command = "ms-settings:mousetouchpad"
-keywords = "mouse touchpad cursor 鼠标"
+keywords = "mouse touchpad cursor pointer 鼠标 触控板 指针"
 
 [[items]]
-name = "开发者选项"
+name = "开发者选项 · Developer Settings"
 command = "ms-settings:developers"
-keywords = "developer mode 开发者"
+keywords = "developer mode dev 开发者"
 
 [[items]]
-name = "系统关于 · 硬件信息"
+name = "系统关于 · About System & Hardware"
 command = "ms-settings:about"
-keywords = "about system cpu ram 关于 系统信息"
+keywords = "about system cpu ram spec 关于 系统信息 硬件"
 
 [[items]]
-name = "隐私和安全性"
+name = "隐私和安全性 · Privacy & Security"
 command = "ms-settings:privacy"
-keywords = "privacy security 隐私 安全"
+keywords = "privacy security defender 隐私 安全"
 
 [[items]]
-name = "剪贴板历史设置"
+name = "剪贴板历史 · Clipboard Settings"
 command = "ms-settings:clipboard"
-keywords = "clipboard 剪贴板"
+keywords = "clipboard history 剪贴板 历史"
 
 [[items]]
-name = "环境变量编辑"
+name = "环境变量编辑 · Environment Variables"
 command = "rundll32.exe sysdm.cpl,EditEnvironmentVariables"
-keywords = "env environment path 环境变量"
+keywords = "env environment path variable 环境变量"
 
 [[items]]
-name = "设备管理器"
+name = "设备管理器 · Device Manager"
 command = "devmgmt.msc"
-keywords = "device manager driver 设备管理器 驱动"
+keywords = "device manager driver hardware 设备管理器 驱动"
 
 [[items]]
-name = "磁盘管理"
+name = "磁盘管理 · Disk Management"
 command = "diskmgmt.msc"
-keywords = "disk partition 磁盘管理 分区"
+keywords = "disk partition volume 磁盘管理 分区"
 
 [[items]]
-name = "任务管理器"
+name = "任务管理器 · Task Manager"
 command = "taskmgr.exe"
-keywords = "task manager process cpu 任务管理器 进程"
+keywords = "task manager process cpu memory 任务管理器 进程"
 
 [[items]]
-name = "控制面板"
+name = "控制面板 · Control Panel"
 command = "control.exe"
-keywords = "control panel 控制面板"
+keywords = "control panel classic 控制面板"
 
 [[items]]
-name = "网络连接 (ncpa.cpl)"
+name = "网络连接 · Network Connections (ncpa.cpl)"
 command = "ncpa.cpl"
-keywords = "network adapter ip dns 网络连接 网卡"
+keywords = "network adapter ip dns nic 网络连接 网卡"
 
 [[items]]
-name = "声音经典面板 (mmsys.cpl)"
+name = "声音经典面板 · Classic Sound (mmsys.cpl)"
 command = "mmsys.cpl"
-keywords = "sound classic playback recording 声音面板"
+keywords = "sound classic playback recording 声音面板 录音 播放"
 
 [[items]]
-name = "服务管理 (services.msc)"
+name = "服务管理 · Services (services.msc)"
 command = "services.msc"
-keywords = "services daemon 服务"
+keywords = "services daemon background 服务"
 
 [[items]]
-name = "注册表编辑器"
+name = "注册表编辑器 · Registry Editor"
 command = "regedit.exe"
 keywords = "registry regedit 注册表"

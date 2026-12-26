@@ -6,8 +6,10 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import queue
+import struct
 import threading
 from ctypes import byref, sizeof
+from pathlib import Path
 
 from imgui_kit import GLTexture
 
@@ -16,6 +18,7 @@ _g32 = ctypes.WinDLL("gdi32", use_last_error=True)
 _sh32 = ctypes.WinDLL("shell32", use_last_error=True)
 _ole32 = ctypes.WinDLL("ole32", use_last_error=True)
 
+_LNK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 _SHGFI_ICON = 0x000000100
 _SHGFI_LARGEICON = 0x000000000
 _DIB_RGB_COLORS = 0
@@ -78,6 +81,14 @@ _sh32.SHGetFileInfoW.argtypes = [
     wt.UINT,
 ]
 _sh32.SHGetFileInfoW.restype = ctypes.c_size_t
+_sh32.ExtractIconExW.argtypes = [
+    wt.LPCWSTR,
+    ctypes.c_int,
+    ctypes.POINTER(wt.HICON),
+    ctypes.POINTER(wt.HICON),
+    wt.UINT,
+]
+_sh32.ExtractIconExW.restype = wt.UINT
 _u32.GetIconInfo.argtypes = [wt.HICON, ctypes.POINTER(_ICONINFO)]
 _u32.DestroyIcon.argtypes = [wt.HICON]
 _u32.GetDC.argtypes = [wt.HWND]
@@ -96,16 +107,153 @@ _g32.GetDIBits.argtypes = [
 _g32.DeleteObject.argtypes = [wt.HGDIOBJ]
 
 
+def _read_cstr_mbcs(data: bytes, offset: int, end: int) -> str:
+    if offset <= 0 or offset >= end:
+        return ""
+    nul = data.find(b"\x00", offset, end)
+    raw = data[offset : (nul if nul != -1 else end)]
+    try:
+        return raw.decode("mbcs", errors="replace").strip()
+    except LookupError:
+        return raw.decode("utf-8", errors="replace").strip()
+
+
+def _read_cstr_utf16(data: bytes, offset: int, end: int) -> str:
+    if offset <= 0 or offset >= end:
+        return ""
+    pos = offset
+    while pos + 1 < end:
+        if data[pos] == 0 and data[pos + 1] == 0:
+            break
+        pos += 2
+    return data[offset:pos].decode("utf-16-le", errors="replace").strip()
+
+
+def resolve_lnk_icon_source(lnk_path: str) -> tuple[str, int]:
+    """Parse MS-SHLLINK (.lnk) to get an arrow-free (target_or_icon_file, icon_index)."""
+    try:
+        data = Path(lnk_path).read_bytes()
+    except OSError:
+        return "", 0
+    if len(data) < 76:
+        return "", 0
+    if struct.unpack_from("<I", data, 0)[0] != 0x4C or data[4:20] != _LNK_CLSID:
+        return "", 0
+
+    flags = struct.unpack_from("<I", data, 0x14)[0]
+    icon_index = struct.unpack_from("<i", data, 0x38)[0]
+    has_idlist = bool(flags & 0x01)
+    has_linkinfo = bool(flags & 0x02)
+    has_name = bool(flags & 0x04)
+    has_rel = bool(flags & 0x08)
+    has_wd = bool(flags & 0x10)
+    has_args = bool(flags & 0x20)
+    has_icon_loc = bool(flags & 0x40)
+    is_unicode = bool(flags & 0x80)
+
+    pos = 0x4C
+    if has_idlist:
+        if pos + 2 > len(data):
+            return "", 0
+        pos += 2 + struct.unpack_from("<H", data, pos)[0]
+
+    local_target = ""
+    if has_linkinfo and pos + 28 <= len(data):
+        li_start = pos
+        li_size = struct.unpack_from("<I", data, li_start)[0]
+        li_hdr_size = struct.unpack_from("<I", data, li_start + 4)[0]
+        li_flags = struct.unpack_from("<I", data, li_start + 8)[0]
+        li_end = min(len(data), li_start + li_size)
+        if li_flags & 0x01:  # VolumeIDAndLocalBasePath
+            if li_hdr_size >= 0x24 and li_start + 32 <= li_end:
+                u_off = struct.unpack_from("<I", data, li_start + 28)[0]
+                local_target = _read_cstr_utf16(data, li_start + u_off, li_end)
+            if not local_target:
+                a_off = struct.unpack_from("<I", data, li_start + 16)[0]
+                local_target = _read_cstr_mbcs(data, li_start + a_off, li_end)
+        pos = li_end
+
+    def _read_sdata() -> str:
+        nonlocal pos
+        if pos + 2 > len(data):
+            return ""
+        cnt = struct.unpack_from("<H", data, pos)[0]
+        pos += 2
+        if is_unicode:
+            blen = cnt * 2
+            if pos + blen > len(data):
+                pos = len(data)
+                return ""
+            s = data[pos : pos + blen].decode("utf-16-le", errors="replace")
+            pos += blen
+            return s.strip("\x00 ")
+        if pos + cnt > len(data):
+            pos = len(data)
+            return ""
+        raw = data[pos : pos + cnt]
+        pos += cnt
+        try:
+            return raw.decode("mbcs", errors="replace").strip("\x00 ")
+        except LookupError:
+            return raw.decode("utf-8", errors="replace").strip("\x00 ")
+
+    if has_name:
+        _read_sdata()
+    rel_path = _read_sdata() if has_rel else ""
+    if has_wd:
+        _read_sdata()
+    if has_args:
+        _read_sdata()
+    icon_loc = _read_sdata() if has_icon_loc else ""
+
+    # 1. Explicit IconLocation (e.g. Taskmgr.exe,-33551 or app.ico)
+    if icon_loc:
+        expanded = os.path.expandvars(icon_loc).strip('"')
+        if os.path.isfile(expanded):
+            return expanded, icon_index
+
+    # 2. LocalBasePath from LinkInfo (direct target .exe — no shortcut arrow!)
+    if local_target:
+        expanded = os.path.expandvars(local_target).strip('"')
+        if os.path.isfile(expanded):
+            return expanded, 0
+
+    # 3. RelativePath resolved against the .lnk's parent folder
+    if rel_path:
+        cand = (Path(lnk_path).parent / os.path.expandvars(rel_path)).resolve()
+        if cand.is_file():
+            return str(cand), 0
+
+    return "", 0
+
+
+def _obtain_hicon(path: str) -> int:
+    """Return an HICON for *path*, resolving .lnk targets to avoid shortcut arrows."""
+    if path.lower().endswith(".lnk"):
+        src, idx = resolve_lnk_icon_source(path)
+        if src:
+            if idx != 0 or src.lower().endswith((".dll", ".ico")):
+                h_large = wt.HICON(0)
+                if _sh32.ExtractIconExW(src, idx, byref(h_large), None, 1) >= 1 and h_large.value:
+                    return int(h_large.value)
+            shfi = _SHFILEINFOW()
+            if _sh32.SHGetFileInfoW(src, 0, byref(shfi), sizeof(shfi), _SHGFI_ICON | _SHGFI_LARGEICON) and shfi.hIcon:
+                return int(shfi.hIcon)
+
+    shfi = _SHFILEINFOW()
+    if _sh32.SHGetFileInfoW(path, 0, byref(shfi), sizeof(shfi), _SHGFI_ICON | _SHGFI_LARGEICON) and shfi.hIcon:
+        return int(shfi.hIcon)
+    return 0
+
+
 def extract_file_icon_rgba(path: str) -> tuple[bytes, int, int] | None:
-    """Extract the 32-bit RGBA icon for an .exe / .lnk / file via SHGetFileInfoW."""
+    """Extract the 32-bit RGBA icon for an .exe / .lnk / file (arrow-free for .lnk)."""
     if not path or not os.path.exists(path):
         return None
-    shfi = _SHFILEINFOW()
-    res = _sh32.SHGetFileInfoW(path, 0, byref(shfi), sizeof(shfi), _SHGFI_ICON | _SHGFI_LARGEICON)
-    if not res or not shfi.hIcon:
+    hicon = _obtain_hicon(path)
+    if not hicon:
         return None
 
-    hicon = shfi.hIcon
     ii = _ICONINFO()
     hdc = 0
     try:

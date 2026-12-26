@@ -14,7 +14,8 @@ from ..core.keymap import WindowInfo
 from .calculator import evaluate_expression
 from .commander.action_engine import execute_action
 from .commander.command_config import Command, CommandConfig
-from .commander.matcher import MIN_SCORE, match_score
+from .commander.matcher import MIN_SCORE
+from .pinyin_match import fuzzy_pinyin_score
 from .config import (
     FavoriteItem,
     LauncherConfig,
@@ -222,7 +223,7 @@ class LauncherEngine:
         for idx, text in enumerate(fields):
             if not text:
                 continue
-            s = match_score(query, text)
+            s = fuzzy_pinyin_score(query, text)
             if idx > 0 and s > 0:
                 s = max(MIN_SCORE, int(s * 0.88))
             if s > best:

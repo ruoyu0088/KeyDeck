@@ -241,6 +241,15 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
             self.assertEqual(pinned_res[0].id, target_item.id)
             self.assertTrue(pinned_res[0].is_topmost)
 
+    def test_fuzzy_pinyin_and_bilingual_win_settings(self) -> None:
+        eng = LauncherEngine(REPO_CONFIGS)
+        for q in ("sb", "subiao", "shubiao", "mouse", "鼠标"):
+            res = eng.search(f"s {q}")
+            self.assertTrue(
+                any("ms-settings:mousetouchpad" in r.subtitle for r in res),
+                f"Expected mouse setting to match query {q!r}, got {[r.title for r in res[:5]]}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

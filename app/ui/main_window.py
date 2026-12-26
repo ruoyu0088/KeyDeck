@@ -797,8 +797,8 @@ class KeyboardStudioApp(DesktopApp):
             pass
 
         if self._hwnd and not self._hidden:
-            if getattr(self, "_frameless", None) is not None:
-                self._frameless.min_size = (560, 360)
+            if getattr(self, "_native_frameless", None) is not None:
+                self._native_frameless.min_size = (560, 360)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             _set_window_ime_enabled(self._hwnd, False)
@@ -845,8 +845,8 @@ class KeyboardStudioApp(DesktopApp):
             pass
 
         if self._hwnd and not self._hidden:
-            if getattr(self, "_frameless", None) is not None:
-                self._frameless.min_size = (300, 320)
+            if getattr(self, "_native_frameless", None) is not None:
+                self._native_frameless.min_size = (300, 320)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             _set_window_ime_enabled(self._hwnd, False)
@@ -875,8 +875,8 @@ class KeyboardStudioApp(DesktopApp):
         if select_tab:
             self.tabs.select(select_tab)
         if self._hwnd and not self._hidden:
-            if getattr(self, "_frameless", None) is not None:
-                self._frameless.min_size = (int(self.min_size[0]), int(self.min_size[1]))
+            if getattr(self, "_native_frameless", None) is not None:
+                self._native_frameless.min_size = (int(self.min_size[0]), int(self.min_size[1]))
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             _set_window_ime_enabled(self._hwnd, True)

@@ -130,6 +130,11 @@ class TestClipboardEngineSearch(unittest.TestCase):
                 self.assertEqual(len(direct), 1)
                 self.assertEqual(direct[0].title, "Polars 读取")
 
+                # 3b. Entering a group while filter_kind == "groups" (after Tab) MUST show its clips
+                in_grp = eng.search("", filter_kind="groups", active_group_id="code")
+                self.assertEqual(len(in_grp), 1)
+                self.assertEqual(in_grp[0].title, "Polars 读取")
+
                 # 4. Shift+Enter plain_text_for_item on files yields full paths joined by \n
                 eng.store.add_files([r"C:\dir\one.txt", r"C:\dir\two.txt"], source_app="doublecmd.exe")
                 file_items = eng.search("", filter_kind="files")

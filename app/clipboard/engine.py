@@ -230,7 +230,7 @@ class ClipboardEngine:
         results: list[ClipSearchResult] = []
 
         # 1. Pinned group clips from configs/clips.toml
-        if filter_kind in ("all", "text"):
+        if active_group_id or filter_kind in ("all", "text"):
             for idx, clip in enumerate(self.clips):
                 if not clip.enabled:
                     continue

@@ -46,6 +46,21 @@ _u32.RemoveClipboardFormatListener.restype = wt.BOOL
 _u32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 _u32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
 _u32.DefWindowProcW.restype = ctypes.c_ssize_t
+_u32.RegisterClassW.argtypes = [ctypes.c_void_p]
+_u32.RegisterClassW.restype = wt.ATOM
+_u32.CreateWindowExW.argtypes = [
+    wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID,
+]
+_u32.CreateWindowExW.restype = wt.HWND
+_u32.DestroyWindow.argtypes = [wt.HWND]
+_u32.DestroyWindow.restype = wt.BOOL
+_u32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+_u32.GetMessageW.restype = wt.BOOL
+_u32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+_u32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+_u32.PostQuitMessage.argtypes = [ctypes.c_int]
 
 _k32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
 _k32.GlobalAlloc.restype = wt.HGLOBAL
@@ -394,7 +409,11 @@ class ClipboardMonitorThread(threading.Thread):
         if not hwnd:
             return
         self._hwnd = int(hwnd)
-        _u32.AddClipboardFormatListener(hwnd)
+        ok_add = bool(_u32.AddClipboardFormatListener(hwnd))
+        if not ok_add:
+            _u32.DestroyWindow(hwnd)
+            self._hwnd = 0
+            return
         try:
             msg = wt.MSG()
             while not self._stop_ev.is_set():

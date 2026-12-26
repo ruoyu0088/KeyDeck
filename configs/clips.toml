@@ -18,8 +18,70 @@ name = "工作模板"
 icon = "config"
 color = "purple"
 
+# ---- 常用文本 ----
 [[clips]]
-title = "当前日期格式示例"
+title = "本地工作区路径"
 group = "common"
-content = "2026-12-26"
-keywords = "date 日期 示例"
+content = "C:\\Users\\ruoyu\\workspace"
+keywords = "workspace path 路径 目录"
+
+[[clips]]
+title = "Pixi Python 解释器"
+group = "common"
+content = "C:\\pixi_env\\.pixi\\envs\\default\\python.exe"
+keywords = "pixi python exe 环境"
+
+[[clips]]
+title = "常用分隔线"
+group = "common"
+content = "========================================"
+keywords = "line sep 分隔线"
+
+# ---- 代码片段 ----
+[[clips]]
+title = "Polars 读取 Parquet 模板"
+group = "code"
+content = """import polars as pl
+df = pl.read_parquet("data.parquet")
+print(df.head())"""
+keywords = "polars parquet python pl"
+
+[[clips]]
+title = "Git 强制清理未跟踪文件"
+group = "code"
+content = "git status -s && git clean -fd"
+keywords = "git clean status"
+
+[[clips]]
+title = "Python 计时上下文装饰器"
+group = "code"
+content = """import time
+t0 = time.perf_counter()
+# ...
+print(f"elapsed: {(time.perf_counter() - t0) * 1000:.1f} ms")"""
+keywords = "python timer perf 计时"
+
+# ---- 工作模板 ----
+[[clips]]
+title = "代码审查回复模板"
+group = "work"
+content = """LGTM! 整体逻辑清晰，测试通过，可以合并。"""
+keywords = "lgtm review 审查 回复"
+
+[[clips]]
+title = "问题排查记录模板"
+group = "work"
+content = """- 现象：
+- 根因：
+- 修复方案：
+- 验证结果："""
+keywords = "bug issue 排查 模板"
+
+[[clips]]
+title = "会议纪要标题"
+group = "work"
+content = """# 会议纪要
+- 时间：
+- 参与人：
+- 结论与待办："""
+keywords = "meeting note 会议 纪要"

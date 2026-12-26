@@ -576,6 +576,9 @@ class ClipboardOverlayView:
             else:
                 self.on_dismiss(True)
                 return
+        elif ready_for_action and not popup_open and imgui.is_key_pressed(imgui.Key.delete, False) and items:
+            self._delete_selected(items)
+            return
         elif ready_for_action and not popup_open and (
             imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
         ) and items:
@@ -831,10 +834,12 @@ class ClipboardOverlayView:
                                     pin_lbl = "取消置顶" if ent.pinned else "置顶历史"
                                     if imgui.menu_item_simple(pin_lbl):
                                         self.clipboard.store.toggle_pin(ent.id)
-                                    if imgui.menu_item_simple("删除此记录"):
+                                    if imgui.menu_item_simple("删除此记录", "Del"):
                                         self.clipboard.store.delete(ent.id)
                                         if item.uid in self.multi_selected:
                                             self.multi_selected.remove(item.uid)
+                                        if item.uid in self._order_freeze:
+                                            self._order_freeze.remove(item.uid)
                             imgui.end_popup()
 
                         if hovered and item.source != "group_dir":
@@ -853,7 +858,7 @@ class ClipboardOverlayView:
 
         # ---- 4. Footer ----
         with fonts.use_ui(sub_sz):
-            imgui.text_colored(theme.text_muted, "↑↓ 移动 · Space 多选 · Enter 粘贴 · Shift+Enter 纯文本 · ; 分组")
+            imgui.text_colored(theme.text_muted, "↑↓ · Space 多选 · Enter 粘贴 · Del 删除 · ; 分组")
             cnt_txt = f"{len(items)}"
             cw = imgui.calc_text_size(cnt_txt).x
             rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
@@ -861,6 +866,40 @@ class ClipboardOverlayView:
             if rx > imgui.get_cursor_pos_x() + 8.0:
                 imgui.set_cursor_pos_x(rx)
             imgui.text_colored(theme.text_muted, cnt_txt)
+
+    def _delete_selected(self, items: list[ClipSearchResult]) -> None:
+        if self.multi_selected:
+            by_uid = {it.uid: it for it in items}
+            chosen = [by_uid[u] for u in list(self.multi_selected) if u in by_uid]
+            deleted = 0
+            skipped_clips = 0
+            for it in chosen:
+                if it.source == "history":
+                    self.clipboard.store.delete(it.payload.id)
+                    if it.uid in self.multi_selected:
+                        self.multi_selected.remove(it.uid)
+                    if it.uid in self._order_freeze:
+                        self._order_freeze.remove(it.uid)
+                    deleted += 1
+                elif it.source == "clip":
+                    skipped_clips += 1
+            if deleted > 0:
+                extra = "（固定分组片段已保留）" if skipped_clips > 0 else ""
+                self.toast(f"已删除 {deleted} 条历史记录{extra}", "info")
+            elif skipped_clips > 0:
+                self.toast("固定分组片段请在设置 (F1) 中删除", "info")
+            return
+
+        sel = items[self.selected_idx]
+        if sel.source == "history":
+            self.clipboard.store.delete(sel.payload.id)
+            if sel.uid in self._order_freeze:
+                self._order_freeze.remove(sel.uid)
+            if self.selected_idx >= len(items) - 1 and self.selected_idx > 0:
+                self.selected_idx -= 1
+            self.toast("已删除历史记录", "info")
+        elif sel.source == "clip":
+            self.toast("固定分组片段请在设置 (F1) 中删除", "info")
 
     def _activate_selected(self, items: list[ClipSearchResult], *, plain_only: bool) -> None:
         if self.multi_selected:

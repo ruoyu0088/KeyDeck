@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core.config_store import ConfigStore
 from ..core.keymap import KeyAction
 from ..core.win32_input import ActionSender
 from ..launcher.commander.matcher import MIN_SCORE
@@ -118,14 +119,16 @@ class ClipboardEngine:
         configs_dir: Path,
         data_dir: Path,
         *,
+        config_store: ConfigStore | None = None,
         on_log: Callable[[str, str, str], None] | None = None,
     ) -> None:
-        self.configs_dir = configs_dir.resolve()
+        self.config_store = config_store or ConfigStore.single_dir(configs_dir)
+        self.configs_dir = self.config_store.user_dir
         self.data_dir = data_dir.resolve()
         self.on_log = on_log
 
-        self.config_path = self.configs_dir / "clipboard.toml"
-        self.clips_path = self.configs_dir / "clips.toml"
+        self.config_path = self.config_store.read_path("clipboard.toml")
+        self.clips_path = self.config_store.read_path("clips.toml")
         self.db_path = self.data_dir / "clipboard.db"
 
         self.config: ClipboardConfig = load_clipboard_config(self.config_path)
@@ -200,13 +203,19 @@ class ClipboardEngine:
         return {g.id: g for g in self.groups}
 
     def save_config(self) -> None:
-        save_clipboard_config(self.config, self.config_path)
+        dst = self.config_store.write_path("clipboard.toml")
+        save_clipboard_config(self.config, dst)
+        self.config_path = dst
 
     def save_clips(self) -> None:
-        save_clips(self.groups, self.clips, self.clips_path)
+        dst = self.config_store.write_path("clips.toml")
+        save_clips(self.groups, self.clips, dst)
+        self.clips_path = dst
         self._revision += 1
 
     def reload_all(self) -> str:
+        self.config_path = self.config_store.read_path("clipboard.toml")
+        self.clips_path = self.config_store.read_path("clips.toml")
         self.config = load_clipboard_config(self.config_path)
         self.groups, self.clips = load_clips(self.clips_path)
         self._revision += 1

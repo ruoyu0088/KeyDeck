@@ -6,4 +6,5 @@ ref/
 legacy/
 configs/app.toml
 configs/launcher_mru.toml
+configs.local/
 data/

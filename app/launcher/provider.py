@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core.config_store import ConfigStore
 from ..core.keymap import WindowInfo
 from .calculator import evaluate_expression
 from .commander.action_engine import execute_action
@@ -217,27 +218,29 @@ class LauncherEngine:
         self,
         configs_dir: Path,
         *,
+        config_store: ConfigStore | None = None,
         on_log: Callable[[str, str, str], None] | None = None,
         on_mutated: Callable[[], None] | None = None,
     ) -> None:
-        self.configs_dir = configs_dir
+        self.config_store = config_store or ConfigStore.single_dir(configs_dir)
+        self.configs_dir = self.config_store.user_dir
         self.on_log = on_log
         self.on_mutated = on_mutated
 
-        self.launcher_path = configs_dir / "launcher.toml"
-        self.favorites_path = configs_dir / "favorites.toml"
-        self.win_settings_path = configs_dir / "win_settings.toml"
-        self.mru_path = configs_dir / "launcher_mru.toml"
-        self.topmost_path = configs_dir / "launcher_topmost.toml"
-        self.commander_path = configs_dir / "commander" / "commands.toml"
+        self.launcher_path = self.config_store.read_path("launcher.toml")
+        self.favorites_path = self.config_store.read_path("favorites.toml")
+        self.win_settings_path = self.config_store.read_path("win_settings.toml")
+        self.mru_path = self.config_store.write_path("launcher_mru.toml")
+        self.topmost_path = self.config_store.write_path("launcher_topmost.toml")
+        self.commander_path = self.config_store.read_path("commander/commands.toml")
 
         self.config: LauncherConfig = load_launcher_config(self.launcher_path)
         self.groups, self.favorites = load_favorites(self.favorites_path)
         self.win_settings: list[WinSettingItem] = load_win_settings(self.win_settings_path)
-        self.mru: dict[str, int] = load_mru(self.mru_path)
-        self.topmost: dict[str, str] = load_topmost(self.topmost_path)
+        self.mru: dict[str, int] = load_mru(self.config_store.read_path("launcher_mru.toml"))
+        self.topmost: dict[str, str] = load_topmost(self.config_store.read_path("launcher_topmost.toml"))
 
-        self.commander = CommandConfig(self.commander_path)
+        self.commander = CommandConfig(self.commander_path, config_store=self.config_store)
         self.scanner = ProgramScanner()
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
 
@@ -256,26 +259,37 @@ class LauncherEngine:
             self.on_mutated()
 
     def save_config(self) -> None:
-        save_launcher_config(self.config, self.launcher_path)
+        dst = self.config_store.write_path("launcher.toml")
+        save_launcher_config(self.config, dst)
+        self.launcher_path = dst
         self._notify_mutated()
 
     def save_favorites(self) -> None:
-        save_favorites(self.groups, self.favorites, self.favorites_path)
+        dst = self.config_store.write_path("favorites.toml")
+        save_favorites(self.groups, self.favorites, dst)
+        self.favorites_path = dst
         self._notify_mutated()
 
     def save_win_settings(self) -> None:
-        save_win_settings(self.win_settings, self.win_settings_path)
+        dst = self.config_store.write_path("win_settings.toml")
+        save_win_settings(self.win_settings, dst)
+        self.win_settings_path = dst
         self._notify_mutated()
 
     def refresh_programs(self) -> None:
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
 
     def reload_all(self) -> str:
+        self.launcher_path = self.config_store.read_path("launcher.toml")
+        self.favorites_path = self.config_store.read_path("favorites.toml")
+        self.win_settings_path = self.config_store.read_path("win_settings.toml")
+        self.commander_path = self.config_store.read_path("commander/commands.toml")
         self.config = load_launcher_config(self.launcher_path)
         self.groups, self.favorites = load_favorites(self.favorites_path)
         self.win_settings = load_win_settings(self.win_settings_path)
-        self.topmost = load_topmost(self.topmost_path)
+        self.topmost = load_topmost(self.config_store.read_path("launcher_topmost.toml"))
         self.commander.force_reload()
+        self.commander_path = self.commander.path
         self.refresh_programs()
         self._notify_mutated()
         if self.commander.last_error:

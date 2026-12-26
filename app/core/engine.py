@@ -285,8 +285,14 @@ class KeyboardEngine:
         self._clipboard_hotkey_enabled = False
         self._clipboard_trigger = None
 
-    def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
-        compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)
+    def apply_profile(
+        self,
+        profile: RemapperProfile,
+        *,
+        base_dir: Path | list[Path] | None = None,
+        reload_handlers: bool = False,
+    ) -> None:
+        compiled = CompiledProfile.compile(profile, base_dir=base_dir, reload_handlers=reload_handlers)
         self.remapper.update_profile(compiled)
 
     def set_remapper_enabled(self, enabled: bool) -> None:

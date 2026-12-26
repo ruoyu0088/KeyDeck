@@ -835,8 +835,18 @@ win32gui.MessageBox(0, msg, 'Window Info', 0)
 class CommandConfig:
     """Loads and caches ``commands.toml`` with hot-reload."""
 
-    def __init__(self, path: Path | str = DEFAULT_CONFIG_PATH) -> None:
-        self._path = Path(path)
+    def __init__(
+        self,
+        path: Path | str = DEFAULT_CONFIG_PATH,
+        *,
+        config_store: Any = None,
+    ) -> None:
+        self._config_store = config_store
+        self._path = (
+            config_store.read_path("commander/commands.toml")
+            if config_store is not None
+            else Path(path)
+        )
         self._rules: list[WindowRule] = []
         self._mtime: float = 0.0
         self._lock = threading.Lock()
@@ -933,6 +943,16 @@ class CommandConfig:
         ``<exe>_menu.toml`` written by "Dump Menu") extends the command set
         without editing ``commands.toml``.
         """
+        if self._config_store is not None:
+            self._path = self._config_store.read_path("commander/commands.toml")
+            primary = self._path
+            others = [
+                p
+                for rel, p in self._config_store.list_toml_files(subdir="commander", recursive=False)
+                if rel.lower() != "commander/commands.toml"
+            ]
+            return [primary] + others
+
         primary = self._path
         try:
             others = sorted(
@@ -1073,12 +1093,19 @@ class CommandConfig:
 
     def _create_default_config(self) -> None:
         try:
-            with open(self._path, "w", encoding="utf-8") as f:
+            target = (
+                self._config_store.write_path("commander/commands.toml")
+                if self._config_store is not None
+                else self._path
+            )
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
                 f.write(_DEFAULT_TOML)
+            self._path = target
             data = tomllib.loads(_DEFAULT_TOML)
             with self._lock:
                 self._rules = _parse_rules(data)
-            logger.info("Created default config at %s", self._path)
+            logger.info("Created default config at %s", target)
         except Exception as e:
             logger.error("Failed to create default config: %s", e)
 

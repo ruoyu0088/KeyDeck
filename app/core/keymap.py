@@ -322,7 +322,7 @@ ActionSpec = str | list[str]
 
 def _load_python_action(
     spec: str,
-    base_dir: Path | None,
+    base_dir: Path | list[Path] | tuple[Path, ...] | None,
     reload_module: bool = False,
 ) -> PythonAction:
     if not spec:
@@ -339,9 +339,11 @@ def _load_python_action(
         raise ConfigError(f"无效的 Python 动作 {spec!r}")
 
     if base_dir is not None:
-        base = str(base_dir)
-        if base not in sys.path:
-            sys.path.insert(0, base)
+        dirs = [base_dir] if isinstance(base_dir, (Path, str)) else list(base_dir)
+        for d in reversed(dirs):
+            base = str(d)
+            if base not in sys.path:
+                sys.path.insert(0, base)
     importlib.invalidate_caches()
     try:
         if reload_module and module_name in sys.modules:

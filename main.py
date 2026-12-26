@@ -30,6 +30,11 @@ def main() -> None:
     parser.add_argument("--tray", action="store_true", help="启动后直接隐藏到系统托盘")
     parser.add_argument("--no-listener", action="store_true", help="禁用全局键盘钩子（仅界面预览）")
     parser.add_argument("--no-ime", action="store_true", help="禁用输入法悬浮指示器")
+    parser.add_argument(
+        "--config-dir",
+        default=None,
+        help="本地配置覆盖目录（默认 <repo>/configs.local；传 configs 可直接编辑仓库模板）",
+    )
     args = parser.parse_args()
 
     if not args.no_listener and fast_wake_if_running(APP_ID, window_title=APP_TITLE):
@@ -38,6 +43,7 @@ def main() -> None:
     from app.ui.main_window import KeyboardStudioApp
 
     app = KeyboardStudioApp(
+        config_dir=args.config_dir,
         initial_theme=args.theme,
         start_listener=not args.no_listener,
         start_in_tray=args.tray,

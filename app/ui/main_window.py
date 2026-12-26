@@ -31,6 +31,7 @@ from imgui_kit import (
 )
 from imgui_kit.win32 import get_window_rect, is_window_maximized
 
+from ..core.config_store import ConfigStore
 from ..core.engine import KeyboardEngine
 from ..core.enhancements_config import (
     EnhancementsConfig,
@@ -90,17 +91,25 @@ class KeyboardStudioApp(DesktopApp):
         self,
         *,
         configs_dir: Path | None = None,
+        config_dir: str | Path | None = None,
         initial_theme: str | None = None,
         start_listener: bool = True,
         start_in_tray: bool = False,
         single_instance: bool = True,
         enable_ime_thread: bool = True,
     ) -> None:
-        self.configs_dir = (configs_dir or (Path(__file__).resolve().parents[2] / "configs")).resolve()
-        self.configs_dir.mkdir(parents=True, exist_ok=True)
-        self.app_toml_path = self.configs_dir / "app.toml"
-        self.enhancements_toml_path = self.configs_dir / "enhancements.toml"
-        self.app_cfg: AppConfig = load_app_config(self.app_toml_path)
+        repo_configs_dir = (Path(__file__).resolve().parents[2] / "configs").resolve()
+        if configs_dir is not None:
+            self.config_store = ConfigStore.single_dir(configs_dir)
+            data_dir = self.config_store.user_dir.parent / "data"
+        else:
+            self.config_store = ConfigStore.resolve(repo_configs_dir, cli_config_dir=config_dir)
+            data_dir = repo_configs_dir.parent / "data"
+        self.config_store.ensure_user_dir()
+        self.configs_dir = self.config_store.user_dir
+        self.app_toml_path = self.config_store.write_path("app.toml")
+        self.enhancements_toml_path = self.config_store.read_path("enhancements.toml")
+        self.app_cfg: AppConfig = load_app_config(self.config_store.read_path("app.toml"))
         self.enhancements_cfg: EnhancementsConfig = load_enhancements_toml(self.enhancements_toml_path)
         self._start_in_tray = start_in_tray
         self._tray_deferred_done = False
@@ -141,6 +150,7 @@ class KeyboardStudioApp(DesktopApp):
         )
         self.launcher = LauncherEngine(
             self.configs_dir,
+            config_store=self.config_store,
             on_log=self.engine._emit_log,
         )
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
@@ -152,7 +162,8 @@ class KeyboardStudioApp(DesktopApp):
         )
         self.clipboard = ClipboardEngine(
             self.configs_dir,
-            self.configs_dir.parent / "data",
+            data_dir,
+            config_store=self.config_store,
             on_log=self.engine._emit_log,
         )
         self.engine.set_clipboard_hotkey(self.clipboard.config.enabled, self.clipboard.config.hotkey)
@@ -237,7 +248,9 @@ class KeyboardStudioApp(DesktopApp):
         )
         self.toml_panel = TomlEditorPanel(
             configs_dir=self.configs_dir,
+            config_store=self.config_store,
             on_saved=self._save_any_toml_file,
+            on_reload_rel=self._reload_config_rel,
             toast=self._toast_proxy,
         )
 
@@ -343,34 +356,45 @@ class KeyboardStudioApp(DesktopApp):
             "clipboard.toml",
             "clips.toml",
         }
-        files = sorted(
-            p for p in self.configs_dir.glob("*.toml")
-            if p.name.lower() not in non_profiles
+        merged = self.config_store.list_toml_files(
+            recursive=False,
+            exclude_names=non_profiles,
         )
+        files = [p for _rel, p in merged]
         if not files:
-            default_path = self.configs_dir / "default.toml"
+            default_path = self.config_store.write_path("default.toml")
             save_profile_toml(create_default_profile(default_path), default_path)
             files = [default_path]
         return files
 
     def _load_initial_profile(self) -> RemapperProfile:
-        target = self.configs_dir / self.app_cfg.active_profile
+        target = self.config_store.read_path(self.app_cfg.active_profile)
         if not target.exists():
             files = self._list_profile_files()
             target = files[0]
             self.app_cfg.active_profile = target.name
             save_app_config(self.app_cfg, self.app_toml_path)
         try:
-            return load_profile_toml(target)
+            return load_profile_toml(target, base_dir=self.config_store.handlers_search_dirs())
         except ConfigError:
-            prof = create_default_profile(self.configs_dir / "default.toml")
+            prof = create_default_profile(self.config_store.write_path("default.toml"))
             save_profile_toml(prof)
             return prof
 
     def _save_and_apply_profile(self, message: str = "") -> None:
         try:
-            save_profile_toml(self.profile)
-            self.engine.apply_profile(self.profile, reload_handlers=True)
+            rel = (
+                self.config_store.rel_path(self.profile.path)
+                if self.profile.path is not None
+                else "default.toml"
+            )
+            dst = self.config_store.write_path(rel)
+            save_profile_toml(self.profile, dst)
+            self.engine.apply_profile(
+                self.profile,
+                base_dir=self.config_store.handlers_search_dirs(),
+                reload_handlers=True,
+            )
             if message:
                 self.toast(message, "ok")
         except ConfigError as exc:
@@ -378,8 +402,12 @@ class KeyboardStudioApp(DesktopApp):
 
     def _switch_profile(self, path: Path) -> None:
         try:
-            prof = load_profile_toml(path)
-            self.engine.apply_profile(prof, reload_handlers=True)
+            prof = load_profile_toml(path, base_dir=self.config_store.handlers_search_dirs())
+            self.engine.apply_profile(
+                prof,
+                base_dir=self.config_store.handlers_search_dirs(),
+                reload_handlers=True,
+            )
             self.profile = prof
             self.app_cfg.active_profile = path.name
             save_app_config(self.app_cfg, self.app_toml_path)
@@ -389,10 +417,11 @@ class KeyboardStudioApp(DesktopApp):
 
     def _create_new_profile(self, name: str) -> None:
         safe = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in name).strip("_") or "custom"
-        path = self.configs_dir / f"{safe}.toml"
-        if path.exists():
-            self.toast(f"文件 {path.name} 已存在", "warn")
+        rel = f"{safe}.toml"
+        if self.config_store.read_path(rel).exists():
+            self.toast(f"文件 {rel} 已存在", "warn")
             return
+        path = self.config_store.write_path(rel)
         prof = RemapperProfile(
             name=name,
             remote_match=list(self.profile.remote_match),
@@ -404,14 +433,15 @@ class KeyboardStudioApp(DesktopApp):
     def _duplicate_profile(self) -> None:
         base = self.profile.path.stem if self.profile.path else "profile"
         idx = 1
-        while (self.configs_dir / f"{base}_copy{idx}.toml").exists():
+        while self.config_store.read_path(f"{base}_copy{idx}.toml").exists():
             idx += 1
-        dst = self.configs_dir / f"{base}_copy{idx}.toml"
+        dst = self.config_store.write_path(f"{base}_copy{idx}.toml")
         if self.profile.path and self.profile.path.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(self.profile.path, dst)
         else:
             save_profile_toml(self.profile, dst)
-        prof = load_profile_toml(dst)
+        prof = load_profile_toml(dst, base_dir=self.config_store.handlers_search_dirs())
         prof.name = f"{self.profile.name} 副本 {idx}"
         save_profile_toml(prof, dst)
         self._switch_profile(dst)
@@ -423,28 +453,41 @@ class KeyboardStudioApp(DesktopApp):
             self.toast("至少需要保留一个配置方案", "warn")
             return
         target = self.profile.path
+        rel = self.config_store.rel_path(target)
+        kind = self.config_store.source_kind(rel)
+        if kind == "default":
+            self.toast(f"{target.name} 是仓库默认方案，无法删除", "warn")
+            return
 
         def _do_delete() -> None:
             try:
-                target.unlink(missing_ok=True)
+                self.config_store.write_path(rel).unlink(missing_ok=True)
             except OSError as exc:
                 self.toast(f"删除失败: {exc}", "err")
                 return
             remaining = self._list_profile_files()
             self._switch_profile(remaining[0])
             self.tab_remote.sync_after_profile_change()
-            self.toast(f"已删除方案 {target.name}", "info")
+            if kind == "override":
+                self.toast(f"已删除 {target.name} 的本地覆盖（已还原为仓库默认）", "info")
+            else:
+                self.toast(f"已删除方案 {target.name}", "info")
 
+        prompt = (
+            f"确定要删除方案「{self.profile.name}」({target.name}) 的本地覆盖并还原默认吗？"
+            if kind == "override"
+            else f"确定要删除方案「{self.profile.name}」({target.name}) 吗？"
+        )
         self.msg_dialog.confirm(
             "删除方案",
-            f"确定要删除方案「{self.profile.name}」({target.name}) 吗？",
+            prompt,
             danger=True,
             confirm_label="删除",
             on_confirm=_do_delete,
         )
 
     def _open_import_json_dialog(self) -> None:
-        legacy_dir = self.configs_dir.parent / "legacy"
+        legacy_dir = self.config_store.repo_dir.parent / "legacy"
         init_dir = str(legacy_dir if legacy_dir.exists() else self.configs_dir)
         self.dialogs.open_file(
             "选择要导入的旧 JSON 配置文件",
@@ -462,11 +505,12 @@ class KeyboardStudioApp(DesktopApp):
         src = Path(first)
         try:
             prof = import_legacy_json(src)
-            dst = self.configs_dir / f"{src.stem}.toml"
+            rel = f"{src.stem}.toml"
             idx = 1
-            while dst.exists():
-                dst = self.configs_dir / f"{src.stem}_{idx}.toml"
+            while self.config_store.read_path(rel).exists():
+                rel = f"{src.stem}_{idx}.toml"
                 idx += 1
+            dst = self.config_store.write_path(rel)
             save_profile_toml(prof, dst)
             self._switch_profile(dst)
             self.tab_remote.sync_after_profile_change()
@@ -487,64 +531,101 @@ class KeyboardStudioApp(DesktopApp):
             self.toml_panel.select_file(path)
         self.tabs.select("toml")
 
-    def _save_any_toml_file(self, path: Path, text: str) -> tuple[bool, str]:
-        resolved = path.resolve()
-        try:
-            # Special validation for remote profile files
-            is_remote_profile = (
-                resolved.parent == self.configs_dir
-                and resolved.name
-                not in (
-                    "app.toml",
-                    "enhancements.toml",
-                    "launcher.toml",
-                    "favorites.toml",
-                    "win_settings.toml",
-                    "launcher_mru.toml",
-                    "launcher_topmost.toml",
-                    "clipboard.toml",
-                    "clips.toml",
+    def _reload_config_rel(self, rel: str) -> str:
+        rel_low = rel.lower()
+        non_profiles = {
+            "app.toml",
+            "enhancements.toml",
+            "launcher.toml",
+            "favorites.toml",
+            "win_settings.toml",
+            "launcher_mru.toml",
+            "launcher_topmost.toml",
+            "clipboard.toml",
+            "clips.toml",
+        }
+        if "/" not in rel_low and rel_low not in non_profiles:
+            target = self.config_store.read_path(rel)
+            if self.profile.path and self.profile.path.name.lower() == rel_low:
+                self.profile = load_profile_toml(
+                    target, base_dir=self.config_store.handlers_search_dirs()
                 )
+                self.engine.apply_profile(
+                    self.profile,
+                    base_dir=self.config_store.handlers_search_dirs(),
+                    reload_handlers=True,
+                )
+                self.tab_remote.sync_after_profile_change()
+            return f"遥控器方案 {target.name} 已重载"
+
+        if rel_low == "enhancements.toml":
+            self.enhancements_toml_path = self.config_store.read_path("enhancements.toml")
+            self.enhancements_cfg = load_enhancements_toml(self.enhancements_toml_path)
+            self.engine.apply_enhancements(self.enhancements_cfg)
+            return "主键盘增强配置已热生效"
+
+        if rel_low == "app.toml":
+            self.app_cfg = load_app_config(self.config_store.read_path("app.toml"))
+            self.engine.set_remapper_enabled(self.app_cfg.remapper_enabled)
+            self.engine.set_debouncer_config(
+                self.app_cfg.debouncer_threshold_ms, self.app_cfg.debouncer_enabled
             )
+            return "应用配置已热生效"
+
+        if rel_low in ("clipboard.toml", "clips.toml"):
+            msg = self.clipboard.reload_all()
+            self._sync_clipboard_hotkey()
+            return msg
+
+        msg = self.launcher.reload_all()
+        self.tab_launcher._hotkey_buf = self.launcher.config.hotkey
+        self._sync_launcher_hotkey()
+        return msg
+
+    def _save_any_toml_file(self, path: Path, text: str) -> tuple[bool, str]:
+        try:
+            rel = self.config_store.rel_path(path)
+            dst = self.config_store.write_path(rel)
+            rel_low = rel.lower()
+            non_profiles = {
+                "app.toml",
+                "enhancements.toml",
+                "launcher.toml",
+                "favorites.toml",
+                "win_settings.toml",
+                "launcher_mru.toml",
+                "launcher_topmost.toml",
+                "clipboard.toml",
+                "clips.toml",
+            }
+            is_remote_profile = "/" not in rel_low and rel_low not in non_profiles
             if is_remote_profile:
                 parsed = parse_profile_toml_text(
                     text,
-                    base_dir=resolved.parent,
-                    default_name=resolved.stem,
-                    path=resolved,
+                    base_dir=self.config_store.handlers_search_dirs(),
+                    default_name=dst.stem,
+                    path=dst,
                 )
-                resolved.write_text(text, encoding="utf-8")
-                if self.profile.path and self.profile.path.resolve() == resolved:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(text, encoding="utf-8")
+                if self.profile.path and self.profile.path.name.lower() == rel_low:
                     self.profile = parsed
-                    self.engine.apply_profile(self.profile)
+                    self.engine.apply_profile(
+                        self.profile,
+                        base_dir=self.config_store.handlers_search_dirs(),
+                        reload_handlers=True,
+                    )
                     self.tab_remote.sync_after_profile_change()
-                return True, f"遥控器方案 {resolved.name} 已保存并热生效"
+                self.toml_panel.refresh_file_list()
+                self.toml_panel.select_file(dst)
+                return True, f"遥控器方案 {dst.name} 已保存到本地覆盖并热生效"
 
-            resolved.write_text(text, encoding="utf-8")
-
-            if resolved == self.enhancements_toml_path.resolve():
-                self.enhancements_cfg = load_enhancements_toml(self.enhancements_toml_path)
-                self.engine.apply_enhancements(self.enhancements_cfg)
-                return True, "主键盘增强配置 enhancements.toml 已保存并热生效"
-
-            if resolved == self.app_toml_path.resolve():
-                self.app_cfg = load_app_config(self.app_toml_path)
-                self.engine.set_remapper_enabled(self.app_cfg.remapper_enabled)
-                self.engine.set_debouncer_config(
-                    self.app_cfg.debouncer_threshold_ms, self.app_cfg.debouncer_enabled
-                )
-                return True, "应用配置 app.toml 已保存并热生效"
-
-            if resolved in (self.clipboard.config_path.resolve(), self.clipboard.clips_path.resolve()):
-                msg = self.clipboard.reload_all()
-                self._sync_clipboard_hotkey()
-                return True, msg
-
-            # Launcher / Favorites / Win Settings / Commander TOMLs
-            msg = self.launcher.reload_all()
-            self.tab_launcher._hotkey_buf = self.launcher.config.hotkey
-            self._sync_launcher_hotkey()
-            return True, f"已保存 {resolved.name} · {msg}"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(text, encoding="utf-8")
+            msg = self._reload_config_rel(rel)
+            self.toml_panel.refresh_file_list()
+            self.toml_panel.select_file(dst)
+            return True, f"已保存 {rel}（本地覆盖）· {msg}"
         except Exception as exc:
             return False, f"保存/校验失败: {exc}"
 
@@ -555,7 +636,9 @@ class KeyboardStudioApp(DesktopApp):
 
     # ---------------- Quick toggles & status ----------------
     def _save_and_apply_enhancements(self, message: str = "") -> None:
-        save_enhancements_toml(self.enhancements_cfg, self.enhancements_toml_path)
+        dst = self.config_store.write_path("enhancements.toml")
+        save_enhancements_toml(self.enhancements_cfg, dst)
+        self.enhancements_toml_path = dst
         self.engine.apply_enhancements(self.enhancements_cfg)
         if message:
             self.toast(message, "ok")

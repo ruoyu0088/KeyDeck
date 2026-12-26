@@ -338,14 +338,14 @@ def parse_profile_toml_text(
     return parse_profile_dict(data, base_dir=base_dir, default_name=default_name, path=path)
 
 
-def load_profile_toml(path: Path) -> RemapperProfile:
+def load_profile_toml(path: Path, *, base_dir: Path | list[Path] | None = None) -> RemapperProfile:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"无法读取配置文件 {path}: {exc}") from exc
     return parse_profile_toml_text(
         text,
-        base_dir=path.parent,
+        base_dir=base_dir if base_dir is not None else path.parent,
         default_name=path.stem,
         path=path,
     )

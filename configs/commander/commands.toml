@@ -155,7 +155,7 @@ builtin = "dc_commands"
   # [[rules.commands]]
   # name = "Change dir to workspace"
   # dc = "cm_ChangeDir"
-  # params = "C:\\Users\\ruoyu\\workspace"
+  # params = "C:\\path\\to\\workspace"
 
 # ── File Explorer ──────────────────────────────────────────────
 [[rules]]

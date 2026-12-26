@@ -469,7 +469,7 @@ note = "大括号并居中"
 [[layer_bindings]]
 layer = "j"
 trigger = "backtick"
-action_type = "chord"
+action_type = "toggle_clipboard"
 action_value = "ctrl+alt+shift+lbracket"
 app_filter = ""
 enabled = true
@@ -558,15 +558,6 @@ note = "行尾换行"
 
 [[layer_bindings]]
 layer = "j"
-trigger = "4"
-action_type = "launch"
-action_value = "C:\\portable_apps\\speedcrunch\\speedcrunch.exe"
-app_filter = ""
-enabled = true
-note = ""
-
-[[layer_bindings]]
-layer = "j"
 trigger = "f1"
 action_type = "show_window"
 action_value = ""
@@ -585,7 +576,7 @@ note = "KeyDeck 剪贴板"
 
 [[layer_bindings]]
 layer = "global"
-trigger = "pause"
+trigger = "alt+space"
 action_type = "toggle_launcher"
 action_value = ""
 app_filter = ""

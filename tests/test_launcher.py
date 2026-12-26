@@ -112,7 +112,6 @@ class TestProductionLauncherEngine(unittest.TestCase):
 
     def test_repo_configs_loaded(self) -> None:
         self.assertGreaterEqual(len(self.engine.groups), 5)
-        self.assertGreaterEqual(len(self.engine.favorites), 25)
         self.assertGreaterEqual(len(self.engine.win_settings), 25)
         self.assertGreater(self.engine.commander.rule_count, 0)
         self.assertGreater(self.engine.commander.command_count, 0)
@@ -125,11 +124,16 @@ class TestProductionLauncherEngine(unittest.TestCase):
         self.assertEqual(res[0].title, "448")
 
     def test_search_favorites_and_category_filter(self) -> None:
-        all_dev = self.engine.search("", category="dev")
+        eng = LauncherEngine(REPO_CONFIGS)
+        eng.favorites = [
+            FavoriteItem("pixi-demo", "pixi run lab", group="dev", subtitle="Dev Lab", keywords="python jupyter"),
+            FavoriteItem("notepad-demo", "notepad.exe", group="tools", subtitle="Editor"),
+        ]
+        all_dev = eng.search("", category="dev")
         self.assertTrue(all_dev)
         self.assertTrue(all(r.group_id == "dev" for r in all_dev))
 
-        matched = self.engine.search("pixi")
+        matched = eng.search("pixi")
         self.assertTrue(any(r.kind == "favorite" for r in matched))
 
     def test_search_win_settings(self) -> None:
@@ -205,6 +209,9 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
 
     def test_flowlauncher_prefix_and_topmost(self) -> None:
         eng = LauncherEngine(REPO_CONFIGS)
+        eng.favorites = [
+            FavoriteItem("sample-tool", "notepad.exe", group="tools", subtitle="Sample"),
+        ]
         dc_win = WindowInfo(
             hwnd=12345,
             pid=100,

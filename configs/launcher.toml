@@ -1,4 +1,5 @@
 # KeyDeck 启动器设置 (TOML)
+# 通用设置保存在 configs/launcher.toml；本机扫描目录与自定义打开器保存在 configs.local/launcher.toml（自动合并）
 
 [launcher]
 enabled = true
@@ -10,8 +11,9 @@ favorites_prefix = "f"
 mix_commander_without_prefix = true
 auto_hide_on_blur = true
 max_results = 30
+font_size = 0
 width = 760
-height = 500
+height = 800
 extensions = [".exe", ".lnk", ".bat", ".cmd"]
 exclude_keywords = ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
 
@@ -23,25 +25,4 @@ enabled = true
 [[scan_dirs]]
 path = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
 max_depth = 3
-enabled = true
-
-[[scan_dirs]]
-path = "C:\\portable_apps\\shortcuts"
-max_depth = 2
-enabled = true
-
-[[openers]]
-id = "dir_dc"
-name = "文件夹 → Double Commander"
-match = ["dir"]
-program = "C:\\portable_apps\\doublecmd\\doublecmd.exe"
-args = "-C -T {path}"
-enabled = true
-
-[[openers]]
-id = "text_cudatext"
-name = "文本 / 配置 → CudaText"
-match = [".toml", ".conf", ".ini", ".json", ".janet", ".md", ".txt", ".yaml", ".yml", ".py"]
-program = "C:\\portable_apps\\cudatext\\cudatext.exe"
-args = "{path}"
 enabled = true

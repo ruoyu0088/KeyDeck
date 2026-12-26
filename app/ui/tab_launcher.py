@@ -347,7 +347,10 @@ class LauncherSettingsTab:
                 self.launcher.save_config()
 
             imgui.same_line(0.0, 16.0)
-            ch_mx, nv_mx = imgui.checkbox("无前导时混搜当前窗口命令（输入 c+空格 仅搜窗口命令）", cfg.mix_commander_without_prefix)
+            ch_mx, nv_mx = imgui.checkbox(
+                f"无前导时混搜当前窗口命令（输入 {cfg.commander_prefix}+空格 仅搜窗口命令）",
+                cfg.mix_commander_without_prefix,
+            )
             if ch_mx:
                 cfg.mix_commander_without_prefix = nv_mx
                 self.launcher.save_config()

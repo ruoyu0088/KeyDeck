@@ -47,6 +47,9 @@ class LauncherConfig:
     enabled: bool = True
     hotkey: str = "pause"
     commander_prefix: str = "c"
+    win_settings_prefix: str = "s"
+    apps_prefix: str = "p"
+    favorites_prefix: str = "f"
     mix_commander_without_prefix: bool = True
     auto_hide_on_blur: bool = True
     max_results: int = 30
@@ -101,6 +104,9 @@ def load_launcher_config(path: Path) -> LauncherConfig:
         enabled=bool(sec.get("enabled", True)),
         hotkey=str(sec.get("hotkey", "pause")).strip() or "pause",
         commander_prefix=str(sec.get("commander_prefix", "c")).strip() or "c",
+        win_settings_prefix=str(sec.get("win_settings_prefix", "s")).strip() or "s",
+        apps_prefix=str(sec.get("apps_prefix", "p")).strip() or "p",
+        favorites_prefix=str(sec.get("favorites_prefix", "f")).strip() or "f",
         mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", True)),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
@@ -119,6 +125,9 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
         f"enabled = {_toml_val(bool(cfg.enabled))}",
         f"hotkey = {_toml_val(cfg.hotkey)}",
         f"commander_prefix = {_toml_val(cfg.commander_prefix)}",
+        f"win_settings_prefix = {_toml_val(cfg.win_settings_prefix)}",
+        f"apps_prefix = {_toml_val(cfg.apps_prefix)}",
+        f"favorites_prefix = {_toml_val(cfg.favorites_prefix)}",
         f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
         f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
         f"max_results = {_toml_val(int(cfg.max_results))}",

@@ -50,13 +50,13 @@ class LauncherOverlayView:
         self._scroll_to_selected = False
 
     def _category_tabs(self) -> list[tuple[str, str]]:
-        cp = self.launcher.config.commander_prefix
+        cfg = self.launcher.config
         return [
             ("all", "全部"),
-            ("commander", f"命令 {cp}"),
-            ("win_settings", "系统设置 s"),
-            ("app", "程序 p"),
-            ("favorites", "收藏 f"),
+            ("commander", f"命令 {cfg.commander_prefix}"),
+            ("win_settings", f"系统设置 {cfg.win_settings_prefix}"),
+            ("app", f"程序 {cfg.apps_prefix}"),
+            ("favorites", f"收藏 {cfg.favorites_prefix}"),
         ]
 
     def render(self, theme: ThemePalette, fonts: FontManager) -> None:
@@ -134,7 +134,7 @@ class LauncherOverlayView:
         ):
             self._focus_frames = max(self._focus_frames, 2)
 
-        cp = self.launcher.config.commander_prefix
+        cfg = self.launcher.config
         with fonts.use_ui(input_sz):
             if self._focus_frames > 0:
                 imgui.set_keyboard_focus_here()
@@ -142,7 +142,7 @@ class LauncherOverlayView:
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
             ch, nv = imgui.input_text_with_hint(
                 "##kd_launcher_q",
-                f"搜索程序、收藏、设置、算式…  (前导: {cp} / s / p / f + 空格)",
+                f"搜索程序、收藏、设置、算式…  (前导: {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )
             if self._focus_frames > 0 and imgui.is_item_active():

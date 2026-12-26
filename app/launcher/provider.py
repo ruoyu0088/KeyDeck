@@ -248,9 +248,9 @@ class LauncherEngine:
         h = head.lower()
         prefix_map = {
             self.config.commander_prefix.lower(): "commander",
-            "s": "win_settings",
-            "p": "app",
-            "f": "favorites",
+            self.config.win_settings_prefix.lower(): "win_settings",
+            self.config.apps_prefix.lower(): "app",
+            self.config.favorites_prefix.lower(): "favorites",
         }
         cat = prefix_map.get(h)
         if cat is not None:

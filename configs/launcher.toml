@@ -4,6 +4,9 @@
 enabled = true
 hotkey = "pause"
 commander_prefix = "c"
+win_settings_prefix = "s"
+apps_prefix = "p"
+favorites_prefix = "f"
 mix_commander_without_prefix = true
 auto_hide_on_blur = true
 max_results = 30

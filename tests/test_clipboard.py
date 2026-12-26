@@ -10,12 +10,13 @@ from app.clipboard.config import (
     ClipGroup,
     ClipItem,
     ClipboardConfig,
+    ClipboardStyleConfig,
     load_clipboard_config,
     load_clips,
     save_clipboard_config,
     save_clips,
 )
-from app.clipboard.engine import ClipboardEngine
+from app.clipboard.engine import ClipboardEngine, extract_body_lines, format_relative_time
 from app.clipboard.store import ClipboardStore
 from app.clipboard.win32_clip import encode_rgba_to_png
 
@@ -36,6 +37,19 @@ class TestClipboardTomlAndStore(unittest.TestCase):
                 merge_separator=" | ",
                 font_size=16,
                 exclude_processes=["keepass.exe"],
+                style=ClipboardStyleConfig(
+                    body_max_lines=4,
+                    body_font_size=15,
+                    body_line_spacing=3,
+                    body_color="#E5E7EB",
+                    meta_font_size=11,
+                    meta_color="#94A3B8",
+                    meta_separator=" | ",
+                    meta_fields=["source", "kind", "chars", "lines"],
+                    clip_accent_bar=True,
+                    clip_tint_bg=False,
+                    clip_group_badge=True,
+                ),
             )
             save_clipboard_config(cfg, cfg_p)
             loaded = load_clipboard_config(cfg_p)
@@ -44,6 +58,13 @@ class TestClipboardTomlAndStore(unittest.TestCase):
             self.assertEqual(loaded.height_percent, 95)
             self.assertEqual(loaded.merge_separator, " | ")
             self.assertEqual(loaded.exclude_processes, ["keepass.exe"])
+            self.assertEqual(loaded.style.body_max_lines, 4)
+            self.assertEqual(loaded.style.body_font_size, 15)
+            self.assertEqual(loaded.style.body_color, "#E5E7EB")
+            self.assertEqual(loaded.style.meta_color, "#94A3B8")
+            self.assertEqual(loaded.style.meta_separator, " | ")
+            self.assertEqual(loaded.style.meta_fields, ["source", "kind", "chars", "lines"])
+            self.assertFalse(loaded.style.clip_tint_bg)
 
             clips_p = t / "clips.toml"
             grps = [ClipGroup("sql", "SQL 模板", "dev", "cyan")]
@@ -143,6 +164,23 @@ class TestClipboardEngineSearch(unittest.TestCase):
                     eng.plain_text_for_item(file_items[0]),
                     "C:\\dir\\one.txt\nC:\\dir\\two.txt",
                 )
+
+                # 5. extract_body_lines skips leading blank lines & leading whitespace
+                lines, total = extract_body_lines("\n\n   \n    first line\n        indented\n    third\n\n", max_lines=3)
+                self.assertEqual(total, 3)
+                self.assertEqual(lines, ["first line", "    indented", "third"])
+
+                # 6. format_relative_time basic formatting
+                self.assertEqual(format_relative_time(1000.0, now=1020.0), "刚刚")
+                self.assertEqual(format_relative_time(1000.0, now=1300.0), "5分钟前")
+
+                # 7. Unified ClipSearchResult metadata: group clips use group name as source_label
+                all_items = eng.search("")
+                clip_res = next(r for r in all_items if r.source == "clip" and r.clip_title == "常用邮箱")
+                self.assertEqual(clip_res.source_label, "常用文本")
+                self.assertEqual(clip_res.body_lines, ["user@example.com"])
+                hist_res = next(r for r in all_items if r.source == "history" and r.kind == "text")
+                self.assertEqual(hist_res.source_label, "chrome.exe")
             finally:
                 eng.stop()
 

@@ -43,11 +43,71 @@ class ClipSearchResult:
     pinned: bool
     score: int
     payload: Any  # ClipGroup | ClipItem | HistoryEntry
+    # Unified display metadata
+    body_lines: list[str] | None = None
+    source_label: str = ""
+    clip_title: str = ""
+    kind_label: str = ""
+    timestamp: float = 0.0
+    char_count: int = 0
+    line_count: int = 1
+    size_label: str = ""
 
 
 def _one_line_preview(text: str, max_chars: int = 120) -> str:
     s = " ".join(text.replace("\r\n", "\n").replace("\r", "\n").split())
     return (s[:max_chars] + "…") if len(s) > max_chars else s
+
+
+def extract_body_lines(text: str, max_lines: int = 8) -> tuple[list[str], int]:
+    """Extract clean display lines starting from first non-blank text (skipping leading blank lines & whitespace)."""
+    if not text:
+        return ([""], 1)
+    raw_lines = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4).split("\n")
+    # Trim leading & trailing blank/whitespace-only lines
+    start = 0
+    while start < len(raw_lines) and not raw_lines[start].strip():
+        start += 1
+    end = len(raw_lines)
+    while end > start and not raw_lines[end - 1].strip():
+        end -= 1
+    core = raw_lines[start:end]
+    if not core:
+        return ([""], 1)
+
+    total_lines = len(core)
+    sample = core[: max(1, max_lines)]
+    # Compute common leading indent on subsequent non-blank lines (line 0 always starts from text)
+    sub_indents = [len(ln) - len(ln.lstrip(" ")) for ln in sample[1:] if ln.strip()]
+    first_indent = len(sample[0]) - len(sample[0].lstrip(" "))
+    common_indent = min([first_indent, *sub_indents]) if sub_indents else first_indent
+
+    out: list[str] = []
+    for idx, ln in enumerate(sample):
+        if idx == 0:
+            out.append(ln.lstrip())
+        elif not ln.strip():
+            out.append("")
+        else:
+            out.append(ln[common_indent:].rstrip() if common_indent > 0 and len(ln) >= common_indent else ln.rstrip())
+    return (out, total_lines)
+
+
+def format_relative_time(ts: float, now: float | None = None) -> str:
+    """Format a UNIX timestamp into a concise Chinese relative or clock string."""
+    if ts <= 0:
+        return ""
+    cur = time.time() if now is None else now
+    dt = max(0.0, cur - ts)
+    if dt < 60:
+        return "刚刚"
+    if dt < 3600:
+        return f"{int(dt // 60)}分钟前"
+    lt = time.localtime(ts)
+    cn = time.localtime(cur)
+    if lt.tm_year == cn.tm_year and lt.tm_yday == cn.tm_yday:
+        return time.strftime("%H:%M", lt)
+    return time.strftime("%m-%d %H:%M", lt)
 
 
 class ClipboardEngine:
@@ -247,6 +307,8 @@ class ClipboardEngine:
                     if sc < MIN_SCORE:
                         continue
                     sc += 15 + (6 if used_ts > 0 else 0)
+                body_lines, line_cnt = extract_body_lines(clip.content, max_lines=8)
+                char_cnt = len(clip.content)
                 results.append(
                     ClipSearchResult(
                         uid=f"clip:{idx}:{clip.title}",
@@ -260,6 +322,14 @@ class ClipboardEngine:
                         pinned=True,
                         score=sc,
                         payload=clip,
+                        body_lines=body_lines,
+                        source_label=g_name,
+                        clip_title=clip.title,
+                        kind_label="文本",
+                        timestamp=used_ts,
+                        char_count=char_cnt,
+                        line_count=line_cnt,
+                        size_label=f"{char_cnt}字",
                     )
                 )
 
@@ -305,6 +375,22 @@ class ClipboardEngine:
             else:
                 badge, col = "文本", "cyan"
 
+            if entry.kind == "files":
+                body_lines = list(entry.files[:8]) if entry.files else [entry.text]
+                line_cnt = max(1, len(entry.files))
+                char_cnt = sum(len(f) for f in entry.files)
+                size_lbl = f"{len(entry.files)}个文件"
+            elif entry.kind == "image":
+                dim_txt = f"图片 {entry.image_w}×{entry.image_h}" if entry.image_w > 0 else "图片"
+                body_lines = [dim_txt]
+                line_cnt = 1
+                char_cnt = 0
+                size_lbl = f"{entry.image_w}×{entry.image_h}" if entry.image_w > 0 else ""
+            else:
+                body_lines, line_cnt = extract_body_lines(entry.text, max_lines=8)
+                char_cnt = len(entry.text)
+                size_lbl = f"{char_cnt}字"
+
             lines = [ln.strip() for ln in entry.text.splitlines() if ln.strip()]
             first_line = _one_line_preview(lines[0] if lines else entry.text, 64)
             second_line = _one_line_preview(" ".join(lines[1:]), 110) if len(lines) > 1 else (entry.source_app or badge)
@@ -321,6 +407,14 @@ class ClipboardEngine:
                     pinned=entry.pinned,
                     score=sc,
                     payload=entry,
+                    body_lines=body_lines,
+                    source_label=entry.source_app or "",
+                    clip_title="",
+                    kind_label=badge,
+                    timestamp=entry.updated_at,
+                    char_count=char_cnt,
+                    line_count=line_cnt,
+                    size_label=size_lbl,
                 )
             )
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -15,15 +16,27 @@ from imgui_kit import (
     ThemePalette,
     accent_button,
     copy_text,
+    current_fonts,
     danger_button,
     int_stepper,
     teal_button,
 )
 
-from ..clipboard.config import ClipGroup, ClipItem
-from ..clipboard.engine import ClipboardEngine, _one_line_preview
+from ..clipboard.config import (
+    ClipGroup,
+    ClipItem,
+    ClipboardStyleConfig,
+    META_FIELD_OPTIONS,
+)
+from ..clipboard.engine import (
+    ClipSearchResult,
+    ClipboardEngine,
+    _one_line_preview,
+    extract_body_lines,
+)
 from ..clipboard.store import HistoryEntry
 from ..core.main_kb_enhancer import parse_trigger
+from .clipboard_view import draw_clip_card, resolve_style_color
 from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
 
 
@@ -45,6 +58,7 @@ class ClipboardSettingsTab:
 
         self._hk_buf: str = clipboard.config.hotkey
         self._sep_buf: str = clipboard.config.merge_separator.replace("\n", "\\n")
+        self._meta_sep_buf: str = clipboard.config.style.meta_separator
         self._excl_buf: str = ""
         self._sel_group_id: str = "all"
         self._sel_clip: ClipItem | None = None
@@ -121,6 +135,7 @@ class ClipboardSettingsTab:
             [
                 TabItem("clips", "常用分组与片段 (clips.toml)", self._render_clips_pane),
                 TabItem("history", "历史记录 (SQLite)", self._render_history_pane),
+                TabItem("style", "显示样式", self._render_style_pane),
                 TabItem("privacy", "隐私排除进程", self._render_privacy_pane),
             ],
             active_key="clips",
@@ -357,7 +372,296 @@ class ClipboardSettingsTab:
         imgui.separator()
         self.hist_table.render(entries, height=0.0)
 
-    # ---------------- Sub-tab 3: Privacy Exclusions ----------------
+    # ---------------- Sub-tab 3: Display Style & Live Preview ----------------
+    @staticmethod
+    def _vec3_to_hex(rgb: list[float]) -> str:
+        r = max(0, min(255, int(round(rgb[0] * 255.0))))
+        g = max(0, min(255, int(round(rgb[1] * 255.0))))
+        b = max(0, min(255, int(round(rgb[2] * 255.0))))
+        return f"#{r:02X}{g:02X}{b:02X}"
+
+    def _render_style_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        st = self.clipboard.config.style
+        avail = imgui.get_content_region_avail()
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(360.0, min(520.0, avail.x * 0.50))
+        right_w = max(300.0, avail.x - left_w - gap)
+        h = max(240.0, avail.y)
+        changed = False
+
+        # Left: Style Controls
+        imgui.begin_child("##ClipStyleControls", ImVec2(left_w, h), imgui.ChildFlags_.borders)
+        try:
+            imgui.text_colored(theme.accent, "正文样式")
+            imgui.separator()
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("正文最多行数:")
+            imgui.same_line(130.0)
+            ch, nv = int_stepper("##st_lines", st.body_max_lines, step=1, min_val=1, max_val=8, width=120.0)
+            if ch:
+                st.body_max_lines = nv
+                changed = True
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("正文字号 (0=自动):")
+            imgui.same_line(130.0)
+            ch, nv = int_stepper("##st_bfsz", st.body_font_size, step=1, min_val=0, max_val=28, width=120.0)
+            if ch:
+                st.body_font_size = nv
+                changed = True
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("正文行距 (px):")
+            imgui.same_line(130.0)
+            ch, nv = int_stepper("##st_bgap", st.body_line_spacing, step=1, min_val=0, max_val=12, width=120.0)
+            if ch:
+                st.body_line_spacing = nv
+                changed = True
+
+            b_auto = not bool(st.body_color)
+            ch_ba, nv_ba = imgui.checkbox("正文颜色跟随主题##st_bc_auto", b_auto)
+            if ch_ba:
+                if nv_ba:
+                    st.body_color = ""
+                else:
+                    c = theme.text
+                    st.body_color = self._vec3_to_hex([c.x, c.y, c.z])
+                changed = True
+            if not b_auto:
+                imgui.same_line(0.0, 10.0)
+                bv = resolve_style_color(st.body_color, theme.text)
+                imgui.set_next_item_width(170.0)
+                ch_bc, nrgb = imgui.color_edit3("##st_bc_pick", [bv.x, bv.y, bv.z], imgui.ColorEditFlags_.no_inputs)
+                if ch_bc:
+                    st.body_color = self._vec3_to_hex(nrgb)
+                    changed = True
+                imgui.same_line()
+                imgui.text_colored(theme.text_muted, st.body_color)
+
+            imgui.spacing()
+            imgui.text_colored(theme.accent, "底部详细信息样式")
+            imgui.separator()
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("底栏字号 (0=自动):")
+            imgui.same_line(130.0)
+            ch, nv = int_stepper("##st_mfsz", st.meta_font_size, step=1, min_val=0, max_val=24, width=120.0)
+            if ch:
+                st.meta_font_size = nv
+                changed = True
+
+            imgui.align_text_to_frame_padding()
+            imgui.text("字段分隔符:")
+            imgui.same_line(130.0)
+            imgui.set_next_item_width(90.0)
+            ch_ms, nms = imgui.input_text("##st_msep", self._meta_sep_buf)
+            if ch_ms:
+                self._meta_sep_buf = nms
+                st.meta_separator = nms
+                changed = True
+
+            m_auto = not bool(st.meta_color)
+            ch_ma, nv_ma = imgui.checkbox("底栏颜色跟随主题##st_mc_auto", m_auto)
+            if ch_ma:
+                if nv_ma:
+                    st.meta_color = ""
+                else:
+                    c = theme.text_muted
+                    st.meta_color = self._vec3_to_hex([c.x, c.y, c.z])
+                changed = True
+            if not m_auto:
+                imgui.same_line(0.0, 10.0)
+                mv = resolve_style_color(st.meta_color, theme.text_muted)
+                ch_mc, nrgb = imgui.color_edit3("##st_mc_pick", [mv.x, mv.y, mv.z], imgui.ColorEditFlags_.no_inputs)
+                if ch_mc:
+                    st.meta_color = self._vec3_to_hex(nrgb)
+                    changed = True
+                imgui.same_line()
+                imgui.text_colored(theme.text_muted, st.meta_color)
+
+            imgui.spacing()
+            imgui.text_colored(theme.accent, "底栏显示字段与顺序")
+            imgui.separator()
+            lbl_map = dict(META_FIELD_OPTIONS)
+            # Active fields in configured order (with Up/Down reorder buttons)
+            for idx, fkey in enumerate(list(st.meta_fields)):
+                ch_f, nv_f = imgui.checkbox(f"{lbl_map.get(fkey, fkey)}##mf_on_{fkey}", True)
+                if ch_f and not nv_f:
+                    st.meta_fields.remove(fkey)
+                    changed = True
+                imgui.same_line(180.0)
+                if idx > 0:
+                    if imgui.small_button(f"↑##mf_up_{fkey}"):
+                        st.meta_fields[idx - 1], st.meta_fields[idx] = st.meta_fields[idx], st.meta_fields[idx - 1]
+                        changed = True
+                else:
+                    imgui.dummy(ImVec2(22.0, 0.0))
+                imgui.same_line(0.0, 4.0)
+                if idx < len(st.meta_fields) - 1:
+                    if imgui.small_button(f"↓##mf_dn_{fkey}"):
+                        st.meta_fields[idx + 1], st.meta_fields[idx] = st.meta_fields[idx], st.meta_fields[idx + 1]
+                        changed = True
+            # Disabled fields below
+            for fkey, flbl in META_FIELD_OPTIONS:
+                if fkey not in st.meta_fields:
+                    ch_f, nv_f = imgui.checkbox(f"{flbl}##mf_off_{fkey}", False)
+                    if ch_f and nv_f:
+                        st.meta_fields.append(fkey)
+                        changed = True
+
+            imgui.spacing()
+            imgui.text_colored(theme.accent, "分组项目视觉区分")
+            imgui.separator()
+            ch_b, nv_b = imgui.checkbox("分组左侧彩色竖条", st.clip_accent_bar)
+            if ch_b:
+                st.clip_accent_bar = nv_b
+                changed = True
+            ch_t, nv_t = imgui.checkbox("分组卡片微底色与边框", st.clip_tint_bg)
+            if ch_t:
+                st.clip_tint_bg = nv_t
+                changed = True
+            ch_g, nv_g = imgui.checkbox("底栏 [分组名] 彩色胶囊", st.clip_group_badge)
+            if ch_g:
+                st.clip_group_badge = nv_g
+                changed = True
+
+            imgui.spacing()
+            if imgui.button("恢复默认样式##st_reset"):
+                self.clipboard.config.style = ClipboardStyleConfig()
+                self._meta_sep_buf = self.clipboard.config.style.meta_separator
+                changed = True
+                self.toast("已恢复剪贴板默认显示样式", "info")
+
+            if changed:
+                self.clipboard.save_config()
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        # Right: Live Preview Cards
+        imgui.begin_child("##ClipStylePreview", ImVec2(right_w, h), imgui.ChildFlags_.borders)
+        try:
+            imgui.text_colored(theme.accent, "实时预览（高度随行数自适应）")
+            imgui.text_colored(theme.text_muted, "下方直接按当前设置渲染分组片段与历史记录卡片：")
+            imgui.separator()
+
+            fonts = current_fonts()
+            if fonts is not None:
+                now_ts = time.time()
+                cfg_sz = int(getattr(self.clipboard.config, "font_size", 0) or 0)
+                base_sz = float(cfg_sz) if cfg_sz >= 12 else float(fonts.ui_size)
+
+                sample_code = "\n\n    def greet(name: str) -> str:\n        msg = f'Hello, {name}!'\n        print(msg)\n        return msg"
+                code_lines, code_lcnt = extract_body_lines(sample_code, max_lines=8)
+                samples = [
+                    ClipSearchResult(
+                        uid="prev:clip1",
+                        source="clip",
+                        kind="text",
+                        title="常用邮箱",
+                        preview="user@example.com",
+                        full_text="user@example.com",
+                        badge="常用文本",
+                        color_key="accent",
+                        pinned=True,
+                        score=100,
+                        payload=None,
+                        body_lines=["user@example.com"],
+                        source_label="常用文本",
+                        clip_title="常用邮箱",
+                        kind_label="文本",
+                        timestamp=0.0,
+                        char_count=16,
+                        line_count=1,
+                        size_label="16字",
+                    ),
+                    ClipSearchResult(
+                        uid="prev:clip2",
+                        source="clip",
+                        kind="text",
+                        title="Git 快捷提交",
+                        preview="git add -A",
+                        full_text="git add -A\ngit commit -m 'update'\ngit push",
+                        badge="代码片段",
+                        color_key="cyan",
+                        pinned=True,
+                        score=95,
+                        payload=None,
+                        body_lines=["git add -A", "git commit -m 'update'", "git push"],
+                        source_label="代码片段",
+                        clip_title="Git 快捷提交",
+                        kind_label="文本",
+                        timestamp=now_ts - 180,
+                        char_count=42,
+                        line_count=3,
+                        size_label="42字",
+                    ),
+                    ClipSearchResult(
+                        uid="prev:hist1",
+                        source="history",
+                        kind="text",
+                        title="def greet(name: str) -> str:",
+                        preview="...",
+                        full_text=sample_code,
+                        badge="文本",
+                        color_key="cyan",
+                        pinned=False,
+                        score=80,
+                        payload=None,
+                        body_lines=code_lines,
+                        source_label="code.exe",
+                        clip_title="",
+                        kind_label="文本",
+                        timestamp=now_ts - 125,
+                        char_count=len(sample_code),
+                        line_count=code_lcnt,
+                        size_label=f"{len(sample_code)}字",
+                    ),
+                    ClipSearchResult(
+                        uid="prev:hist2",
+                        source="history",
+                        kind="text",
+                        title="这是一条置顶的普通剪贴板历史记录示例",
+                        preview="notepad.exe",
+                        full_text="这是一条置顶的普通剪贴板历史记录示例",
+                        badge="文本",
+                        color_key="cyan",
+                        pinned=True,
+                        score=90,
+                        payload=None,
+                        body_lines=["这是一条置顶的普通剪贴板历史记录示例"],
+                        source_label="notepad.exe",
+                        clip_title="",
+                        kind_label="文本",
+                        timestamp=now_ts - 20,
+                        char_count=18,
+                        line_count=1,
+                        size_label="18字",
+                    ),
+                ]
+                imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(0.0, 4.0))
+                try:
+                    for i, s_item in enumerate(samples):
+                        draw_clip_card(
+                            s_item,
+                            widget_id=f"##st_prev_{i}",
+                            theme=theme,
+                            fonts=fonts,
+                            style=st,
+                            base_font_size=base_sz,
+                            selected=(i == 2),
+                            interactive=False,
+                        )
+                finally:
+                    imgui.pop_style_var()
+        finally:
+            imgui.end_child()
+
+    # ---------------- Sub-tab 4: Privacy Exclusions ----------------
     def _render_privacy_pane(self) -> None:
         theme = self._theme
         assert theme is not None

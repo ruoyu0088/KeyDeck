@@ -6,15 +6,299 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from imgui_bundle import ImVec2, imgui
-from imgui_kit import FontManager, GLTexture, ThemePalette, accent_button, copy_text, trim_label, u32, with_alpha
+from imgui_bundle import ImVec2, ImVec4, imgui
+from imgui_kit import (
+    FontManager,
+    GLTexture,
+    ThemePalette,
+    accent_button,
+    copy_text,
+    hex_to_vec4,
+    trim_label,
+    u32,
+    with_alpha,
+)
 
-from ..clipboard.config import ClipGroup
-from ..clipboard.engine import ClipSearchResult, ClipboardEngine
+from ..clipboard.config import ClipGroup, ClipboardStyleConfig
+from ..clipboard.engine import ClipSearchResult, ClipboardEngine, format_relative_time
 from ..clipboard.store import HistoryEntry
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
 _CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
+
+
+def resolve_style_color(hex_str: str, fallback: ImVec4) -> ImVec4:
+    """Parse '#RRGGBB' (or '#RRGGBBAA') into ImVec4, falling back to theme color if empty/invalid."""
+    s = (hex_str or "").strip()
+    if not s:
+        return fallback
+    try:
+        if not s.startswith("#"):
+            s = "#" + s
+        if len(s) in (7, 9):
+            return hex_to_vec4(s)
+    except Exception:
+        pass
+    return fallback
+
+
+def draw_clip_card(
+    item: ClipSearchResult,
+    *,
+    widget_id: str,
+    theme: ThemePalette,
+    fonts: FontManager,
+    style: ClipboardStyleConfig,
+    base_font_size: float,
+    selected: bool = False,
+    multi_pos: int = -1,
+    thumb_tex_id: int = 0,
+    scroll_to_me: bool = False,
+    interactive: bool = True,
+) -> tuple[bool, bool, ImVec2, ImVec2]:
+    """Render a single unified adaptive-height clipboard card (used by both overlay & style preview).
+
+    Returns ``(clicked, hovered, p0, p1)``.
+    """
+    dl = imgui.get_window_draw_list()
+    p0 = imgui.get_cursor_screen_pos()
+    row_w = max(120.0, imgui.get_content_region_avail().x)
+
+    body_sz = float(style.body_font_size) if style.body_font_size >= 10 else max(12.0, base_font_size - 0.5)
+    meta_sz = float(style.meta_font_size) if style.meta_font_size >= 9 else max(10.0, body_sz - 3.0)
+    line_gap = float(max(0, style.body_line_spacing))
+
+    # Group directory entry (when browsing ";" or "分组 ;")
+    if item.source == "group_dir":
+        row_h = max(48.0, body_sz * 2.95)
+        p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+        if selected:
+            dl.add_rect_filled(p0, p1, u32(with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)), 6.0)
+            dl.add_rect_filled(ImVec2(p0.x, p0.y + 5.0), ImVec2(p0.x + 3.0, p1.y - 5.0), u32(theme.accent), 2.0)
+            if scroll_to_me:
+                imgui.set_scroll_here_y(0.5)
+        if interactive:
+            imgui.invisible_button(widget_id, ImVec2(row_w, row_h))
+            clicked = imgui.is_item_clicked(imgui.MouseButton_.left)
+            hovered = imgui.is_item_hovered()
+        else:
+            imgui.dummy(ImVec2(row_w, row_h))
+            clicked, hovered = False, False
+        if hovered and not selected:
+            dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 6.0)
+
+        icon_sz = min(30.0, max(22.0, body_sz * 1.7))
+        ix = p0.x + 10.0
+        iy = p0.y + (row_h - icon_sz) * 0.5
+        icon_key = getattr(item.payload, "icon", "folder") or "folder"
+        draw_launcher_icon(dl, ix, iy, icon_sz, icon_key, item.color_key, theme)
+
+        col_vec = resolve_icon_color(theme, item.color_key)
+        with fonts.use_ui(meta_sz):
+            blbl = item.badge
+            bsz = imgui.calc_text_size(blbl)
+            bw, bh = bsz.x + 10.0, bsz.y + 4.0
+            bx1 = p1.x - 8.0
+            bx0 = bx1 - bw
+            by0 = p0.y + (row_h - bh) * 0.5
+            dl.add_rect_filled(ImVec2(bx0, by0), ImVec2(bx1, by0 + bh), u32(with_alpha(col_vec, 0.16)), 4.0)
+            dl.add_text(ImVec2(bx0 + 5.0, by0 + 2.0), u32(col_vec), blbl)
+
+        tx = ix + icon_sz + 10.0
+        max_tw = max(60.0, bx0 - tx - 8.0)
+        with fonts.use_ui(body_sz):
+            dl.add_text(ImVec2(tx, p0.y + row_h * 0.14), u32(theme.text), trim_label(item.title, max_tw))
+        with fonts.use_ui(meta_sz):
+            dl.add_text(ImVec2(tx, p0.y + row_h * 0.56), u32(theme.text_muted), trim_label(item.preview, max_tw))
+        return clicked, hovered, p0, p1
+
+    # ---- Unified Content Card (History & Group Clips) ----
+    is_clip = item.source == "clip"
+    is_image = item.kind == "image" and item.source == "history"
+    max_lines = max(1, min(8, int(style.body_max_lines)))
+    src_lines = item.body_lines if item.body_lines else [item.title or ""]
+    vis_lines = src_lines[:max_lines] or [""]
+
+    with fonts.use_ui(body_sz):
+        body_lh = imgui.get_text_line_height()
+    with fonts.use_ui(meta_sz):
+        meta_lh = imgui.get_text_line_height()
+
+    pad_top = 7.0
+    pad_bot = 7.0
+    body_meta_gap = 5.0
+    body_h = len(vis_lines) * body_lh + max(0, len(vis_lines) - 1) * line_gap
+    has_meta = bool(style.meta_fields) or (item.source == "history" and item.pinned)
+    meta_block_h = (body_meta_gap + meta_lh + 2.0) if has_meta else 0.0
+    thumb_sz = 38.0 if is_image else 0.0
+    min_h = max(34.0, (thumb_sz + 12.0) if is_image else 0.0)
+    row_h = max(min_h, pad_top + body_h + meta_block_h + pad_bot)
+    p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+
+    grp_col = resolve_icon_color(theme, item.color_key)
+    body_col = resolve_style_color(style.body_color, theme.text)
+    meta_col = resolve_style_color(style.meta_color, theme.text_muted)
+
+    # 1. Background & visual distinction between Group Clips vs History
+    if multi_pos >= 0:
+        bg = with_alpha(theme.amber, 0.22 if theme.is_dark else 0.14)
+        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+        dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(theme.amber), 2.0)
+    elif selected:
+        bg = with_alpha(theme.accent, 0.22 if theme.is_dark else 0.14)
+        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.55)), 6.0, 0, 1.0)
+        bar_col = grp_col if (is_clip and style.clip_accent_bar) else theme.accent
+        dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(bar_col), 2.0)
+        if scroll_to_me:
+            imgui.set_scroll_here_y(0.5)
+    elif is_clip:
+        if style.clip_tint_bg:
+            bg = with_alpha(grp_col, 0.09 if theme.is_dark else 0.07)
+            dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+            dl.add_rect(p0, p1, u32(with_alpha(grp_col, 0.22 if theme.is_dark else 0.18)), 6.0, 0, 1.0)
+        if style.clip_accent_bar:
+            dl.add_rect_filled(
+                ImVec2(p0.x, p0.y + 4.0),
+                ImVec2(p0.x + 3.0, p1.y - 4.0),
+                u32(with_alpha(grp_col, 0.80)),
+                2.0,
+            )
+    else:
+        # Clean history row: subtle bottom divider
+        dl.add_line(
+            ImVec2(p0.x + 8.0, p1.y),
+            ImVec2(p1.x - 8.0, p1.y),
+            u32(with_alpha(theme.border, 0.35)),
+            1.0,
+        )
+
+    if interactive:
+        imgui.invisible_button(widget_id, ImVec2(row_w, row_h))
+        clicked = imgui.is_item_clicked(imgui.MouseButton_.left)
+        hovered = imgui.is_item_hovered()
+    else:
+        imgui.dummy(ImVec2(row_w, row_h))
+        clicked, hovered = False, False
+
+    if hovered and not selected and multi_pos < 0:
+        dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 6.0)
+
+    # 2. Optional left slot (multi-select badge or image thumbnail)
+    tx = p0.x + (12.0 if (is_clip and style.clip_accent_bar) else 10.0)
+    if multi_pos >= 0:
+        bsz_w = 24.0
+        bx = p0.x + 9.0
+        by = p0.y + (row_h - bsz_w) * 0.5
+        dl.add_rect_filled(
+            ImVec2(bx, by),
+            ImVec2(bx + bsz_w, by + bsz_w),
+            u32(with_alpha(theme.amber, 0.26)),
+            5.0,
+        )
+        num_s = _CIRCLED_NUMS[multi_pos] if 0 <= multi_pos < len(_CIRCLED_NUMS) else f"[{multi_pos + 1}]"
+        with fonts.use_ui(max(11.0, body_sz - 1.0)):
+            nsz = imgui.calc_text_size(num_s)
+            dl.add_text(
+                ImVec2(bx + (bsz_w - nsz.x) * 0.5, by + (bsz_w - nsz.y) * 0.5),
+                u32(theme.amber),
+                num_s,
+            )
+        tx = bx + bsz_w + 8.0
+    elif is_image:
+        ix = p0.x + 10.0
+        iy = p0.y + (row_h - thumb_sz) * 0.5
+        if thumb_tex_id > 0:
+            dl.add_image(
+                imgui.ImTextureRef(thumb_tex_id),
+                ImVec2(ix, iy),
+                ImVec2(ix + thumb_sz, iy + thumb_sz),
+            )
+        else:
+            draw_launcher_icon(dl, ix, iy, thumb_sz, "device", "teal", theme)
+        tx = ix + thumb_sz + 10.0
+
+    max_tw = max(60.0, p1.x - tx - 10.0)
+
+    # 3. Body lines (starting directly from line 1, preserving real line breaks)
+    cy = p0.y + pad_top
+    with fonts.use_ui(body_sz):
+        for ln in vis_lines:
+            if ln:
+                dl.add_text(ImVec2(tx, cy), u32(body_col), trim_label(ln, max_tw))
+            cy += body_lh + line_gap
+
+    # 4. Bottom customizable meta line
+    if has_meta:
+        my = p0.y + pad_top + body_h + body_meta_gap
+        cx = tx
+        max_x = p1.x - 10.0
+        sep = style.meta_separator
+        first_seg = True
+
+        with fonts.use_ui(meta_sz):
+            if item.source == "history" and item.pinned:
+                star_txt = "★ "
+                dl.add_text(ImVec2(cx, my), u32(theme.amber), star_txt)
+                cx += imgui.calc_text_size(star_txt).x
+
+            for fkey in style.meta_fields:
+                if cx >= max_x - 12.0:
+                    break
+                val = ""
+                as_group_pill = False
+                if fkey == "source":
+                    val = item.source_label
+                    as_group_pill = is_clip and bool(val) and style.clip_group_badge
+                elif fkey == "title":
+                    val = item.clip_title if is_clip else ""
+                elif fkey == "kind":
+                    val = item.kind_label
+                elif fkey == "time":
+                    val = format_relative_time(item.timestamp)
+                elif fkey == "chars":
+                    val = item.size_label
+                elif fkey == "lines":
+                    val = f"{item.line_count}行" if item.line_count > 1 else ""
+
+                if not val:
+                    continue
+
+                if not first_seg and sep:
+                    sep_w = imgui.calc_text_size(sep).x
+                    if cx + sep_w >= max_x:
+                        break
+                    dl.add_text(ImVec2(cx, my), u32(meta_col), sep)
+                    cx += sep_w
+
+                if as_group_pill:
+                    rem_w = max_x - cx - 10.0
+                    if rem_w < 16.0:
+                        break
+                    lbl = trim_label(val, rem_w)
+                    lsz = imgui.calc_text_size(lbl)
+                    pw = lsz.x + 8.0
+                    ph = lsz.y + 2.0
+                    dl.add_rect_filled(
+                        ImVec2(cx, my - 1.0),
+                        ImVec2(cx + pw, my - 1.0 + ph),
+                        u32(with_alpha(grp_col, 0.20 if theme.is_dark else 0.14)),
+                        3.5,
+                    )
+                    dl.add_text(ImVec2(cx + 4.0, my), u32(grp_col), lbl)
+                    cx += pw
+                else:
+                    rem_w = max_x - cx
+                    if rem_w < 12.0:
+                        break
+                    lbl = trim_label(val, rem_w)
+                    seg_col = theme.text if (fkey == "title" and is_clip) else meta_col
+                    dl.add_text(ImVec2(cx, my), u32(seg_col), lbl)
+                    cx += imgui.calc_text_size(lbl).x
+
+                first_seg = False
+
+    return clicked, hovered, p0, p1
 
 
 class ClipboardOverlayView:
@@ -385,142 +669,88 @@ class ClipboardOverlayView:
                 with fonts.use_ui(title_sz):
                     imgui.text_colored(theme.text_muted, "  暂无匹配内容。")
             else:
-                dl = imgui.get_window_draw_list()
-                row_h = max(48.0, base_sz * 3.0)
-                for idx, item in enumerate(items):
-                    sel = idx == self.selected_idx
-                    ms_pos = self.multi_selected.index(item.uid) if item.uid in self.multi_selected else -1
-                    p0 = imgui.get_cursor_screen_pos()
-                    row_w = imgui.get_content_region_avail().x
-                    p1 = ImVec2(p0.x + row_w, p0.y + row_h)
-
-                    if ms_pos >= 0:
-                        bg = with_alpha(theme.amber, 0.20 if theme.is_dark else 0.14)
-                        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-                        dl.add_rect_filled(ImVec2(p0.x, p0.y + 5.0), ImVec2(p0.x + 3.0, p1.y - 5.0), u32(theme.amber), 2.0)
-                    elif sel:
-                        bg = with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)
-                        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-                        dl.add_rect_filled(ImVec2(p0.x, p0.y + 5.0), ImVec2(p0.x + 3.0, p1.y - 5.0), u32(theme.accent), 2.0)
-                        if self._scroll_to_selected:
-                            imgui.set_scroll_here_y(0.5)
+                card_style = self.clipboard.config.style
+                imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(0.0, 3.0))
+                try:
+                    for idx, item in enumerate(items):
+                        sel = idx == self.selected_idx
+                        ms_pos = self.multi_selected.index(item.uid) if item.uid in self.multi_selected else -1
+                        thumb_id = (
+                            self._get_thumb_tex(item.payload.image_path)
+                            if (item.kind == "image" and item.source == "history")
+                            else 0
+                        )
+                        do_scroll = sel and self._scroll_to_selected
+                        clicked, hovered, _, _ = draw_clip_card(
+                            item,
+                            widget_id=f"##c_item_{idx}",
+                            theme=theme,
+                            fonts=fonts,
+                            style=card_style,
+                            base_font_size=base_sz,
+                            selected=sel,
+                            multi_pos=ms_pos,
+                            thumb_tex_id=thumb_id,
+                            scroll_to_me=do_scroll,
+                            interactive=True,
+                        )
+                        if do_scroll:
                             self._scroll_to_selected = False
 
-                    imgui.invisible_button(f"##c_item_{idx}", ImVec2(row_w, row_h))
-                    if imgui.is_item_clicked(imgui.MouseButton_.left):
-                        if io.key_ctrl and item.source != "group_dir":
-                            self._toggle_multi(item.uid)
-                            self._last_click_idx = idx
-                        elif io.key_shift and self._last_click_idx >= 0 and item.source != "group_dir":
-                            lo, hi = sorted((self._last_click_idx, idx))
-                            for j in range(lo, hi + 1):
-                                if items[j].source != "group_dir" and items[j].uid not in self.multi_selected:
-                                    self.multi_selected.append(items[j].uid)
-                        else:
-                            self.selected_idx = idx
-                            self._last_click_idx = idx
-                            self._activate_selected(items, plain_only=False)
-                            break
-
-                    # Right-click context menu
-                    if imgui.begin_popup_context_item(f"##c_ctx_{idx}"):
-                        self.selected_idx = idx
-                        if item.source == "group_dir":
-                            if imgui.menu_item_simple("进入分组"):
-                                self.active_group_id = item.payload.id
-                                self.selected_idx = 0
-                                self._clear_query_and_refocus()
-                        else:
-                            if imgui.menu_item_simple("粘贴", "Enter"):
-                                self._paste_single(item, plain_only=False)
-                            if imgui.menu_item_simple("纯文本粘贴", "Shift+Enter"):
-                                self._paste_single(item, plain_only=True)
-                            ms_lbl = "取消多选" if ms_pos >= 0 else "加入多选合并"
-                            if imgui.menu_item_simple(ms_lbl, "Space"):
+                        if clicked:
+                            if io.key_ctrl and item.source != "group_dir":
                                 self._toggle_multi(item.uid)
-                            if item.source == "history":
-                                ent: HistoryEntry = item.payload
-                                imgui.separator()
-                                if ent.kind in ("text", "rich") and imgui.begin_menu("收藏到分组"):
-                                    for g in self.clipboard.groups:
-                                        if imgui.menu_item_simple(g.name):
-                                            self.clipboard.save_history_to_group(ent, g.id)
-                                            self.toast(f"已收藏到分组「{g.name}」", "ok")
-                                    imgui.end_menu()
-                                pin_lbl = "取消置顶" if ent.pinned else "置顶历史"
-                                if imgui.menu_item_simple(pin_lbl):
-                                    self.clipboard.store.toggle_pin(ent.id)
-                                if imgui.menu_item_simple("删除此记录"):
-                                    self.clipboard.store.delete(ent.id)
-                                    if item.uid in self.multi_selected:
-                                        self.multi_selected.remove(item.uid)
-                        imgui.end_popup()
+                                self._last_click_idx = idx
+                            elif io.key_shift and self._last_click_idx >= 0 and item.source != "group_dir":
+                                lo, hi = sorted((self._last_click_idx, idx))
+                                for j in range(lo, hi + 1):
+                                    if items[j].source != "group_dir" and items[j].uid not in self.multi_selected:
+                                        self.multi_selected.append(items[j].uid)
+                            else:
+                                self.selected_idx = idx
+                                self._last_click_idx = idx
+                                self._activate_selected(items, plain_only=False)
+                                break
 
-                    if imgui.is_item_hovered():
-                        if not sel and ms_pos < 0:
-                            dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 6.0)
-                        if item.source != "group_dir" and len(item.full_text) > 40:
+                        # Right-click context menu
+                        if imgui.begin_popup_context_item(f"##c_ctx_{idx}"):
+                            self.selected_idx = idx
+                            if item.source == "group_dir":
+                                if imgui.menu_item_simple("进入分组"):
+                                    self.active_group_id = item.payload.id
+                                    self.selected_idx = 0
+                                    self._clear_query_and_refocus()
+                            else:
+                                if imgui.menu_item_simple("粘贴", "Enter"):
+                                    self._paste_single(item, plain_only=False)
+                                if imgui.menu_item_simple("纯文本粘贴", "Shift+Enter"):
+                                    self._paste_single(item, plain_only=True)
+                                ms_lbl = "取消多选" if ms_pos >= 0 else "加入多选合并"
+                                if imgui.menu_item_simple(ms_lbl, "Space"):
+                                    self._toggle_multi(item.uid)
+                                if item.source == "history":
+                                    ent: HistoryEntry = item.payload
+                                    imgui.separator()
+                                    if ent.kind in ("text", "rich") and imgui.begin_menu("收藏到分组"):
+                                        for g in self.clipboard.groups:
+                                            if imgui.menu_item_simple(g.name):
+                                                self.clipboard.save_history_to_group(ent, g.id)
+                                                self.toast(f"已收藏到分组「{g.name}」", "ok")
+                                        imgui.end_menu()
+                                    pin_lbl = "取消置顶" if ent.pinned else "置顶历史"
+                                    if imgui.menu_item_simple(pin_lbl):
+                                        self.clipboard.store.toggle_pin(ent.id)
+                                    if imgui.menu_item_simple("删除此记录"):
+                                        self.clipboard.store.delete(ent.id)
+                                        if item.uid in self.multi_selected:
+                                            self.multi_selected.remove(item.uid)
+                            imgui.end_popup()
+
+                        if hovered and item.source != "group_dir" and len(item.full_text) > 40:
                             tip = item.full_text[:600] + ("…" if len(item.full_text) > 600 else "")
                             imgui.set_tooltip(tip)
-
-                    # Left icon / thumbnail / multi-select order number
-                    icon_sz = min(32.0, max(24.0, base_sz * 1.7))
-                    ix = p0.x + 10.0
-                    iy = p0.y + (row_h - icon_sz) * 0.5
-                    if ms_pos >= 0:
-                        dl.add_rect_filled(
-                            ImVec2(ix, iy), ImVec2(ix + icon_sz, iy + icon_sz),
-                            u32(with_alpha(theme.amber, 0.25)), 6.0,
-                        )
-                        num_s = self._badge_num(ms_pos)
-                        nsz = imgui.calc_text_size(num_s)
-                        dl.add_text(
-                            ImVec2(ix + (icon_sz - nsz.x) * 0.5, iy + (icon_sz - nsz.y) * 0.5),
-                            u32(theme.amber),
-                            num_s,
-                        )
-                    elif item.kind == "image" and item.source == "history":
-                        tex_id = self._get_thumb_tex(item.payload.image_path)
-                        if tex_id > 0:
-                            dl.add_image(imgui.ImTextureRef(tex_id), ImVec2(ix, iy), ImVec2(ix + icon_sz, iy + icon_sz))
-                        else:
-                            draw_launcher_icon(dl, ix, iy, icon_sz, "device", "teal", theme)
-                    else:
-                        icon_key = {
-                            "group": "folder",
-                            "files": "folder",
-                            "rich": "config",
-                            "text": "tools" if item.source == "clip" else "app",
-                        }.get(item.kind, "tools")
-                        if item.source == "group_dir":
-                            icon_key = item.payload.icon or "folder"
-                        elif item.source == "clip":
-                            grp = self.clipboard.group_map().get(item.payload.group)
-                            icon_key = grp.icon if grp else "tools"
-                        draw_launcher_icon(dl, ix, iy, icon_sz, icon_key, item.color_key, theme)
-
-                    # Right badge
-                    col_vec = resolve_icon_color(theme, item.color_key)
-                    with fonts.use_ui(pill_sz):
-                        blbl = item.badge
-                        bsz = imgui.calc_text_size(blbl)
-                        bw = bsz.x + 10.0
-                        bh = bsz.y + 4.0
-                        bx1 = p1.x - 8.0
-                        bx0 = bx1 - bw
-                        by0 = p0.y + (row_h - bh) * 0.5
-                        dl.add_rect_filled(ImVec2(bx0, by0), ImVec2(bx1, by0 + bh), u32(with_alpha(col_vec, 0.16)), 4.0)
-                        dl.add_text(ImVec2(bx0 + 5.0, by0 + 2.0), u32(col_vec), blbl)
-
-                    # Title + Content Preview
-                    tx = ix + icon_sz + 10.0
-                    max_tw = max(60.0, bx0 - tx - 8.0)
-                    with fonts.use_ui(title_sz):
-                        t_disp = trim_label(item.title, max_tw)
-                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), t_disp)
-                    with fonts.use_ui(sub_sz):
-                        s_disp = trim_label(item.preview, max_tw)
-                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.55), u32(theme.text_muted), s_disp)
+                finally:
+                    imgui.pop_style_var()
         finally:
             imgui.end_child()
 

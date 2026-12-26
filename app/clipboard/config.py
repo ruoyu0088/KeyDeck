@@ -8,6 +8,32 @@ from pathlib import Path
 
 from ..core.toml_config import _toml_val
 
+META_FIELD_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("source", "来源 / 分组名"),
+    ("title", "片段标题"),
+    ("kind", "类型"),
+    ("time", "时间"),
+    ("chars", "文字数 / 规格"),
+    ("lines", "多行行数"),
+)
+VALID_META_FIELDS: frozenset[str] = frozenset(k for k, _ in META_FIELD_OPTIONS)
+DEFAULT_META_FIELDS: tuple[str, ...] = ("source", "title", "kind", "time", "chars", "lines")
+
+
+@dataclass
+class ClipboardStyleConfig:
+    body_max_lines: int = 3
+    body_font_size: int = 0  # 0 = follow base font size
+    body_line_spacing: int = 2
+    body_color: str = ""  # "" = follow theme.text, or "#RRGGBB"
+    meta_font_size: int = 0  # 0 = auto (body - 3)
+    meta_color: str = ""  # "" = follow theme.text_muted, or "#RRGGBB"
+    meta_separator: str = " · "
+    meta_fields: list[str] = field(default_factory=lambda: list(DEFAULT_META_FIELDS))
+    clip_accent_bar: bool = True
+    clip_tint_bg: bool = True
+    clip_group_badge: bool = True
+
 
 @dataclass
 class ClipGroup:
@@ -40,6 +66,7 @@ class ClipboardConfig:
     exclude_processes: list[str] = field(
         default_factory=lambda: ["keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe"]
     )
+    style: ClipboardStyleConfig = field(default_factory=ClipboardStyleConfig)
 
 
 def default_clip_groups() -> list[ClipGroup]:
@@ -66,6 +93,26 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         dock = "right"
     raw_excl = sec.get("exclude_processes", [])
     excl = [str(x).strip().lower() for x in raw_excl if str(x).strip()] if isinstance(raw_excl, list) else []
+
+    st_sec = sec.get("style", {}) if isinstance(sec.get("style"), dict) else {}
+    raw_fields = st_sec.get("meta_fields")
+    if isinstance(raw_fields, list):
+        m_fields = [str(f).strip() for f in raw_fields if str(f).strip() in VALID_META_FIELDS]
+    else:
+        m_fields = list(DEFAULT_META_FIELDS)
+    style = ClipboardStyleConfig(
+        body_max_lines=max(1, min(8, int(st_sec.get("body_max_lines", 3)))),
+        body_font_size=max(0, min(28, int(st_sec.get("body_font_size", 0)))),
+        body_line_spacing=max(0, min(12, int(st_sec.get("body_line_spacing", 2)))),
+        body_color=str(st_sec.get("body_color", "")).strip(),
+        meta_font_size=max(0, min(24, int(st_sec.get("meta_font_size", 0)))),
+        meta_color=str(st_sec.get("meta_color", "")).strip(),
+        meta_separator=str(st_sec.get("meta_separator", " · ")),
+        meta_fields=m_fields,
+        clip_accent_bar=bool(st_sec.get("clip_accent_bar", True)),
+        clip_tint_bg=bool(st_sec.get("clip_tint_bg", True)),
+        clip_group_badge=bool(st_sec.get("clip_group_badge", True)),
+    )
     return ClipboardConfig(
         enabled=bool(sec.get("enabled", True)),
         hotkey=str(sec.get("hotkey", "")).strip(),
@@ -77,10 +124,12 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
         merge_separator=str(sec.get("merge_separator", "\n")),
         font_size=max(0, min(28, int(sec.get("font_size", 0)))),
         exclude_processes=excl,
+        style=style,
     )
 
 
 def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
+    st = cfg.style
     lines = [
         "# KeyDeck 剪贴板管理器设置 (TOML)",
         "",
@@ -95,6 +144,19 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
         f"merge_separator = {_toml_val(cfg.merge_separator)}",
         f"font_size = {_toml_val(int(cfg.font_size))}",
         f"exclude_processes = {_toml_val(list(cfg.exclude_processes))}",
+        "",
+        "[clipboard.style]",
+        f"body_max_lines = {_toml_val(int(st.body_max_lines))}",
+        f"body_font_size = {_toml_val(int(st.body_font_size))}",
+        f"body_line_spacing = {_toml_val(int(st.body_line_spacing))}",
+        f"body_color = {_toml_val(st.body_color)}",
+        f"meta_font_size = {_toml_val(int(st.meta_font_size))}",
+        f"meta_color = {_toml_val(st.meta_color)}",
+        f"meta_separator = {_toml_val(st.meta_separator)}",
+        f"meta_fields = {_toml_val(list(st.meta_fields))}",
+        f"clip_accent_bar = {_toml_val(bool(st.clip_accent_bar))}",
+        f"clip_tint_bg = {_toml_val(bool(st.clip_tint_bg))}",
+        f"clip_group_badge = {_toml_val(bool(st.clip_group_badge))}",
         "",
     ]
     text = "\n".join(lines)

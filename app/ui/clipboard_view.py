@@ -28,6 +28,32 @@ from .launcher_icons import draw_launcher_icon, resolve_icon_color
 _CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
 
 
+def _draw_gear_icon(
+    dl: imgui.ImDrawList,
+    cx: float,
+    cy: float,
+    size: float,
+    col: int,
+) -> None:
+    """Draw a crisp 8-tooth vector settings gear icon."""
+    import math
+    r_inner = size * 0.21
+    r_ring = size * 0.36
+    r_tip = size * 0.50
+    t = max(1.4, size * 0.11)
+    dl.add_circle(ImVec2(cx, cy), r_ring, col, 20, t)
+    dl.add_circle(ImVec2(cx, cy), r_inner, col, 16, max(1.2, t * 0.78))
+    for k in range(8):
+        ang = k * (math.pi / 4.0)
+        ca, sa = math.cos(ang), math.sin(ang)
+        dl.add_line(
+            ImVec2(cx + ca * (r_ring + t * 0.2), cy + sa * (r_ring + t * 0.2)),
+            ImVec2(cx + ca * r_tip, cy + sa * r_tip),
+            col,
+            max(1.8, t * 1.15),
+        )
+
+
 def _draw_pin_icon(
     dl: imgui.ImDrawList,
     cx: float,
@@ -638,9 +664,9 @@ class ClipboardOverlayView:
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
-        if not popup_open and io.key_ctrl and imgui.is_key_pressed(imgui.Key.p, False):
+        if not popup_open and imgui.is_key_pressed(imgui.Key.f2, False):
             self.pinned_open = not self.pinned_open
-            self.toast("已固定侧边栏 (Ctrl+P 取消)" if self.pinned_open else "已取消固定侧边栏", "info")
+            self.toast("已固定侧边栏 (F2 取消)" if self.pinned_open else "已取消固定侧边栏", "info")
         if not popup_open and imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
             if io.key_shift and items[self.selected_idx].source != "group_dir":
                 uid = items[self.selected_idx].uid
@@ -719,9 +745,9 @@ class ClipboardOverlayView:
                 do_focus = True
                 self._want_focus = False
 
+        set_w = 34.0
         pin_w = 34.0
-        set_w = 56.0
-        in_w = max(140.0, imgui.get_content_region_avail().x - pin_w - set_w - 12.0)
+        in_w = max(140.0, imgui.get_content_region_avail().x - set_w - pin_w - 12.0)
 
         with fonts.use_ui(input_sz):
             if do_focus:
@@ -776,6 +802,25 @@ class ClipboardOverlayView:
 
         imgui.same_line(0.0, 6.0)
         with fonts.use_ui(max(11.0, base_sz - 2.0)):
+            # 1. Settings gear icon (F1)
+            set_pos = imgui.get_cursor_screen_pos()
+            if imgui.button("##clip_set", ImVec2(set_w, in_h)):
+                self.on_open_full_ui()
+                return
+            set_hov = imgui.is_item_hovered()
+            set_col = u32(theme.text if set_hov else theme.text_muted)
+            _draw_gear_icon(
+                imgui.get_window_draw_list(),
+                set_pos.x + set_w * 0.5,
+                set_pos.y + in_h * 0.5,
+                min(set_w, in_h) * 0.58,
+                set_col,
+            )
+            if set_hov:
+                imgui.set_tooltip("打开剪贴板设置与分组管理 (F1)")
+
+            # 2. Pushpin icon (F2)
+            imgui.same_line(0.0, 6.0)
             pin_pos = imgui.get_cursor_screen_pos()
             if self.pinned_open:
                 with accent_button(theme):
@@ -795,14 +840,7 @@ class ClipboardOverlayView:
                 self.pinned_open,
             )
             if imgui.is_item_hovered():
-                imgui.set_tooltip("固定侧边栏 (Ctrl+P)：点亮后失焦不自动隐藏，便于连续粘贴")
-
-            imgui.same_line(0.0, 6.0)
-            if imgui.button("F1##clip_set", ImVec2(set_w, in_h)):
-                self.on_open_full_ui()
-                return
-            if imgui.is_item_hovered():
-                imgui.set_tooltip("按 F1 打开 KeyDeck 剪贴板设置与分组管理")
+                imgui.set_tooltip("固定侧边栏 (F2)：点亮后失焦不自动隐藏，便于连续粘贴")
 
         imgui.spacing()
 

@@ -75,6 +75,7 @@ _SWP_NOACTIVATE = 0x0010
 _SWP_FRAMECHANGED = 0x0020
 _SWP_SHOWWINDOW = 0x0040
 _SW_SHOW = 5
+_SW_RESTORE = 9
 _MONITOR_DEFAULTTONEAREST = 2
 
 
@@ -99,6 +100,8 @@ _u32.SetWindowPos.argtypes = [
     wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT
 ]
 _u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+_u32.IsIconic.argtypes = [wt.HWND]
+_u32.IsIconic.restype = wt.BOOL
 _u32.GetForegroundWindow.restype = wt.HWND
 _u32.SetForegroundWindow.argtypes = [wt.HWND]
 _u32.SetActiveWindow.argtypes = [wt.HWND]
@@ -256,7 +259,7 @@ class KeyboardStudioApp(DesktopApp):
             default_theme=initial_theme or "dark",
             settings_path=default_settings_path("KeyboardStudio"),
             single_instance=single_instance,
-            minimize_to_tray=False,
+            minimize_to_tray=True,
             close_to_tray=False,
             tray_tooltip=APP_TITLE,
         )
@@ -728,6 +731,8 @@ class KeyboardStudioApp(DesktopApp):
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
 
         if self._hwnd and not self._hidden:
+            if _u32.IsIconic(self._hwnd):
+                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             _set_window_ime_enabled(self._hwnd, False)
             _apply_toolwindow_style(self._hwnd, topmost=True)
             ml, mt, mw, mh = _active_monitor_work_rect()
@@ -750,6 +755,8 @@ class KeyboardStudioApp(DesktopApp):
     def exit_launcher_to_full(self) -> None:
         self._launcher_mode = False
         if self._hwnd and not self._hidden:
+            if _u32.IsIconic(self._hwnd):
+                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             _set_window_ime_enabled(self._hwnd, True)
             _apply_toolwindow_style(self._hwnd, topmost=False)
             ml, mt, mw, mh = _active_monitor_work_rect()

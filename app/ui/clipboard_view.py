@@ -172,7 +172,9 @@ class ClipboardOverlayView:
             else:
                 self.on_dismiss(True)
                 return
-        elif not popup_open and imgui.is_key_pressed(imgui.Key.enter, False) and items:
+        elif not popup_open and (
+            imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+        ) and items:
             self._activate_selected(items, plain_only=bool(io.key_shift))
             return
 
@@ -225,7 +227,20 @@ class ClipboardOverlayView:
                     self.query = nv
                     self.selected_idx = 0
             in_h = imgui.get_item_rect_size().y
+            deactivated_by_enter = (
+                imgui.is_item_deactivated()
+                and not popup_open
+                and (
+                    imgui.is_key_down(imgui.Key.enter)
+                    or imgui.is_key_down(imgui.Key.keypad_enter)
+                    or imgui.is_key_released(imgui.Key.enter)
+                    or imgui.is_key_released(imgui.Key.keypad_enter)
+                )
+            )
             imgui.pop_style_var()
+            if deactivated_by_enter and items:
+                self._activate_selected(items, plain_only=bool(io.key_shift))
+                return
 
         imgui.same_line(0.0, 6.0)
         with fonts.use_ui(max(11.0, base_sz - 2.0)):

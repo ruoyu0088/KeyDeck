@@ -598,7 +598,12 @@ class KeyboardStudioApp(DesktopApp):
     def _save_any_toml_file(self, path: Path, text: str) -> tuple[bool, str]:
         try:
             rel = self.config_store.rel_path(path)
-            dst = self.config_store.write_path(rel)
+            dst = path.resolve()
+            is_local_file = (
+                not self.config_store.is_direct_repo_mode
+                and dst == self.config_store.user_path(rel).resolve()
+            )
+            where_lbl = "本地增量" if is_local_file else "仓库默认"
             rel_low = rel.lower()
             non_profiles = {
                 "app.toml",
@@ -612,6 +617,19 @@ class KeyboardStudioApp(DesktopApp):
                 "clips.toml",
             }
             is_remote_profile = "/" not in rel_low and rel_low not in non_profiles
+
+            # If user cleared all non-comment content in a local override file, delete it cleanly
+            has_content = any(
+                ln.strip() and not ln.strip().startswith("#")
+                for ln in text.splitlines()
+            )
+            if is_local_file and not has_content and self.config_store.has_repo_default(rel):
+                dst.unlink(missing_ok=True)
+                msg = self._reload_config_rel(rel)
+                self.toml_panel.refresh_file_list()
+                self.toml_panel.select_file(dst)
+                return True, f"本地增量 {rel} 内容为空，已移除并回退默认 · {msg}"
+
             if is_remote_profile:
                 prev_text = dst.read_text(encoding="utf-8") if dst.exists() else None
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -639,14 +657,14 @@ class KeyboardStudioApp(DesktopApp):
                     self.tab_remote.sync_after_profile_change()
                 self.toml_panel.refresh_file_list()
                 self.toml_panel.select_file(dst)
-                return True, f"遥控器方案 {dst.name} 已保存到本地并合并生效"
+                return True, f"遥控器方案 {dst.name} 已保存到{where_lbl}并热生效"
 
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(text, encoding="utf-8")
             msg = self._reload_config_rel(rel)
             self.toml_panel.refresh_file_list()
             self.toml_panel.select_file(dst)
-            return True, f"已保存 {rel}（本地覆盖）· {msg}"
+            return True, f"已保存 {rel}（{where_lbl}）· {msg}"
         except Exception as exc:
             return False, f"保存/校验失败: {exc}"
 

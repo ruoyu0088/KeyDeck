@@ -129,6 +129,15 @@ class TestClipboardEngineSearch(unittest.TestCase):
                 direct = eng.search(";code polars")
                 self.assertEqual(len(direct), 1)
                 self.assertEqual(direct[0].title, "Polars 读取")
+
+                # 4. Shift+Enter plain_text_for_item on files yields full paths joined by \n
+                eng.store.add_files([r"C:\dir\one.txt", r"C:\dir\two.txt"], source_app="doublecmd.exe")
+                file_items = eng.search("", filter_kind="files")
+                self.assertEqual(len(file_items), 1)
+                self.assertEqual(
+                    eng.plain_text_for_item(file_items[0]),
+                    "C:\\dir\\one.txt\nC:\\dir\\two.txt",
+                )
             finally:
                 eng.stop()
 

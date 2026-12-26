@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +44,7 @@ class ClipboardOverlayView:
         self._focus_after_frames: int = 0
         self._scroll_to_selected: bool = False
         self._input_ver: int = 0
+        self._opened_ts: float = 0.0
 
         # Lazy OpenGL thumbnail cache for clipboard PNG images
         self._thumb_cache: dict[str, GLTexture | None] = {}
@@ -64,6 +66,7 @@ class ClipboardOverlayView:
         self.multi_selected.clear()
         self._last_click_idx = -1
         self._input_ver += 1
+        self._opened_ts = time.perf_counter()
         self._want_focus = True
         self._focus_after_frames = 1
         self._scroll_to_selected = False
@@ -123,9 +126,10 @@ class ClipboardOverlayView:
         else:
             self.selected_idx = 0
 
-        # Keyboard shortcuts
+        # Keyboard shortcuts (guard first 150ms after open against stray trigger/release events)
         io = imgui.get_io()
         popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+        ready_for_action = (time.perf_counter() - self._opened_ts) > 0.15
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
@@ -143,14 +147,15 @@ class ClipboardOverlayView:
                     self.multi_selected.append(uid)
             self.selected_idx = (self.selected_idx - 1) % len(items)
             self._scroll_to_selected = True
-        elif not popup_open and imgui.is_key_pressed(imgui.Key.tab, False):
+        elif ready_for_action and not popup_open and imgui.is_key_pressed(imgui.Key.tab, False):
             cur = cat_ids.index(self.filter_kind) if self.filter_kind in cat_ids else 0
             self.filter_kind = cat_ids[(cur - 1 if io.key_shift else cur + 1) % len(cat_ids)]
             self.active_group_id = ""
             self.selected_idx = 0
             self._want_focus = True
         elif (
-            not popup_open
+            ready_for_action
+            and not popup_open
             and (imgui.is_key_pressed(imgui.Key.space, False) or imgui.is_key_pressed(imgui.Key.insert, False))
             and items
             and items[self.selected_idx].source != "group_dir"
@@ -159,7 +164,7 @@ class ClipboardOverlayView:
             if self.selected_idx + 1 < len(items):
                 self.selected_idx += 1
                 self._scroll_to_selected = True
-        elif not popup_open and imgui.is_key_pressed(imgui.Key.escape, False):
+        elif ready_for_action and not popup_open and imgui.is_key_pressed(imgui.Key.escape, False):
             if self.multi_selected:
                 self.multi_selected.clear()
             elif self.query:
@@ -172,7 +177,7 @@ class ClipboardOverlayView:
             else:
                 self.on_dismiss(True)
                 return
-        elif not popup_open and (
+        elif ready_for_action and not popup_open and (
             imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
         ) and items:
             self._activate_selected(items, plain_only=bool(io.key_shift))
@@ -228,13 +233,12 @@ class ClipboardOverlayView:
                     self.selected_idx = 0
             in_h = imgui.get_item_rect_size().y
             deactivated_by_enter = (
-                imgui.is_item_deactivated()
+                ready_for_action
+                and imgui.is_item_deactivated()
                 and not popup_open
                 and (
                     imgui.is_key_down(imgui.Key.enter)
                     or imgui.is_key_down(imgui.Key.keypad_enter)
-                    or imgui.is_key_released(imgui.Key.enter)
-                    or imgui.is_key_released(imgui.Key.keypad_enter)
                 )
             )
             imgui.pop_style_var()

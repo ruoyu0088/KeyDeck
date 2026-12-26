@@ -338,6 +338,14 @@ class ClipboardEngine:
             results.sort(key=lambda r: (-r.score, 0 if r.source == "clip" else 1))
         return results[:200]
 
+    @staticmethod
+    def plain_text_for_item(item: ClipSearchResult) -> str:
+        """Return clean plain text for Shift+Enter paste (full file paths joined by \\n for files)."""
+        if item.source == "history" and item.kind == "files":
+            ent: HistoryEntry = item.payload
+            return "\n".join(ent.files) if ent.files else item.full_text
+        return item.full_text
+
     def paste_items(
         self,
         items: list[ClipSearchResult],
@@ -376,9 +384,13 @@ class ClipboardEngine:
                     if ent.kind == "image" and not plain_only:
                         ok = write_clipboard_image_file(ent.image_path)
                         desc = f"已粘贴图片 ({ent.image_w}×{ent.image_h})"
-                    elif ent.kind == "files" and not plain_only:
-                        ok = write_clipboard_files(list(ent.files))
-                        desc = f"已粘贴 {len(ent.files)} 个文件"
+                    elif ent.kind == "files":
+                        if plain_only:
+                            ok = write_clipboard_text(self.plain_text_for_item(it), plain_only=True)
+                            desc = f"已粘贴 {len(ent.files)} 个文件路径"
+                        else:
+                            ok = write_clipboard_files(list(ent.files))
+                            desc = f"已粘贴 {len(ent.files)} 个文件"
                     else:
                         ok = write_clipboard_text(
                             ent.text,
@@ -399,7 +411,7 @@ class ClipboardEngine:
                     ok = write_clipboard_files(merged_files)
                     desc = f"已合并粘贴 {len(merged_files)} 个文件"
                 else:
-                    merged_text = sep.join(it.full_text for it in items)
+                    merged_text = sep.join(self.plain_text_for_item(it) for it in items)
                     ok = write_clipboard_text(merged_text, plain_only=True)
                     desc = f"已合并粘贴 {len(items)} 条内容"
 

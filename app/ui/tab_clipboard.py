@@ -476,17 +476,21 @@ class ClipboardSettingsTab:
         _, self._g_name = imgui.input_text("##cg_name", self._g_name)
         imgui.spacing()
         imgui.text("图标:")
-        iidx = ICON_KEYS.index(self._g_icon) if self._g_icon in ICON_KEYS else 0
+        ikeys = [k for k, _ in ICON_KEYS]
+        ilbls = [lbl for _, lbl in ICON_KEYS]
+        iidx = ikeys.index(self._g_icon) if self._g_icon in ikeys else 0
         imgui.set_next_item_width(170.0)
-        ch_i, ni = imgui.combo("##cg_ic", iidx, list(ICON_KEYS))
-        if ch_i:
-            self._g_icon = ICON_KEYS[ni]
+        ch_i, ni = imgui.combo("##cg_ic", iidx, ilbls)
+        if ch_i and 0 <= ni < len(ikeys):
+            self._g_icon = ikeys[ni]
         imgui.same_line(0.0, 12.0)
-        cidx = COLOR_KEYS.index(self._g_color) if self._g_color in COLOR_KEYS else 0
+        ckeys = [k for k, _ in COLOR_KEYS]
+        clbls = [lbl for _, lbl in COLOR_KEYS]
+        cidx = ckeys.index(self._g_color) if self._g_color in ckeys else 0
         imgui.set_next_item_width(130.0)
-        ch_c, nc = imgui.combo("##cg_co", cidx, list(COLOR_KEYS))
-        if ch_c:
-            self._g_color = COLOR_KEYS[nc]
+        ch_c, nc = imgui.combo("##cg_co", cidx, clbls)
+        if ch_c and 0 <= nc < len(ckeys):
+            self._g_color = ckeys[nc]
         if theme is not None:
             imgui.same_line(0.0, 12.0)
             p = imgui.get_cursor_screen_pos()

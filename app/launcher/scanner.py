@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import struct
 import threading
@@ -11,6 +12,28 @@ from pathlib import Path
 from .config import LauncherConfig
 
 _LNK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+try:
+    _shlwapi = ctypes.WinDLL("shlwapi", use_last_error=True)
+    _shlwapi.SHLoadIndirectString.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint,
+        ctypes.c_void_p,
+    ]
+    _shlwapi.SHLoadIndirectString.restype = ctypes.c_long
+except Exception:
+    _shlwapi = None
+
+
+def _resolve_indirect_string(text: str) -> str:
+    """Resolve Windows MUI indirect strings like '@%systemroot%\\system32\\Taskmgr.exe,-33551'."""
+    if not text.startswith("@"):
+        return text
+    if _shlwapi is not None:
+        buf = ctypes.create_unicode_buffer(512)
+        if _shlwapi.SHLoadIndirectString(text, buf, len(buf), None) == 0 and buf.value.strip():
+            return " ".join(buf.value.split()).strip()
+    return ""
 
 
 def read_lnk_description(path: Path) -> str:
@@ -69,7 +92,8 @@ def read_lnk_description(path: Path) -> str:
         except LookupError:
             text = raw.decode("utf-8", errors="replace")
 
-    return " ".join(text.replace("\x00", "").split()).strip()
+    cleaned = " ".join(text.replace("\x00", "").split()).strip()
+    return _resolve_indirect_string(cleaned)
 
 
 @dataclass(frozen=True)

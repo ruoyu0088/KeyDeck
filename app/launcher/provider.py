@@ -229,6 +229,33 @@ class LauncherEngine:
                 best = s
         return best
 
+    def parse_query_prefix(self, raw_query: str) -> tuple[str | None, str]:
+        """Parse Flow-Launcher-style action prefix before the first space.
+
+        Returns ``(forced_category_or_None, effective_query)``.
+        Registered prefixes:
+          - ``<commander_prefix> `` (default ``c ``) -> ``"commander"``
+          - ``s `` -> ``"win_settings"``
+          - ``p `` -> ``"app"``
+          - ``f `` -> ``"favorites"``
+        Without a space, no prefix is active and the entire text is searched normally.
+        """
+        q_l = raw_query.lstrip()
+        if " " not in q_l:
+            return None, q_l.strip()
+        head, tail = q_l.split(" ", 1)
+        h = head.lower()
+        prefix_map = {
+            self.config.commander_prefix.lower(): "commander",
+            "s": "win_settings",
+            "p": "app",
+            "f": "favorites",
+        }
+        cat = prefix_map.get(h)
+        if cat is not None:
+            return cat, tail.strip()
+        return None, q_l.strip()
+
     def search(
         self,
         raw_query: str,
@@ -236,28 +263,19 @@ class LauncherEngine:
         category: str = "all",
         target_win: WindowInfo | None = None,
     ) -> list[LauncherResult]:
-        q_l = raw_query.lstrip()
-        q = q_l.strip()
+        pref_cat, q = self.parse_query_prefix(raw_query)
+        eff_cat = pref_cat if pref_cat is not None else category
+
         results: list[LauncherResult] = []
         gmap = self.group_map()
         topmost_key = self.normalize_topmost_key(raw_query)
         pinned_id = self.topmost.get(topmost_key, "")
 
-        # Flow Launcher semantics:
-        # - No space -> normal search across all enabled providers (typing bare "c" searches "c"!)
-        # - With space -> token before first space is action prefix if it matches commander_prefix;
-        #   text after first space is the search query.
-        prefix = self.config.commander_prefix.lower()
-        cmd_only = category == "commander"
+        cmd_only = eff_cat == "commander"
         cmd_query = q
-        if " " in q_l:
-            head, tail = q_l.split(" ", 1)
-            if head.lower() == prefix:
-                cmd_only = True
-                cmd_query = tail.strip()
 
-        # 1. Safe real-time calculator (when not restricted to commander)
-        if not cmd_only and category == "all":
+        # 1. Safe real-time calculator (when searching in "all")
+        if eff_cat == "all":
             calc = evaluate_expression(q)
             if calc is not None:
                 val_str, sub = calc
@@ -278,7 +296,7 @@ class LauncherEngine:
 
         # 2. Flow Commander window-aware commands
         include_commander = cmd_only or (
-            category == "all" and self.config.mix_commander_without_prefix and bool(q)
+            eff_cat == "all" and self.config.mix_commander_without_prefix and bool(q)
         )
         if include_commander:
             self.commander.reload_if_changed()
@@ -338,47 +356,48 @@ class LauncherEngine:
             results.sort(key=lambda r: (-int(r.is_topmost), -r.score, -r.use_count, r.title.lower()))
             return results[: self.config.max_results]
 
-        # 3. Favorites (grouped)
-        for fav in self.favorites:
-            if not fav.enabled:
-                continue
-            if category not in ("all", fav.group):
-                continue
-            grp = gmap.get(fav.group)
-            g_label = grp.name if grp else fav.group
-            g_icon = grp.icon if grp else "tools"
-            g_color = grp.color if grp else "accent"
-            item_id = f"fav:{fav.name}"
-            if not q:
-                sc = 70 + self._mru_bonus(item_id)
-            else:
-                sc = self._score_fields(q, fav.name, fav.subtitle, fav.keywords, g_label)
-                if sc < MIN_SCORE:
+        # 3. Favorites (all groups under "favorites" or specific group id)
+        if eff_cat in ("all", "favorites") or eff_cat in gmap:
+            for fav in self.favorites:
+                if not fav.enabled:
                     continue
-                sc += 12 + self._mru_bonus(item_id)  # slight boost for explicit favorites
-            results.append(
-                LauncherResult(
-                    id=item_id,
-                    title=fav.name,
-                    subtitle=fav.subtitle or fav.command,
-                    group_id=fav.group,
-                    group_label=g_label,
-                    icon_key=g_icon,
-                    color_key=g_color,
-                    kind="favorite",
-                    score=sc,
-                    payload=fav,
+                if eff_cat not in ("all", "favorites", fav.group):
+                    continue
+                grp = gmap.get(fav.group)
+                g_label = grp.name if grp else fav.group
+                g_icon = grp.icon if grp else "tools"
+                g_color = grp.color if grp else "accent"
+                item_id = f"fav:{fav.name}"
+                if not q:
+                    sc = 70 + self._mru_bonus(item_id)
+                else:
+                    sc = self._score_fields(q, fav.name, fav.subtitle, fav.keywords, g_label)
+                    if sc < MIN_SCORE:
+                        continue
+                    sc += 12 + self._mru_bonus(item_id)  # slight boost for explicit favorites
+                results.append(
+                    LauncherResult(
+                        id=item_id,
+                        title=fav.name,
+                        subtitle=fav.subtitle or fav.command,
+                        group_id=fav.group,
+                        group_label=g_label,
+                        icon_key=g_icon,
+                        color_key=g_color,
+                        kind="favorite",
+                        score=sc,
+                        payload=fav,
+                    )
                 )
-            )
 
         # 4. Windows Settings (from configs/win_settings.toml)
-        if category in ("all", "win_settings"):
+        if eff_cat in ("all", "win_settings"):
             for ws in self.win_settings:
                 if not ws.enabled:
                     continue
                 item_id = f"ws:{ws.command}"
                 if not q:
-                    if category == "all":
+                    if eff_cat == "all":
                         continue  # don't flood empty query with 30 settings unless filtered
                     sc = 60 + self._mru_bonus(item_id)
                 else:
@@ -402,11 +421,11 @@ class LauncherEngine:
                 )
 
         # 5. Scanned directory programs
-        if category in ("all", "app"):
+        if eff_cat in ("all", "app"):
             for prog in self.scanner.snapshot():
                 item_id = f"app:{prog.path.lower()}"
                 if not q:
-                    if category == "all":
+                    if eff_cat == "all":
                         continue  # show favorites/MRU on empty query; show apps when typing or filtering "app"
                     sc = 50 + self._mru_bonus(item_id)
                 else:

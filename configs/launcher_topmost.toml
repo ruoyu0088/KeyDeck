@@ -1,0 +1,6 @@
+# KeyDeck 启动器查询置顶规则 (Set as topmost for this query)
+# 格式："查询关键词" = "项目 ID"（空查询用 "*" 表示）
+
+[topmost]
+dbl = "app:c:\\portable_apps\\shortcuts\\double commander.lnk"
+task = "app:c:\\portable_apps\\shortcuts\\argus.lnk"

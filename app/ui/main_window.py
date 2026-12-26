@@ -852,6 +852,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)
+        self.launcher_view.destroy()
         self.engine.stop()
 
     def get_topbar_title(self) -> str:

@@ -10,6 +10,7 @@ from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, trim_
 
 from ..core.keymap import WindowInfo
 from ..launcher.provider import LauncherEngine, LauncherResult
+from .app_icon_cache import AppIconCache
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
 
@@ -35,6 +36,10 @@ class LauncherOverlayView:
         self._focus_frames: int = 4
         self._scroll_to_selected: bool = False
         self.target_win: WindowInfo | None = None
+        self.icon_cache = AppIconCache()
+
+    def destroy(self) -> None:
+        self.icon_cache.destroy()
 
     def reset_for_open(self, target_win: WindowInfo | None) -> None:
         self.target_win = target_win
@@ -45,21 +50,24 @@ class LauncherOverlayView:
         self._scroll_to_selected = False
 
     def _category_tabs(self) -> list[tuple[str, str]]:
-        tabs: list[tuple[str, str]] = [
+        cp = self.launcher.config.commander_prefix
+        return [
             ("all", "全部"),
-            ("commander", f"命令({self.launcher.config.commander_prefix})"),
+            ("commander", f"命令 {cp}"),
+            ("win_settings", "系统设置 s"),
+            ("app", "程序 p"),
+            ("favorites", "收藏 f"),
         ]
-        for g in self.launcher.groups:
-            tabs.append((g.id, g.name))
-        tabs.append(("win_settings", "系统设置"))
-        tabs.append(("app", "程序"))
-        return tabs
 
     def render(self, theme: ThemePalette, fonts: FontManager) -> None:
+        self.icon_cache.poll_uploads()
         cats = self._category_tabs()
         cat_ids = [c[0] for c in cats]
         if self.category not in cat_ids:
             self.category = "all"
+
+        pref_cat, _ = self.launcher.parse_query_prefix(self.query)
+        active_cat = pref_cat if pref_cat is not None else self.category
 
         items = self.launcher.search(
             self.query,
@@ -72,6 +80,9 @@ class LauncherOverlayView:
             self.selected_idx = 0
 
         # Keyboard shortcuts inside Launcher
+        if imgui.is_key_pressed(imgui.Key.f1, False):
+            self.on_open_full_ui()
+            return
         if imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
             self.selected_idx = (self.selected_idx + 1) % len(items)
             self._scroll_to_selected = True
@@ -112,13 +123,9 @@ class LauncherOverlayView:
         sub_sz = max(10.5, base_sz - 3.0)
         pill_sz = max(10.5, base_sz - 3.5)
 
-        # ---- 1. Search Input Row ----
-        btn_w = max(84.0, base_sz * 5.2)
-        target_badge = ""
-        if self.target_win and self.target_win.process:
-            target_badge = Path(self.target_win.process).stem
-        badge_w = (imgui.calc_text_size(target_badge).x + 20.0) if target_badge else 0.0
-        in_w = max(180.0, imgui.get_content_region_avail().x - btn_w - badge_w - (16.0 if badge_w else 8.0))
+        # ---- 1. Search Input Row (clean full-width input + subtle F1 settings button) ----
+        btn_w = max(72.0, base_sz * 4.5)
+        in_w = max(200.0, imgui.get_content_region_avail().x - btn_w - 8.0)
 
         # Safety net: if user starts typing while search box isn't focused, reclaim focus immediately
         io = imgui.get_io()
@@ -127,6 +134,7 @@ class LauncherOverlayView:
         ):
             self._focus_frames = max(self._focus_frames, 2)
 
+        cp = self.launcher.config.commander_prefix
         with fonts.use_ui(input_sz):
             if self._focus_frames > 0:
                 imgui.set_keyboard_focus_here()
@@ -134,7 +142,7 @@ class LauncherOverlayView:
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
             ch, nv = imgui.input_text_with_hint(
                 "##kd_launcher_q",
-                f"搜索程序、启动项、设置、算式，或输入 {self.launcher.config.commander_prefix} 搜窗口命令...",
+                f"搜索程序、收藏、设置、算式…  (前导: {cp} / s / p / f + 空格)",
                 self.query,
             )
             if self._focus_frames > 0 and imgui.is_item_active():
@@ -145,31 +153,19 @@ class LauncherOverlayView:
             in_h = imgui.get_item_rect_size().y
             imgui.pop_style_var()
 
-        if target_badge:
-            imgui.same_line(0.0, 8.0)
-            p = imgui.get_cursor_screen_pos()
-            dl = imgui.get_window_draw_list()
-            bh = in_h
-            dl.add_rect_filled(p, ImVec2(p.x + badge_w, p.y + bh), u32(with_alpha(theme.teal, 0.16)), 6.0)
-            dl.add_rect(p, ImVec2(p.x + badge_w, p.y + bh), u32(with_alpha(theme.teal, 0.4)), 6.0, 1.0)
-            tsz = imgui.calc_text_size(target_badge)
-            dl.add_text(
-                ImVec2(p.x + (badge_w - tsz.x) * 0.5, p.y + (bh - tsz.y) * 0.5),
-                u32(theme.teal),
-                target_badge,
-            )
-            imgui.dummy(ImVec2(badge_w, bh))
-
         imgui.same_line(0.0, 8.0)
-        with accent_button(theme):
-            if imgui.button("完整界面", ImVec2(btn_w, in_h)):
+        with fonts.use_ui(max(11.5, base_sz - 2.0)):
+            if imgui.button("设置 F1##kd_full_ui", ImVec2(btn_w, in_h)):
                 self.on_open_full_ui()
                 return
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("按 F1 切换到 KeyDeck 完整设置界面")
 
         imgui.spacing()
 
-        # ---- 2. Category Filter Pills ----
-        self._render_category_pills(theme, fonts, cats, pill_sz)
+        # ---- 2. Category Filter Pills (5 big categories + subtle target window pill on right) ----
+        target_badge = Path(self.target_win.process).stem if (self.target_win and self.target_win.process) else ""
+        self._render_category_pills(theme, fonts, cats, pill_sz, active_cat, target_badge)
         imgui.separator()
 
         # ---- 3. Results List ----
@@ -224,11 +220,19 @@ class LauncherOverlayView:
                     if imgui.is_item_hovered() and not sel:
                         dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 7.0)
 
-                    # Unified vector icon badge
+                    # Real program icon for scanned apps; unified vector badge for other categories
                     icon_sz = min(34.0, max(24.0, base_sz * 1.75))
                     ix = p0.x + 12.0
                     iy = p0.y + (row_h - icon_sz) * 0.5
-                    draw_launcher_icon(dl, ix, iy, icon_sz, item.icon_key, item.color_key, theme)
+                    tex_id = self.icon_cache.get_texture_id(item.payload.path) if item.kind == "app" else 0
+                    if tex_id > 0:
+                        dl.add_image(
+                            imgui.ImTextureRef(tex_id),
+                            ImVec2(ix, iy),
+                            ImVec2(ix + icon_sz, iy + icon_sz),
+                        )
+                    else:
+                        draw_launcher_icon(dl, ix, iy, icon_sz, item.icon_key, item.color_key, theme)
 
                     # Right-side group pill (+ optional Topmost star badge)
                     col_vec = resolve_icon_color(theme, item.color_key)
@@ -270,7 +274,7 @@ class LauncherOverlayView:
 
         # ---- 4. Footer ----
         with fonts.use_ui(sub_sz):
-            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 执行 · Ctrl+T / 右键置顶 · Tab 切分类 · Esc 关闭")
+            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 执行 · F1 设置 · Ctrl+T / 右键置顶 · Tab 切分类 · Esc 关闭")
             cnt_txt = f"共 {len(items)} 项"
             cw = imgui.calc_text_size(cnt_txt).x
             rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
@@ -285,14 +289,16 @@ class LauncherOverlayView:
         fonts: FontManager,
         cats: list[tuple[str, str]],
         pill_sz: float = 12.0,
+        active_cat: str = "all",
+        target_badge: str = "",
     ) -> None:
         with fonts.use_ui(pill_sz):
-            imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(8.0, 3.5))
-            imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(5.0, 4.0))
+            imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(9.0, 3.5))
+            imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(6.0, 4.0))
             for idx, (cid, label) in enumerate(cats):
                 if idx > 0:
                     imgui.same_line()
-                active = self.category == cid
+                active = active_cat == cid
                 if active:
                     with accent_button(theme):
                         if imgui.button(f"{label}##cat_{cid}"):
@@ -304,6 +310,23 @@ class LauncherOverlayView:
                         self.category = cid
                         self.selected_idx = 0
                         self._focus_frames = 3
+            if target_badge:
+                badge_txt = f"窗口: {target_badge}"
+                bsz = imgui.calc_text_size(badge_txt)
+                bw = bsz.x + 14.0
+                bh = bsz.y + 7.0
+                rx = imgui.get_window_width() - imgui.get_style().window_padding.x - bw
+                imgui.same_line()
+                if rx > imgui.get_cursor_pos_x() + 10.0:
+                    imgui.set_cursor_pos_x(rx)
+                    p = imgui.get_cursor_screen_pos()
+                    dl = imgui.get_window_draw_list()
+                    dl.add_rect_filled(p, ImVec2(p.x + bw, p.y + bh), u32(with_alpha(theme.teal, 0.14)), 5.0)
+                    dl.add_rect(p, ImVec2(p.x + bw, p.y + bh), u32(with_alpha(theme.teal, 0.35)), 5.0, 1.0)
+                    dl.add_text(ImVec2(p.x + 7.0, p.y + 3.5), u32(theme.teal), badge_txt)
+                    imgui.dummy(ImVec2(bw, bh))
+                    if imgui.is_item_hovered():
+                        imgui.set_tooltip(f"当前捕获的前台窗口进程：{target_badge}\n输入 {self.launcher.config.commander_prefix}+空格 可搜索其专属窗口命令")
             imgui.pop_style_var(2)
 
     def _toggle_topmost(self, item: LauncherResult) -> None:

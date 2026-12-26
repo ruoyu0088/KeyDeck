@@ -217,10 +217,18 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
         self.assertTrue(any(r.kind == "commander" for r in bare_c))
         self.assertTrue(any(r.kind != "commander" for r in bare_c))
 
-        # 2. "c " (with space) locks into commander-only mode
-        prefixed = eng.search("c ", target_win=dc_win)
-        self.assertTrue(prefixed)
-        self.assertTrue(all(r.kind in ("commander", "commander_reload") for r in prefixed))
+        # 2. "c " / "s " / "p " / "f " (with space) lock into their respective big categories
+        prefixed_c = eng.search("c ", target_win=dc_win)
+        self.assertTrue(prefixed_c)
+        self.assertTrue(all(r.kind in ("commander", "commander_reload") for r in prefixed_c))
+
+        prefixed_s = eng.search("s 蓝牙", target_win=dc_win)
+        self.assertTrue(prefixed_s)
+        self.assertTrue(all(r.kind == "win_setting" for r in prefixed_s))
+
+        prefixed_f = eng.search("f ", target_win=dc_win)
+        self.assertTrue(prefixed_f)
+        self.assertTrue(all(r.kind == "favorite" for r in prefixed_f))
 
         # 3. Topmost pinning ranks the pinned item #1 for that exact query
         self.assertGreaterEqual(len(bare_c), 2)

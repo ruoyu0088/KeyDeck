@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.config_store import deep_merge_dicts, merge_table_list, read_toml_dict
 from ..core.toml_config import _toml_val
 
 META_FIELD_OPTIONS: tuple[tuple[str, str], ...] = (
@@ -77,17 +78,10 @@ def default_clip_groups() -> list[ClipGroup]:
     ]
 
 
-def load_clipboard_config(path: Path) -> ClipboardConfig:
-    if not path.exists():
-        cfg = ClipboardConfig()
-        save_clipboard_config(cfg, path)
-        return cfg
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return ClipboardConfig()
-
+def _parse_clipboard_config_dict(data: dict) -> ClipboardConfig:
     sec = data.get("clipboard", {})
+    if not isinstance(sec, dict):
+        sec = {}
     dock = str(sec.get("dock", "right")).strip().lower()
     if dock not in ("left", "right"):
         dock = "right"
@@ -128,6 +122,84 @@ def load_clipboard_config(path: Path) -> ClipboardConfig:
     )
 
 
+def load_clipboard_config(path: Path) -> ClipboardConfig:
+    if not path.exists():
+        cfg = ClipboardConfig()
+        save_clipboard_config(cfg, path)
+        return cfg
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return ClipboardConfig()
+    return _parse_clipboard_config_dict(data)
+
+
+def load_clipboard_config_merged(repo_path: Path | None, local_path: Path | None) -> ClipboardConfig:
+    has_repo = repo_path is not None and repo_path.exists()
+    has_local = local_path is not None and local_path.exists()
+    if not has_repo and not has_local:
+        target = local_path or repo_path
+        cfg = ClipboardConfig()
+        if target is not None:
+            save_clipboard_config(cfg, target)
+        return cfg
+    base = read_toml_dict(repo_path) if has_repo and repo_path is not None else {}
+    over = read_toml_dict(local_path) if has_local and local_path is not None else {}
+    return _parse_clipboard_config_dict(deep_merge_dicts(base, over))
+
+
+def save_clipboard_config_delta(cfg: ClipboardConfig, repo_path: Path | None, local_path: Path) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_clipboard_config(cfg, local_path)
+        return
+    base = load_clipboard_config(repo_path)
+    top_fields = [
+        ("enabled", bool(cfg.enabled), bool(base.enabled)),
+        ("hotkey", cfg.hotkey, base.hotkey),
+        ("dock", cfg.dock, base.dock),
+        ("width", int(cfg.width), int(base.width)),
+        ("height_percent", int(cfg.height_percent), int(base.height_percent)),
+        ("auto_hide_on_blur", bool(cfg.auto_hide_on_blur), bool(base.auto_hide_on_blur)),
+        ("max_history", int(cfg.max_history), int(base.max_history)),
+        ("merge_separator", cfg.merge_separator, base.merge_separator),
+        ("font_size", int(cfg.font_size), int(base.font_size)),
+        ("exclude_processes", list(cfg.exclude_processes), list(base.exclude_processes)),
+    ]
+    st, bst = cfg.style, base.style
+    style_fields = [
+        ("body_max_lines", int(st.body_max_lines), int(bst.body_max_lines)),
+        ("body_wrap", bool(st.body_wrap), bool(bst.body_wrap)),
+        ("body_font_size", int(st.body_font_size), int(bst.body_font_size)),
+        ("body_line_spacing", int(st.body_line_spacing), int(bst.body_line_spacing)),
+        ("body_color", st.body_color, bst.body_color),
+        ("meta_font_size", int(st.meta_font_size), int(bst.meta_font_size)),
+        ("meta_color", st.meta_color, bst.meta_color),
+        ("meta_separator", st.meta_separator, bst.meta_separator),
+        ("meta_fields", list(st.meta_fields), list(bst.meta_fields)),
+        ("clip_group_badge", bool(st.clip_group_badge), bool(bst.clip_group_badge)),
+        ("tooltip_max_chars", int(st.tooltip_max_chars), int(bst.tooltip_max_chars)),
+    ]
+    diff_top = [(k, v) for k, v, bv in top_fields if v != bv]
+    diff_st = [(k, v) for k, v, bv in style_fields if v != bv]
+    if not diff_top and not diff_st:
+        local_path.unlink(missing_ok=True)
+        return
+    lines = ["# KeyDeck 剪贴板本地叠加设置（仅保存与 configs/clipboard.toml 的差异）"]
+    if diff_top:
+        lines.extend(["", "[clipboard]"])
+        for k, v in diff_top:
+            lines.append(f"{k} = {_toml_val(v)}")
+    if diff_st:
+        lines.extend(["", "[clipboard.style]"])
+        for k, v in diff_st:
+            lines.append(f"{k} = {_toml_val(v)}")
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(text, encoding="utf-8")
+
+
 def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
     st = cfg.style
     lines = [
@@ -165,16 +237,7 @@ def save_clipboard_config(cfg: ClipboardConfig, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def load_clips(path: Path) -> tuple[list[ClipGroup], list[ClipItem]]:
-    if not path.exists():
-        grps = default_clip_groups()
-        save_clips(grps, [], path)
-        return grps, []
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return default_clip_groups(), []
-
+def _parse_clips_dict(data: dict) -> tuple[list[ClipGroup], list[ClipItem]]:
     raw_groups = data.get("groups")
     if isinstance(raw_groups, list) and raw_groups:
         groups = [
@@ -203,6 +266,92 @@ def load_clips(path: Path) -> tuple[list[ClipGroup], list[ClipItem]]:
                 )
             )
     return groups, items
+
+
+def load_clips(path: Path) -> tuple[list[ClipGroup], list[ClipItem]]:
+    if not path.exists():
+        grps = default_clip_groups()
+        save_clips(grps, [], path)
+        return grps, []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default_clip_groups(), []
+    return _parse_clips_dict(data)
+
+
+def load_clips_merged(
+    repo_path: Path | None,
+    local_path: Path | None,
+) -> tuple[list[ClipGroup], list[ClipItem]]:
+    has_repo = repo_path is not None and repo_path.exists()
+    has_local = local_path is not None and local_path.exists()
+    if not has_repo and not has_local:
+        grps = default_clip_groups()
+        target = local_path or repo_path
+        if target is not None:
+            save_clips(grps, [], target)
+        return grps, []
+    base = read_toml_dict(repo_path) if has_repo and repo_path is not None else {}
+    over = read_toml_dict(local_path) if has_local and local_path is not None else {}
+    merged = {
+        "groups": merge_table_list(
+            base.get("groups", []) if isinstance(base.get("groups"), list) else [],
+            over.get("groups", []) if isinstance(over.get("groups"), list) else [],
+            lambda g: str(g.get("id", "")).strip().lower() or None,
+        ),
+        "clips": merge_table_list(
+            base.get("clips", []) if isinstance(base.get("clips"), list) else [],
+            over.get("clips", []) if isinstance(over.get("clips"), list) else [],
+            lambda it: (
+                (str(it.get("group", "common")).strip().lower() or "common", str(it.get("title", "")).strip().lower())
+                if str(it.get("title", "")).strip()
+                else None
+            ),
+        ),
+    }
+    return _parse_clips_dict(merged)
+
+
+def save_clips_delta(
+    groups: list[ClipGroup],
+    items: list[ClipItem],
+    repo_path: Path | None,
+    local_path: Path,
+) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_clips(groups, items, local_path)
+        return
+    base_groups, base_items = load_clips(repo_path)
+    base_g_map = {g.id.lower(): g for g in base_groups}
+    delta_groups = [g for g in groups if base_g_map.get(g.id.lower()) != g]
+
+    def _key(it: ClipItem) -> tuple[str, str]:
+        return (it.group.strip().lower() or "common", it.title.strip().lower())
+
+    base_i_map = {_key(it): it for it in base_items}
+    cur_keys = set()
+    delta_items: list[ClipItem] = []
+    for it in items:
+        k = _key(it)
+        cur_keys.add(k)
+        if base_i_map.get(k) != it:
+            delta_items.append(it)
+    for k, bit in base_i_map.items():
+        if k not in cur_keys and bit.enabled:
+            delta_items.append(
+                ClipItem(
+                    title=bit.title,
+                    content=bit.content,
+                    group=bit.group,
+                    keywords=bit.keywords,
+                    enabled=False,
+                )
+            )
+    if not delta_groups and not delta_items:
+        local_path.unlink(missing_ok=True)
+        return
+    save_clips(delta_groups, delta_items, local_path)
 
 
 def save_clips(groups: list[ClipGroup], items: list[ClipItem], path: Path) -> None:

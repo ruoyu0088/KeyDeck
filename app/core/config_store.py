@@ -16,11 +16,65 @@ from __future__ import annotations
 
 import os
 import shutil
+import tomllib
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 ENV_CONFIG_DIR = "KEYDECK_CONFIG_DIR"
 DEFAULT_LOCAL_DIR_NAME = "configs.local"
+
+
+def read_toml_dict(path: Path) -> dict[str, Any]:
+    """Read a TOML file as a dict, returning ``{}`` if missing or invalid."""
+    if not path.exists():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge two dicts (``override`` wins on leaf/non-dict collisions)."""
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge_dicts(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def merge_table_list(
+    base_list: list[dict[str, Any]],
+    override_list: list[dict[str, Any]],
+    key_fn,
+) -> list[dict[str, Any]]:
+    """Merge two lists of TOML table dicts by ``key_fn``.
+
+    Items with matching keys are replaced in-place by ``override_list``;
+    new items from ``override_list`` are appended at the end.
+    """
+    result: list[dict[str, Any]] = [dict(x) for x in base_list if isinstance(x, dict)]
+    index_by_key: dict[Any, int] = {}
+    for idx, item in enumerate(result):
+        k = key_fn(item)
+        if k is not None:
+            index_by_key[k] = idx
+
+    for item in override_list:
+        if not isinstance(item, dict):
+            continue
+        k = key_fn(item)
+        if k is not None and k in index_by_key:
+            result[index_by_key[k]] = deep_merge_dicts(result[index_by_key[k]], item)
+        else:
+            if k is not None:
+                index_by_key[k] = len(result)
+            result.append(dict(item))
+    return result
 
 
 def _expand_dir(raw: str | Path) -> Path:
@@ -96,6 +150,15 @@ class ConfigStore:
             return r
         return u
 
+    def read_pair(self, rel_path: str | Path) -> tuple[Path | None, Path | None]:
+        """Return ``(repo_path_if_exists, user_path_if_exists)`` for two-layer merging."""
+        rel = self._norm_rel(rel_path)
+        r = self.repo_dir / rel
+        if self.is_direct_repo_mode:
+            return (r if r.exists() else None, None)
+        u = self.user_dir / rel
+        return (r if r.exists() else None, u if u.exists() else None)
+
     def write_path(self, rel_path: str | Path) -> Path:
         """Always return the writable path in ``user_dir``."""
         return self.user_dir / self._norm_rel(rel_path)
@@ -136,7 +199,7 @@ class ConfigStore:
     def source_label(self, rel_path: str | Path) -> str:
         labels = {
             "direct": "仓库直编",
-            "override": "本地覆盖",
+            "override": "已合并",
             "local_only": "仅本地",
             "default": "仓库默认",
             "missing": "未创建",

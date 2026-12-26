@@ -24,16 +24,17 @@ from .config import (
     LauncherGroup,
     OpenerRule,
     WinSettingItem,
-    load_favorites,
-    load_launcher_config,
+    load_favorites_merged,
+    load_launcher_config_merged,
     load_mru,
-    load_topmost,
-    load_win_settings,
-    save_favorites,
-    save_launcher_config,
+    load_topmost_merged,
+    load_win_settings_merged,
+    save_favorites_delta,
+    save_launcher_config_delta,
     save_mru,
     save_topmost,
-    save_win_settings,
+    save_topmost_delta,
+    save_win_settings_delta,
 )
 from .scanner import ProgramScanner
 
@@ -234,11 +235,19 @@ class LauncherEngine:
         self.topmost_path = self.config_store.write_path("launcher_topmost.toml")
         self.commander_path = self.config_store.read_path("commander/commands.toml")
 
-        self.config: LauncherConfig = load_launcher_config(self.launcher_path)
-        self.groups, self.favorites = load_favorites(self.favorites_path)
-        self.win_settings: list[WinSettingItem] = load_win_settings(self.win_settings_path)
+        self.config: LauncherConfig = load_launcher_config_merged(
+            *self.config_store.read_pair("launcher.toml")
+        )
+        self.groups, self.favorites = load_favorites_merged(
+            *self.config_store.read_pair("favorites.toml")
+        )
+        self.win_settings: list[WinSettingItem] = load_win_settings_merged(
+            *self.config_store.read_pair("win_settings.toml")
+        )
         self.mru: dict[str, int] = load_mru(self.config_store.read_path("launcher_mru.toml"))
-        self.topmost: dict[str, str] = load_topmost(self.config_store.read_path("launcher_topmost.toml"))
+        self.topmost: dict[str, str] = load_topmost_merged(
+            *self.config_store.read_pair("launcher_topmost.toml")
+        )
 
         self.commander = CommandConfig(self.commander_path, config_store=self.config_store)
         self.scanner = ProgramScanner()
@@ -260,20 +269,23 @@ class LauncherEngine:
 
     def save_config(self) -> None:
         dst = self.config_store.write_path("launcher.toml")
-        save_launcher_config(self.config, dst)
-        self.launcher_path = dst
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("launcher.toml")
+        save_launcher_config_delta(self.config, repo, dst)
+        self.launcher_path = self.config_store.read_path("launcher.toml")
         self._notify_mutated()
 
     def save_favorites(self) -> None:
         dst = self.config_store.write_path("favorites.toml")
-        save_favorites(self.groups, self.favorites, dst)
-        self.favorites_path = dst
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("favorites.toml")
+        save_favorites_delta(self.groups, self.favorites, repo, dst)
+        self.favorites_path = self.config_store.read_path("favorites.toml")
         self._notify_mutated()
 
     def save_win_settings(self) -> None:
         dst = self.config_store.write_path("win_settings.toml")
-        save_win_settings(self.win_settings, dst)
-        self.win_settings_path = dst
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("win_settings.toml")
+        save_win_settings_delta(self.win_settings, repo, dst)
+        self.win_settings_path = self.config_store.read_path("win_settings.toml")
         self._notify_mutated()
 
     def refresh_programs(self) -> None:
@@ -284,10 +296,10 @@ class LauncherEngine:
         self.favorites_path = self.config_store.read_path("favorites.toml")
         self.win_settings_path = self.config_store.read_path("win_settings.toml")
         self.commander_path = self.config_store.read_path("commander/commands.toml")
-        self.config = load_launcher_config(self.launcher_path)
-        self.groups, self.favorites = load_favorites(self.favorites_path)
-        self.win_settings = load_win_settings(self.win_settings_path)
-        self.topmost = load_topmost(self.config_store.read_path("launcher_topmost.toml"))
+        self.config = load_launcher_config_merged(*self.config_store.read_pair("launcher.toml"))
+        self.groups, self.favorites = load_favorites_merged(*self.config_store.read_pair("favorites.toml"))
+        self.win_settings = load_win_settings_merged(*self.config_store.read_pair("win_settings.toml"))
+        self.topmost = load_topmost_merged(*self.config_store.read_pair("launcher_topmost.toml"))
         self.commander.force_reload()
         self.commander_path = self.commander.path
         self.refresh_programs()
@@ -305,7 +317,11 @@ class LauncherEngine:
         return q if q else "*"
 
     def save_topmost(self) -> None:
-        save_topmost(self.topmost, self.topmost_path)
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("launcher_topmost.toml")
+        if self.topmost_path.resolve() == self.config_store.write_path("launcher_topmost.toml").resolve():
+            save_topmost_delta(self.topmost, repo, self.topmost_path)
+        else:
+            save_topmost(self.topmost, self.topmost_path)
         self._notify_mutated()
 
     def set_topmost(self, raw_query: str, item_id: str) -> None:

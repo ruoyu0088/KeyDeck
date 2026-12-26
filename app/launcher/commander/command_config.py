@@ -944,14 +944,22 @@ class CommandConfig:
         without editing ``commands.toml``.
         """
         if self._config_store is not None:
-            self._path = self._config_store.read_path("commander/commands.toml")
-            primary = self._path
+            repo_cmd, local_cmd = self._config_store.read_pair("commander/commands.toml")
+            if repo_cmd is not None and local_cmd is not None:
+                # Primary is repo commands.toml; local commands.toml is layered right after it
+                # so local rules/commands extend & take priority over repo defaults.
+                self._path = repo_cmd
+                primary_list = [repo_cmd, local_cmd]
+            else:
+                self._path = local_cmd or repo_cmd or self._config_store.write_path("commander/commands.toml")
+                primary_list = [self._path]
+
             others = [
                 p
                 for rel, p in self._config_store.list_toml_files(subdir="commander", recursive=False)
                 if rel.lower() != "commander/commands.toml"
             ]
-            return [primary] + others
+            return primary_list + others
 
         primary = self._path
         try:

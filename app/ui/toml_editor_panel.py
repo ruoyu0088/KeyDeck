@@ -37,8 +37,8 @@ def _describe_keydeck_toml(store: ConfigStore, rel: str, p: Path) -> TomlFileEnt
 
     kind = store.source_kind(rel)
     if kind == "override":
-        short_tag = "覆盖"
-        full_desc = f"[本地覆盖] {desc}"
+        short_tag = "合并"
+        full_desc = f"[已合并：configs + configs.local] {desc}"
     elif kind == "local_only":
         short_tag = "本地"
         full_desc = f"[仅本地] {desc}"
@@ -154,10 +154,21 @@ class TomlEditorPanel(_KitTomlEditorPanel):
                 imgui.text_unformatted(lbl)
 
         if not store.is_direct_repo_mode:
+            # Allow quick toggle between viewing repo default vs editing local overlay
+            if cur_rel and kind == "override" and self._current_path is not None:
+                is_viewing_repo = self._current_path.resolve() == store.repo_path(cur_rel).resolve()
+                imgui.same_line(0.0, 10.0)
+                if is_viewing_repo:
+                    if imgui.small_button("切到本地增量##kd_toml_sw_local"):
+                        self.select_file(store.user_path(cur_rel))
+                else:
+                    if imgui.small_button("查看仓库默认##kd_toml_sw_repo"):
+                        self.select_file(store.repo_path(cur_rel))
+
             can_reset = bool(cur_rel and kind == "override")
-            imgui.same_line(0.0, 12.0)
+            imgui.same_line(0.0, 10.0)
             imgui.begin_disabled(not can_reset)
-            if imgui.small_button("还原默认##kd_toml_reset") and cur_rel:
+            if imgui.small_button("清除本地增量##kd_toml_reset") and cur_rel:
                 ok, msg = store.reset_to_default(cur_rel)
                 if ok:
                     self.refresh_file_list()

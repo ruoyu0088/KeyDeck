@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .config_store import deep_merge_dicts, merge_table_list, read_toml_dict
 from .keymap import (
     ActionSpec,
     ConfigError,
@@ -348,6 +349,42 @@ def load_profile_toml(path: Path, *, base_dir: Path | list[Path] | None = None) 
         base_dir=base_dir if base_dir is not None else path.parent,
         default_name=path.stem,
         path=path,
+    )
+
+
+def load_profile_merged(
+    repo_path: Path | None,
+    local_path: Path | None,
+    *,
+    base_dir: Path | list[Path] | None = None,
+) -> RemapperProfile:
+    """Load and merge ``repo_path`` and ``local_path`` (local wins per key/rule)."""
+    has_repo = repo_path is not None and repo_path.exists()
+    has_local = local_path is not None and local_path.exists()
+    if not has_repo and not has_local:
+        raise ConfigError(f"找不到遥控器配置文件: {local_path or repo_path}")
+    if has_repo and not has_local and repo_path is not None:
+        return load_profile_toml(repo_path, base_dir=base_dir)
+    if has_local and not has_repo and local_path is not None:
+        return load_profile_toml(local_path, base_dir=base_dir)
+
+    assert repo_path is not None and local_path is not None
+    base = read_toml_dict(repo_path)
+    over = read_toml_dict(local_path)
+    merged = deep_merge_dicts(
+        {k: v for k, v in base.items() if k != "window_rules"},
+        {k: v for k, v in over.items() if k != "window_rules"},
+    )
+    merged["window_rules"] = merge_table_list(
+        base.get("window_rules", []) if isinstance(base.get("window_rules"), list) else [],
+        over.get("window_rules", []) if isinstance(over.get("window_rules"), list) else [],
+        lambda r: str(r.get("name", "")).strip().lower() or None,
+    )
+    return parse_profile_dict(
+        merged,
+        base_dir=base_dir if base_dir is not None else local_path.parent,
+        default_name=local_path.stem,
+        path=local_path,
     )
 
 

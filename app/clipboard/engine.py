@@ -17,10 +17,10 @@ from .config import (
     ClipGroup,
     ClipItem,
     ClipboardConfig,
-    load_clipboard_config,
-    load_clips,
-    save_clipboard_config,
-    save_clips,
+    load_clipboard_config_merged,
+    load_clips_merged,
+    save_clipboard_config_delta,
+    save_clips_delta,
 )
 from .store import ClipboardStore, HistoryEntry
 from .win32_clip import (
@@ -131,8 +131,12 @@ class ClipboardEngine:
         self.clips_path = self.config_store.read_path("clips.toml")
         self.db_path = self.data_dir / "clipboard.db"
 
-        self.config: ClipboardConfig = load_clipboard_config(self.config_path)
-        self.groups, self.clips = load_clips(self.clips_path)
+        self.config: ClipboardConfig = load_clipboard_config_merged(
+            *self.config_store.read_pair("clipboard.toml")
+        )
+        self.groups, self.clips = load_clips_merged(
+            *self.config_store.read_pair("clips.toml")
+        )
         self.store = ClipboardStore(self.db_path)
 
         self._monitor: ClipboardMonitorThread | None = None
@@ -204,20 +208,22 @@ class ClipboardEngine:
 
     def save_config(self) -> None:
         dst = self.config_store.write_path("clipboard.toml")
-        save_clipboard_config(self.config, dst)
-        self.config_path = dst
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("clipboard.toml")
+        save_clipboard_config_delta(self.config, repo, dst)
+        self.config_path = self.config_store.read_path("clipboard.toml")
 
     def save_clips(self) -> None:
         dst = self.config_store.write_path("clips.toml")
-        save_clips(self.groups, self.clips, dst)
-        self.clips_path = dst
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("clips.toml")
+        save_clips_delta(self.groups, self.clips, repo, dst)
+        self.clips_path = self.config_store.read_path("clips.toml")
         self._revision += 1
 
     def reload_all(self) -> str:
         self.config_path = self.config_store.read_path("clipboard.toml")
         self.clips_path = self.config_store.read_path("clips.toml")
-        self.config = load_clipboard_config(self.config_path)
-        self.groups, self.clips = load_clips(self.clips_path)
+        self.config = load_clipboard_config_merged(*self.config_store.read_pair("clipboard.toml"))
+        self.groups, self.clips = load_clips_merged(*self.config_store.read_pair("clips.toml"))
         self._revision += 1
         return f"已重载剪贴板配置: {len(self.groups)} 分组 · {len(self.clips)} 固定片段 · {self.store.count()} 条历史"
 

@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.config_store import deep_merge_dicts, merge_table_list, read_toml_dict
 from ..core.toml_config import _toml_key, _toml_val
 
 
@@ -85,23 +86,10 @@ def default_groups() -> list[LauncherGroup]:
     ]
 
 
-def load_launcher_config(path: Path) -> LauncherConfig:
-    if not path.exists():
-        cfg = LauncherConfig(
-            scan_dirs=[
-                ScanDirSpec(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs", 3, True),
-                ScanDirSpec(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", 3, True),
-                ScanDirSpec(r"C:\portable_apps", 2, True),
-            ]
-        )
-        save_launcher_config(cfg, path)
-        return cfg
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return LauncherConfig()
-
+def _parse_launcher_config_dict(data: dict) -> LauncherConfig:
     sec = data.get("launcher", {})
+    if not isinstance(sec, dict):
+        sec = {}
     raw_dirs = data.get("scan_dirs", [])
     dirs: list[ScanDirSpec] = []
     if isinstance(raw_dirs, list):
@@ -151,6 +139,137 @@ def load_launcher_config(path: Path) -> LauncherConfig:
     )
 
 
+def load_launcher_config(path: Path) -> LauncherConfig:
+    if not path.exists():
+        cfg = LauncherConfig(
+            scan_dirs=[
+                ScanDirSpec(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs", 3, True),
+                ScanDirSpec(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", 3, True),
+                ScanDirSpec(r"C:\portable_apps", 2, True),
+            ]
+        )
+        save_launcher_config(cfg, path)
+        return cfg
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return LauncherConfig()
+    return _parse_launcher_config_dict(data)
+
+
+def load_launcher_config_merged(repo_path: Path | None, local_path: Path | None) -> LauncherConfig:
+    has_repo = repo_path is not None and repo_path.exists()
+    has_local = local_path is not None and local_path.exists()
+    if not has_repo and not has_local:
+        target = local_path or repo_path
+        if target is not None:
+            return load_launcher_config(target)
+        return LauncherConfig()
+    base = read_toml_dict(repo_path) if has_repo and repo_path is not None else {}
+    over = read_toml_dict(local_path) if has_local and local_path is not None else {}
+    merged = {
+        "launcher": deep_merge_dicts(
+            base.get("launcher", {}) if isinstance(base.get("launcher"), dict) else {},
+            over.get("launcher", {}) if isinstance(over.get("launcher"), dict) else {},
+        ),
+        "scan_dirs": merge_table_list(
+            base.get("scan_dirs", []) if isinstance(base.get("scan_dirs"), list) else [],
+            over.get("scan_dirs", []) if isinstance(over.get("scan_dirs"), list) else [],
+            lambda d: str(d.get("path", "")).strip().lower() or None,
+        ),
+        "openers": merge_table_list(
+            base.get("openers", []) if isinstance(base.get("openers"), list) else [],
+            over.get("openers", []) if isinstance(over.get("openers"), list) else [],
+            lambda o: str(o.get("id", "")).strip().lower() or None,
+        ),
+    }
+    return _parse_launcher_config_dict(merged)
+
+
+def save_launcher_config_delta(cfg: LauncherConfig, repo_path: Path | None, local_path: Path) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_launcher_config(cfg, local_path)
+        return
+    base = load_launcher_config(repo_path)
+    scalar_fields = [
+        ("enabled", bool(cfg.enabled), bool(base.enabled)),
+        ("hotkey", cfg.hotkey, base.hotkey),
+        ("commander_prefix", cfg.commander_prefix, base.commander_prefix),
+        ("win_settings_prefix", cfg.win_settings_prefix, base.win_settings_prefix),
+        ("apps_prefix", cfg.apps_prefix, base.apps_prefix),
+        ("favorites_prefix", cfg.favorites_prefix, base.favorites_prefix),
+        ("mix_commander_without_prefix", bool(cfg.mix_commander_without_prefix), bool(base.mix_commander_without_prefix)),
+        ("auto_hide_on_blur", bool(cfg.auto_hide_on_blur), bool(base.auto_hide_on_blur)),
+        ("max_results", int(cfg.max_results), int(base.max_results)),
+        ("font_size", int(cfg.font_size), int(base.font_size)),
+        ("width", int(cfg.width), int(base.width)),
+        ("height", int(cfg.height), int(base.height)),
+        ("extensions", list(cfg.extensions), list(base.extensions)),
+        ("exclude_keywords", list(cfg.exclude_keywords), list(base.exclude_keywords)),
+    ]
+    diff_scalars = [(k, v) for k, v, bv in scalar_fields if v != bv]
+
+    base_dirs = {d.path.strip().lower(): d for d in base.scan_dirs}
+    cur_dir_keys = set()
+    delta_dirs: list[ScanDirSpec] = []
+    for d in cfg.scan_dirs:
+        k = d.path.strip().lower()
+        cur_dir_keys.add(k)
+        if base_dirs.get(k) != d:
+            delta_dirs.append(d)
+    for k, bd in base_dirs.items():
+        if k not in cur_dir_keys and bd.enabled:
+            delta_dirs.append(ScanDirSpec(path=bd.path, max_depth=bd.max_depth, enabled=False))
+
+    base_openers = {o.id.strip().lower(): o for o in base.openers}
+    cur_op_keys = set()
+    delta_openers: list[OpenerRule] = []
+    for o in cfg.openers:
+        k = o.id.strip().lower()
+        cur_op_keys.add(k)
+        if base_openers.get(k) != o:
+            delta_openers.append(o)
+    for k, bo in base_openers.items():
+        if k not in cur_op_keys and bo.enabled:
+            delta_openers.append(
+                OpenerRule(id=bo.id, name=bo.name, match=list(bo.match), program=bo.program, args=bo.args, enabled=False)
+            )
+
+    if not diff_scalars and not delta_dirs and not delta_openers:
+        local_path.unlink(missing_ok=True)
+        return
+
+    lines = ["# KeyDeck 启动器本地叠加设置（仅保存与 configs/launcher.toml 的差异）"]
+    if diff_scalars:
+        lines.extend(["", "[launcher]"])
+        for k, v in diff_scalars:
+            lines.append(f"{k} = {_toml_val(v)}")
+    for d in delta_dirs:
+        lines.extend([
+            "",
+            "[[scan_dirs]]",
+            f"path = {_toml_val(d.path)}",
+            f"max_depth = {_toml_val(int(d.max_depth))}",
+            f"enabled = {_toml_val(bool(d.enabled))}",
+        ])
+    for o in delta_openers:
+        lines.extend([
+            "",
+            "[[openers]]",
+            f"id = {_toml_val(o.id)}",
+            f"name = {_toml_val(o.name)}",
+            f"match = {_toml_val(list(o.match))}",
+            f"program = {_toml_val(o.program)}",
+            f"args = {_toml_val(o.args)}",
+            f"enabled = {_toml_val(bool(o.enabled))}",
+        ])
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(text, encoding="utf-8")
+
+
 def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
     lines = [
         "# KeyDeck 启动器设置 (TOML)",
@@ -197,14 +316,7 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
-    if not path.exists():
-        return default_groups(), []
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return default_groups(), []
-
+def _parse_favorites_dict(data: dict) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
     raw_groups = data.get("groups")
     if isinstance(raw_groups, list) and raw_groups:
         groups = [
@@ -235,6 +347,86 @@ def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]
                 )
             )
     return groups, items
+
+
+def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
+    if not path.exists():
+        return default_groups(), []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default_groups(), []
+    return _parse_favorites_dict(data)
+
+
+def load_favorites_merged(
+    repo_path: Path | None,
+    local_path: Path | None,
+) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
+    base = read_toml_dict(repo_path) if repo_path is not None and repo_path.exists() else {}
+    over = read_toml_dict(local_path) if local_path is not None and local_path.exists() else {}
+    if not base and not over:
+        return default_groups(), []
+    merged = {
+        "groups": merge_table_list(
+            base.get("groups", []) if isinstance(base.get("groups"), list) else [],
+            over.get("groups", []) if isinstance(over.get("groups"), list) else [],
+            lambda g: str(g.get("id", "")).strip().lower() or None,
+        ),
+        "items": merge_table_list(
+            base.get("items", []) if isinstance(base.get("items"), list) else [],
+            over.get("items", []) if isinstance(over.get("items"), list) else [],
+            lambda it: (
+                (str(it.get("group", "tools")).strip().lower() or "tools", str(it.get("name", "")).strip().lower())
+                if str(it.get("name", "")).strip()
+                else None
+            ),
+        ),
+    }
+    return _parse_favorites_dict(merged)
+
+
+def save_favorites_delta(
+    groups: list[LauncherGroup],
+    items: list[FavoriteItem],
+    repo_path: Path | None,
+    local_path: Path,
+) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_favorites(groups, items, local_path)
+        return
+    base_groups, base_items = load_favorites(repo_path)
+    base_g_map = {g.id.lower(): g for g in base_groups}
+    delta_groups = [g for g in groups if base_g_map.get(g.id.lower()) != g]
+
+    def _key(it: FavoriteItem) -> tuple[str, str]:
+        return (it.group.strip().lower() or "tools", it.name.strip().lower())
+
+    base_i_map = {_key(it): it for it in base_items}
+    cur_keys = set()
+    delta_items: list[FavoriteItem] = []
+    for it in items:
+        k = _key(it)
+        cur_keys.add(k)
+        if base_i_map.get(k) != it:
+            delta_items.append(it)
+    for k, bit in base_i_map.items():
+        if k not in cur_keys and bit.enabled:
+            delta_items.append(
+                FavoriteItem(
+                    name=bit.name,
+                    command=bit.command,
+                    group=bit.group,
+                    subtitle=bit.subtitle,
+                    keywords=bit.keywords,
+                    enabled=False,
+                    opener=bit.opener,
+                )
+            )
+    if not delta_groups and not delta_items:
+        local_path.unlink(missing_ok=True)
+        return
+    save_favorites(delta_groups, delta_items, local_path)
 
 
 def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path: Path) -> None:
@@ -268,13 +460,7 @@ def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path:
     path.write_text(text, encoding="utf-8")
 
 
-def load_win_settings(path: Path) -> list[WinSettingItem]:
-    if not path.exists():
-        return []
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
+def _parse_win_settings_dict(data: dict) -> list[WinSettingItem]:
     items: list[WinSettingItem] = []
     for it in data.get("items", []):
         if isinstance(it, dict) and str(it.get("name", "")).strip():
@@ -287,6 +473,57 @@ def load_win_settings(path: Path) -> list[WinSettingItem]:
                 )
             )
     return items
+
+
+def load_win_settings(path: Path) -> list[WinSettingItem]:
+    if not path.exists():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    return _parse_win_settings_dict(data)
+
+
+def load_win_settings_merged(repo_path: Path | None, local_path: Path | None) -> list[WinSettingItem]:
+    base = read_toml_dict(repo_path) if repo_path is not None and repo_path.exists() else {}
+    over = read_toml_dict(local_path) if local_path is not None and local_path.exists() else {}
+    if not base and not over:
+        return []
+    merged = {
+        "items": merge_table_list(
+            base.get("items", []) if isinstance(base.get("items"), list) else [],
+            over.get("items", []) if isinstance(over.get("items"), list) else [],
+            lambda it: str(it.get("name", "")).strip().lower() or None,
+        )
+    }
+    return _parse_win_settings_dict(merged)
+
+
+def save_win_settings_delta(
+    items: list[WinSettingItem],
+    repo_path: Path | None,
+    local_path: Path,
+) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_win_settings(items, local_path)
+        return
+    base_items = load_win_settings(repo_path)
+    base_map = {it.name.strip().lower(): it for it in base_items}
+    cur_keys = set()
+    delta: list[WinSettingItem] = []
+    for it in items:
+        k = it.name.strip().lower()
+        cur_keys.add(k)
+        if base_map.get(k) != it:
+            delta.append(it)
+    for k, bit in base_map.items():
+        if k not in cur_keys and bit.enabled:
+            delta.append(WinSettingItem(name=bit.name, command=bit.command, keywords=bit.keywords, enabled=False))
+    if not delta:
+        local_path.unlink(missing_ok=True)
+        return
+    save_win_settings(delta, local_path)
 
 
 def save_win_settings(items: list[WinSettingItem], path: Path) -> None:
@@ -341,6 +578,27 @@ def load_topmost(path: Path) -> dict[str, str]:
     except Exception:
         pass
     return {}
+
+
+def load_topmost_merged(repo_path: Path | None, local_path: Path | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if repo_path is not None and repo_path.exists():
+        out.update(load_topmost(repo_path))
+    if local_path is not None and local_path.exists():
+        out.update(load_topmost(local_path))
+    return out
+
+
+def save_topmost_delta(topmost: dict[str, str], repo_path: Path | None, local_path: Path) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_topmost(topmost, local_path)
+        return
+    base = load_topmost(repo_path)
+    delta = {k: v for k, v in topmost.items() if base.get(k) != v}
+    if not delta:
+        local_path.unlink(missing_ok=True)
+        return
+    save_topmost(delta, local_path)
 
 
 def save_topmost(topmost: dict[str, str], path: Path) -> None:

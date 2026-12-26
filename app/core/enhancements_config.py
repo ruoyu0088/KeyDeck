@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .config_store import deep_merge_dicts, merge_table_list, read_toml_dict
 from .toml_config import _toml_val
 
 
@@ -365,19 +366,16 @@ def serialize_enhancements_toml(cfg: EnhancementsConfig) -> str:
     return "\n".join(lines)
 
 
-def load_enhancements_toml(path: Path) -> EnhancementsConfig:
-    if not path.exists():
-        cfg = EnhancementsConfig()
-        save_enhancements_toml(cfg, path)
-        return cfg
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return EnhancementsConfig()
-
+def _parse_enhancements_dict(data: dict[str, Any]) -> EnhancementsConfig:
     layers = data.get("layers", {})
+    if not isinstance(layers, dict):
+        layers = {}
     app_hk = data.get("app_hotkeys", {})
+    if not isinstance(app_hk, dict):
+        app_hk = {}
     ime_sec = data.get("ime_indicator", {})
+    if not isinstance(ime_sec, dict):
+        ime_sec = {}
     ime = ImeConfig(
         enabled=bool(ime_sec.get("enabled", True)),
         poll_ms=max(50, min(1000, int(ime_sec.get("poll_ms", 150)))),
@@ -448,6 +446,8 @@ def load_enhancements_toml(path: Path) -> EnhancementsConfig:
         app_groups = default_app_groups()
 
     hs_sec = data.get("hotstrings", {})
+    if not isinstance(hs_sec, dict):
+        hs_sec = {}
     raw_items = hs_sec.get("items")
     if isinstance(raw_items, list):
         hotstrings = [
@@ -479,6 +479,272 @@ def load_enhancements_toml(path: Path) -> EnhancementsConfig:
         hotstrings=hotstrings,
         ime=ime,
     )
+
+
+def load_enhancements_toml(path: Path) -> EnhancementsConfig:
+    if not path.exists():
+        cfg = EnhancementsConfig()
+        save_enhancements_toml(cfg, path)
+        return cfg
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return EnhancementsConfig()
+    return _parse_enhancements_dict(data)
+
+
+def load_enhancements_merged(
+    repo_path: Path | None,
+    local_path: Path | None,
+) -> EnhancementsConfig:
+    has_repo = repo_path is not None and repo_path.exists()
+    has_local = local_path is not None and local_path.exists()
+    if not has_repo and not has_local:
+        target = local_path or repo_path
+        cfg = EnhancementsConfig()
+        if target is not None:
+            save_enhancements_toml(cfg, target)
+        return cfg
+    base = read_toml_dict(repo_path) if has_repo and repo_path is not None else {}
+    over = read_toml_dict(local_path) if has_local and local_path is not None else {}
+
+    merged: dict[str, Any] = {
+        "layers": deep_merge_dicts(
+            base.get("layers", {}) if isinstance(base.get("layers"), dict) else {},
+            over.get("layers", {}) if isinstance(over.get("layers"), dict) else {},
+        ),
+        "app_hotkeys": deep_merge_dicts(
+            base.get("app_hotkeys", {}) if isinstance(base.get("app_hotkeys"), dict) else {},
+            over.get("app_hotkeys", {}) if isinstance(over.get("app_hotkeys"), dict) else {},
+        ),
+        "ime_indicator": deep_merge_dicts(
+            base.get("ime_indicator", {}) if isinstance(base.get("ime_indicator"), dict) else {},
+            over.get("ime_indicator", {}) if isinstance(over.get("ime_indicator"), dict) else {},
+        ),
+    }
+
+    if isinstance(base.get("layer_bindings"), list) or isinstance(over.get("layer_bindings"), list):
+        merged["layer_bindings"] = merge_table_list(
+            base.get("layer_bindings", []) if isinstance(base.get("layer_bindings"), list) else [],
+            over.get("layer_bindings", []) if isinstance(over.get("layer_bindings"), list) else [],
+            lambda b: (
+                str(b.get("layer", "f13")).strip().lower(),
+                str(b.get("trigger", "")).strip().lower(),
+                str(b.get("app_filter", "")).strip().lower(),
+            ) if str(b.get("trigger", "")).strip() else None,
+        )
+
+    if isinstance(base.get("app_groups"), list) or isinstance(over.get("app_groups"), list):
+        merged["app_groups"] = merge_table_list(
+            base.get("app_groups", []) if isinstance(base.get("app_groups"), list) else [],
+            over.get("app_groups", []) if isinstance(over.get("app_groups"), list) else [],
+            lambda g: str(g.get("name", "")).strip().lower() or None,
+        )
+
+    base_hs = base.get("hotstrings", {}) if isinstance(base.get("hotstrings"), dict) else {}
+    over_hs = over.get("hotstrings", {}) if isinstance(over.get("hotstrings"), dict) else {}
+    merged_hs = deep_merge_dicts(
+        {k: v for k, v in base_hs.items() if k != "items"},
+        {k: v for k, v in over_hs.items() if k != "items"},
+    )
+    if isinstance(base_hs.get("items"), list) or isinstance(over_hs.get("items"), list):
+        merged_hs["items"] = merge_table_list(
+            base_hs.get("items", []) if isinstance(base_hs.get("items"), list) else [],
+            over_hs.get("items", []) if isinstance(over_hs.get("items"), list) else [],
+            lambda it: str(it.get("trigger", "")).strip() or None,
+        )
+    merged["hotstrings"] = merged_hs
+    return _parse_enhancements_dict(merged)
+
+
+def save_enhancements_delta(
+    cfg: EnhancementsConfig,
+    repo_path: Path | None,
+    local_path: Path,
+) -> None:
+    if repo_path is None or repo_path.resolve() == local_path.resolve() or not repo_path.exists():
+        save_enhancements_toml(cfg, local_path)
+        return
+    base = load_enhancements_toml(repo_path)
+
+    layer_diffs = [
+        (k, v)
+        for k, v, bv in [
+            ("f13_layer_enabled", bool(cfg.f13_layer_enabled), bool(base.f13_layer_enabled)),
+            ("f13_tap_ms", int(cfg.f13_tap_ms), int(base.f13_tap_ms)),
+            ("numpad_enter_layer_enabled", bool(cfg.numpad_enter_layer_enabled), bool(base.numpad_enter_layer_enabled)),
+            ("j_macro_enabled", bool(cfg.j_macro_enabled), bool(base.j_macro_enabled)),
+            ("j_tap_ms", int(cfg.j_tap_ms), int(base.j_tap_ms)),
+            ("j_passthrough_letters", cfg.j_passthrough_letters, base.j_passthrough_letters),
+            ("space_esc_enabled", bool(cfg.space_esc_enabled), bool(base.space_esc_enabled)),
+            ("japanese_layout_enabled", bool(cfg.japanese_layout_enabled), bool(base.japanese_layout_enabled)),
+        ]
+        if v != bv
+    ]
+    app_hk_diff = bool(cfg.app_hotkeys_enabled) != bool(base.app_hotkeys_enabled)
+
+    ime, bime = cfg.ime, base.ime
+    ime_diffs = [
+        (k, v)
+        for k, v, bv in [
+            ("enabled", bool(ime.enabled), bool(bime.enabled)),
+            ("poll_ms", int(ime.poll_ms), int(bime.poll_ms)),
+            ("offset_x", int(ime.offset_x), int(bime.offset_x)),
+            ("offset_y", int(ime.offset_y), int(bime.offset_y)),
+            ("font_size", int(ime.font_size), int(bime.font_size)),
+            ("font_name", ime.font_name, bime.font_name),
+            ("color_cn_bg", _norm_hex(ime.color_cn_bg, "#C00000"), _norm_hex(bime.color_cn_bg, "#C00000")),
+            ("color_cn_text", _norm_hex(ime.color_cn_text, "#FFFF00"), _norm_hex(bime.color_cn_text, "#FFFF00")),
+            ("color_en_bg", _norm_hex(ime.color_en_bg, "#0047AB"), _norm_hex(bime.color_en_bg, "#0047AB")),
+            ("color_en_text", _norm_hex(ime.color_en_text, "#FFFFFF"), _norm_hex(bime.color_en_text, "#FFFFFF")),
+            ("color_jp_bg", _norm_hex(ime.color_jp_bg, "#FFFFFF"), _norm_hex(bime.color_jp_bg, "#FFFFFF")),
+            ("color_jp_text", _norm_hex(ime.color_jp_text, "#C00000"), _norm_hex(bime.color_jp_text, "#C00000")),
+            ("transparency", int(ime.transparency), int(bime.transparency)),
+            ("show_on_english", bool(ime.show_on_english), bool(bime.show_on_english)),
+            ("hide_in_fullscreen", bool(ime.hide_in_fullscreen), bool(bime.hide_in_fullscreen)),
+        ]
+        if v != bv
+    ]
+
+    hs_diffs = [
+        (k, v)
+        for k, v, bv in [
+            ("enabled", bool(cfg.hotstrings_enabled), bool(base.hotstrings_enabled)),
+            ("end_chars", cfg.hotstring_end_chars, base.hotstring_end_chars),
+        ]
+        if v != bv
+    ]
+
+    def _lb_key(b: LayerBinding) -> tuple[str, str, str]:
+        return (b.layer.strip().lower(), b.trigger.strip().lower(), b.app_filter.strip().lower())
+
+    base_lb = {_lb_key(b): b for b in base.layer_bindings}
+    cur_lb_keys = set()
+    delta_lb: list[LayerBinding] = []
+    for b in cfg.layer_bindings:
+        k = _lb_key(b)
+        cur_lb_keys.add(k)
+        if base_lb.get(k) != b:
+            delta_lb.append(b)
+    for k, bb in base_lb.items():
+        if k not in cur_lb_keys and bb.enabled:
+            delta_lb.append(
+                LayerBinding(
+                    layer=bb.layer,
+                    trigger=bb.trigger,
+                    action_type=bb.action_type,
+                    action_value=bb.action_value,
+                    app_filter=bb.app_filter,
+                    enabled=False,
+                    note=bb.note,
+                )
+            )
+
+    base_ag = {g.name.strip().lower(): g for g in base.app_groups}
+    cur_ag_keys = set()
+    delta_ag: list[AppHotkeyGroup] = []
+    for g in cfg.app_groups:
+        k = g.name.strip().lower()
+        cur_ag_keys.add(k)
+        if base_ag.get(k) != g:
+            delta_ag.append(g)
+    for k, bg in base_ag.items():
+        if k not in cur_ag_keys and bg.enabled:
+            delta_ag.append(
+                AppHotkeyGroup(
+                    name=bg.name,
+                    enabled=False,
+                    processes=list(bg.processes),
+                    title_contains=list(bg.title_contains),
+                    class_name=bg.class_name,
+                    bindings=list(bg.bindings),
+                )
+            )
+
+    base_hs_items = {e.trigger.strip(): e for e in base.hotstrings}
+    cur_hs_keys = set()
+    delta_hs_items: list[HotstringEntry] = []
+    for e in cfg.hotstrings:
+        k = e.trigger.strip()
+        cur_hs_keys.add(k)
+        if base_hs_items.get(k) != e:
+            delta_hs_items.append(e)
+    for k, be in base_hs_items.items():
+        if k not in cur_hs_keys and be.enabled:
+            delta_hs_items.append(HotstringEntry(trigger=be.trigger, replacement=be.replacement, enabled=False))
+
+    if (
+        not layer_diffs
+        and not app_hk_diff
+        and not ime_diffs
+        and not hs_diffs
+        and not delta_lb
+        and not delta_ag
+        and not delta_hs_items
+    ):
+        local_path.unlink(missing_ok=True)
+        return
+
+    lines: list[str] = ["# KeyDeck 主键盘增强本地叠加配置（仅保存与 configs/enhancements.toml 的差异）"]
+    if layer_diffs:
+        lines.extend(["", "[layers]"])
+        for k, v in layer_diffs:
+            lines.append(f"{k} = {_toml_val(v)}")
+    if app_hk_diff:
+        lines.extend(["", "[app_hotkeys]", f"enabled = {_toml_val(bool(cfg.app_hotkeys_enabled))}"])
+    if ime_diffs:
+        lines.extend(["", "[ime_indicator]"])
+        for k, v in ime_diffs:
+            lines.append(f"{k} = {_toml_val(v)}")
+    if hs_diffs:
+        lines.extend(["", "[hotstrings]"])
+        for k, v in hs_diffs:
+            lines.append(f"{k} = {_toml_val(v)}")
+    for b in delta_lb:
+        lines.extend([
+            "",
+            "[[layer_bindings]]",
+            f"layer = {_toml_val(b.layer)}",
+            f"trigger = {_toml_val(b.trigger)}",
+            f"action_type = {_toml_val(b.action_type)}",
+            f"action_value = {_toml_val(b.action_value)}",
+            f"app_filter = {_toml_val(b.app_filter)}",
+            f"enabled = {_toml_val(bool(b.enabled))}",
+            f"note = {_toml_val(b.note)}",
+        ])
+    for g in delta_ag:
+        lines.extend([
+            "",
+            "[[app_groups]]",
+            f"name = {_toml_val(g.name)}",
+            f"enabled = {_toml_val(bool(g.enabled))}",
+            f"processes = {_toml_val(list(g.processes))}",
+            f"title_contains = {_toml_val(list(g.title_contains))}",
+            f"class_name = {_toml_val(g.class_name)}",
+        ])
+        for ab in g.bindings:
+            lines.extend([
+                "",
+                "[[app_groups.bindings]]",
+                f"trigger = {_toml_val(ab.trigger)}",
+                f"action_type = {_toml_val(ab.action_type)}",
+                f"action_value = {_toml_val(ab.action_value)}",
+                f"enabled = {_toml_val(bool(ab.enabled))}",
+                f"note = {_toml_val(ab.note)}",
+            ])
+    for entry in delta_hs_items:
+        lines.extend([
+            "",
+            "[[hotstrings.items]]",
+            f"trigger = {_toml_val(entry.trigger)}",
+            f"replacement = {_toml_val(entry.replacement)}",
+            f"enabled = {_toml_val(bool(entry.enabled))}",
+        ])
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    local_path.parent.mkdir(parents=True, exist_ok=True)
+    local_path.write_text(text, encoding="utf-8")
 
 
 def save_enhancements_toml(cfg: EnhancementsConfig, path: Path) -> None:

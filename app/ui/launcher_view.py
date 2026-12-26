@@ -119,13 +119,13 @@ class LauncherOverlayView:
             self._execute_item(items[self.selected_idx])
             return
 
-        # Dynamic font scale (0 = follow KeyDeck global UI font size, else custom px)
+        # Dynamic font scale (integer px to avoid fractional FreeType glyph-height jitter)
         cfg_sz = int(getattr(self.launcher.config, "font_size", 0) or 0)
-        base_sz = float(cfg_sz) if cfg_sz >= 12 else float(fonts.ui_size)
-        input_sz = max(14.0, base_sz + 2.5)
-        title_sz = max(12.0, base_sz)
-        sub_sz = max(10.5, base_sz - 3.0)
-        pill_sz = max(10.5, base_sz - 3.5)
+        base_sz = int(cfg_sz) if cfg_sz >= 12 else int(round(fonts.ui_size))
+        input_sz = float(max(14, base_sz + 2))
+        title_sz = float(max(12, base_sz))
+        sub_sz = float(max(11, base_sz - 3))
+        pill_sz = float(max(11, base_sz - 3))
 
         # ---- 1. Search Input Row (clean full-width input + gear settings icon button) ----
         btn_w = 38.0

@@ -101,8 +101,8 @@ def draw_clip_card(
     p0 = imgui.get_cursor_screen_pos()
     row_w = max(120.0, imgui.get_content_region_avail().x)
 
-    body_sz = float(style.body_font_size) if style.body_font_size >= 10 else max(12.0, base_font_size - 0.5)
-    meta_sz = float(style.meta_font_size) if style.meta_font_size >= 9 else max(10.0, body_sz - 3.0)
+    body_sz = float(int(style.body_font_size)) if style.body_font_size >= 10 else float(max(12, int(round(base_font_size))))
+    meta_sz = float(int(style.meta_font_size)) if style.meta_font_size >= 9 else float(max(11, int(body_sz) - 3))
     line_gap = float(max(0, style.body_line_spacing))
 
     # Group directory entry (when browsing ";" or "分组 ;")
@@ -583,13 +583,13 @@ class ClipboardOverlayView:
             self._activate_selected(items, plain_only=bool(io.key_shift))
             return
 
-        # Dynamic font scale
+        # Dynamic font scale (integer px to avoid fractional FreeType glyph-height jitter)
         cfg_sz = int(getattr(self.clipboard.config, "font_size", 0) or 0)
-        base_sz = float(cfg_sz) if cfg_sz >= 12 else float(fonts.ui_size)
-        input_sz = max(13.0, base_sz + 1.0)
-        title_sz = max(12.0, base_sz - 0.5)
-        sub_sz = max(10.5, base_sz - 3.0)
-        pill_sz = max(10.5, base_sz - 3.5)
+        base_sz = float(cfg_sz if cfg_sz >= 12 else int(round(fonts.ui_size)))
+        input_sz = float(max(13, int(base_sz) + 1))
+        title_sz = float(max(12, int(base_sz)))
+        sub_sz = float(max(11, int(base_sz) - 3))
+        pill_sz = float(max(11, int(base_sz) - 3))
 
         # ---- 1. Search Bar + Pin + F1 Settings ----
         if not popup_open and not imgui.is_any_item_active() and (

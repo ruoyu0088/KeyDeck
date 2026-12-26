@@ -1,0 +1,1203 @@
+# ---------------------------------------------------------------------------
+# WinMergeU — 239 menu command(s)
+# source: resource 0x006D + resource 0x006E + resource 0x0064
+# paste the entries you need into commands.toml, then run  c reload
+#   menu = <id>  →  PostMessage(hwnd, WM_COMMAND, id, 0)
+# ---------------------------------------------------------------------------
+[[rules]]
+exe = "WinMergeU"
+
+  [[rules.commands]]
+  name = "Text"
+  subtitle = "File › New › Text"
+  menu = 57600
+
+  [[rules.commands]]
+  name = "Table"
+  subtitle = "File › New › Table"
+  menu = 34164
+
+  [[rules.commands]]
+  name = "Binary"
+  subtitle = "File › New › Binary"
+  menu = 34165
+
+  [[rules.commands]]
+  name = "Image"
+  subtitle = "File › New › Image"
+  menu = 34166
+
+  [[rules.commands]]
+  name = "Webpage"
+  subtitle = "File › New › Webpage"
+  menu = 34167
+
+  [[rules.commands]]
+  name = "Text"
+  subtitle = "File › New (3 panes) › Text"
+  menu = 32767
+
+  [[rules.commands]]
+  name = "Table"
+  subtitle = "File › New (3 panes) › Table"
+  menu = 34168
+
+  [[rules.commands]]
+  name = "Binary"
+  subtitle = "File › New (3 panes) › Binary"
+  menu = 34169
+
+  [[rules.commands]]
+  name = "Image"
+  subtitle = "File › New (3 panes) › Image"
+  menu = 34170
+
+  [[rules.commands]]
+  name = "Webpage"
+  subtitle = "File › New (3 panes) › Webpage"
+  menu = 34171
+
+  [[rules.commands]]
+  name = "Open..."
+  subtitle = "File › Open...  —  Ctrl+O"
+  menu = 57601
+
+  [[rules.commands]]
+  name = "Open Conflict File..."
+  subtitle = "File › Open Conflict File..."
+  menu = 33121
+
+  [[rules.commands]]
+  name = "Open Clipboard"
+  subtitle = "File › Open Clipboard"
+  menu = 33140
+
+  [[rules.commands]]
+  name = "Open Project..."
+  subtitle = "File › Open Project...  —  Ctrl+J"
+  menu = 33116
+
+  [[rules.commands]]
+  name = "Save Project..."
+  subtitle = "File › Save Project..."
+  menu = 33119
+
+  [[rules.commands]]
+  name = "Save"
+  subtitle = "File › Save  —  Ctrl+S"
+  menu = 57603
+
+  [[rules.commands]]
+  name = "Save Left"
+  subtitle = "File › Save › Save Left"
+  menu = 32768
+
+  [[rules.commands]]
+  name = "Save Middle"
+  subtitle = "File › Save › Save Middle"
+  menu = 32769
+
+  [[rules.commands]]
+  name = "Save Right"
+  subtitle = "File › Save › Save Right"
+  menu = 32770
+
+  [[rules.commands]]
+  name = "Save Left As..."
+  subtitle = "File › Save As › Save Left As..."
+  menu = 32771
+
+  [[rules.commands]]
+  name = "Save Middle As..."
+  subtitle = "File › Save As › Save Middle As..."
+  menu = 32772
+
+  [[rules.commands]]
+  name = "Save Right As..."
+  subtitle = "File › Save As › Save Right As..."
+  menu = 32773
+
+  [[rules.commands]]
+  name = "Print..."
+  subtitle = "File › Print...  —  Ctrl+P"
+  menu = 57607
+
+  [[rules.commands]]
+  name = "Page Setup..."
+  subtitle = "File › Page Setup..."
+  menu = 57605
+
+  [[rules.commands]]
+  name = "Print Preview..."
+  subtitle = "File › Print Preview..."
+  menu = 57609
+
+  [[rules.commands]]
+  name = "Left Read-Only"
+  subtitle = "File › Read-Only › Left Read-Only"
+  menu = 32774
+
+  [[rules.commands]]
+  name = "Middle Read-Only"
+  subtitle = "File › Read-Only › Middle Read-Only"
+  menu = 32775
+
+  [[rules.commands]]
+  name = "Right Read-Only"
+  subtitle = "File › Read-Only › Right Read-Only"
+  menu = 32776
+
+  [[rules.commands]]
+  name = "Windows (CRLF)"
+  subtitle = "File › Convert Line Endings to › Windows (CRLF)"
+  menu = 32777
+
+  [[rules.commands]]
+  name = "Unix (LF)"
+  subtitle = "File › Convert Line Endings to › Unix (LF)"
+  menu = 32778
+
+  [[rules.commands]]
+  name = "Mac (CR)"
+  subtitle = "File › Convert Line Endings to › Mac (CR)"
+  menu = 32779
+
+  [[rules.commands]]
+  name = "Merge Mode"
+  subtitle = "File › Merge Mode  —  F9"
+  menu = 32780
+
+  [[rules.commands]]
+  name = "Reload"
+  subtitle = "File › Reload  —  Ctrl+F5"
+  menu = 32789
+
+  [[rules.commands]]
+  name = "File Encoding..."
+  subtitle = "File › File Encoding..."
+  menu = 33120
+
+  [[rules.commands]]
+  name = "Text"
+  subtitle = "File › Recompare As › Text"
+  menu = 32871
+
+  [[rules.commands]]
+  name = "Table"
+  subtitle = "File › Recompare As › Table"
+  menu = 32872
+
+  [[rules.commands]]
+  name = "Binary"
+  subtitle = "File › Recompare As › Binary"
+  menu = 32873
+
+  [[rules.commands]]
+  name = "Image"
+  subtitle = "File › Recompare As › Image"
+  menu = 32874
+
+  [[rules.commands]]
+  name = "Webpage"
+  subtitle = "File › Recompare As › Webpage"
+  menu = 32875
+
+  [[rules.commands]]
+  name = "< Empty >"
+  subtitle = "File › Recompare As › < Empty >"
+  menu = 32887
+
+  [[rules.commands]]
+  name = "< Empty >"
+  subtitle = "File › Recent Files or Folders › < Empty >"
+  menu = 35451
+
+  [[rules.commands]]
+  name = "Exit"
+  subtitle = "File › Exit  —  Ctrl+Q"
+  menu = 57665
+
+  [[rules.commands]]
+  name = "Undo"
+  subtitle = "Edit › Undo  —  Ctrl+Z"
+  menu = 57643
+
+  [[rules.commands]]
+  name = "Redo"
+  subtitle = "Edit › Redo  —  Ctrl+Y"
+  menu = 57644
+
+  [[rules.commands]]
+  name = "Cut"
+  subtitle = "Edit › Cut  —  Ctrl+X"
+  menu = 57635
+
+  [[rules.commands]]
+  name = "Copy"
+  subtitle = "Edit › Copy  —  Ctrl+C"
+  menu = 57634
+
+  [[rules.commands]]
+  name = "Paste"
+  subtitle = "Edit › Paste  —  Ctrl+V"
+  menu = 57637
+
+  [[rules.commands]]
+  name = "Select Line Difference"
+  subtitle = "Edit › Select Line Difference  —  F4"
+  menu = 32784
+
+  [[rules.commands]]
+  name = "Select All"
+  subtitle = "Edit › Select All  —  Ctrl+A"
+  menu = 57642
+
+  [[rules.commands]]
+  name = "Find..."
+  subtitle = "Edit › Find...  —  Ctrl+F"
+  menu = 57636
+
+  [[rules.commands]]
+  name = "Replace..."
+  subtitle = "Edit › Replace...  —  Ctrl+H"
+  menu = 57641
+
+  [[rules.commands]]
+  name = "Marker..."
+  subtitle = "Edit › Marker...  —  Ctrl+Shift+M"
+  menu = 21312
+
+  [[rules.commands]]
+  name = "Copy With Line Numbers"
+  subtitle = "Edit › Advanced › Copy With Line Numbers  —  Ctrl+Shift+C"
+  menu = 32788
+
+  [[rules.commands]]
+  name = "Toggle Bookmark"
+  subtitle = "Edit › Bookmarks › Toggle Bookmark  —  Ctrl+F2"
+  menu = 33145
+
+  [[rules.commands]]
+  name = "Next Bookmark"
+  subtitle = "Edit › Bookmarks › Next Bookmark  —  F2"
+  menu = 33146
+
+  [[rules.commands]]
+  name = "Previous Bookmark"
+  subtitle = "Edit › Bookmarks › Previous Bookmark  —  Shift+F2"
+  menu = 33147
+
+  [[rules.commands]]
+  name = "Clear All Bookmarks"
+  subtitle = "Edit › Bookmarks › Clear All Bookmarks"
+  menu = 33148
+
+  [[rules.commands]]
+  name = "Go to..."
+  subtitle = "Edit › Go to...  —  Ctrl+G"
+  menu = 32785
+
+  [[rules.commands]]
+  name = "Options..."
+  subtitle = "Edit › Options...  —  Ctrl+,"
+  menu = 32786
+
+  [[rules.commands]]
+  name = "Select Font..."
+  subtitle = "View › Select Font..."
+  menu = 32816
+
+  [[rules.commands]]
+  name = "Use Default Font"
+  subtitle = "View › Use Default Font"
+  menu = 32817
+
+  [[rules.commands]]
+  name = "Zoom In"
+  subtitle = "View › Zoom › Zoom In  —  Ctrl++"
+  menu = 33206
+
+  [[rules.commands]]
+  name = "Zoom Out"
+  subtitle = "View › Zoom › Zoom Out  —  Ctrl+-"
+  menu = 33207
+
+  [[rules.commands]]
+  name = "Normal"
+  subtitle = "View › Zoom › Normal  —  Ctrl+*"
+  menu = 33208
+
+  [[rules.commands]]
+  name = "No Highlighting"
+  subtitle = "View › Syntax Highlight › No Highlighting"
+  menu = 33151
+
+  [[rules.commands]]
+  name = "ABAP"
+  subtitle = "View › Syntax Highlight › A-L › ABAP"
+  menu = 33152
+
+  [[rules.commands]]
+  name = "Ada"
+  subtitle = "View › Syntax Highlight › A-L › Ada"
+  menu = 33153
+
+  [[rules.commands]]
+  name = "ASP"
+  subtitle = "View › Syntax Highlight › A-L › ASP"
+  menu = 33154
+
+  [[rules.commands]]
+  name = "AutoIt"
+  subtitle = "View › Syntax Highlight › A-L › AutoIt"
+  menu = 33155
+
+  [[rules.commands]]
+  name = "Basic"
+  subtitle = "View › Syntax Highlight › A-L › Basic"
+  menu = 33156
+
+  [[rules.commands]]
+  name = "Batch"
+  subtitle = "View › Syntax Highlight › A-L › Batch"
+  menu = 33157
+
+  [[rules.commands]]
+  name = "C/C++"
+  subtitle = "View › Syntax Highlight › A-L › C/C++"
+  menu = 33158
+
+  [[rules.commands]]
+  name = "C#"
+  subtitle = "View › Syntax Highlight › A-L › C#"
+  menu = 33159
+
+  [[rules.commands]]
+  name = "CSS"
+  subtitle = "View › Syntax Highlight › A-L › CSS"
+  menu = 33160
+
+  [[rules.commands]]
+  name = "DCL"
+  subtitle = "View › Syntax Highlight › A-L › DCL"
+  menu = 33161
+
+  [[rules.commands]]
+  name = "D"
+  subtitle = "View › Syntax Highlight › A-L › D"
+  menu = 33162
+
+  [[rules.commands]]
+  name = "Fortran"
+  subtitle = "View › Syntax Highlight › A-L › Fortran"
+  menu = 33163
+
+  [[rules.commands]]
+  name = "F#"
+  subtitle = "View › Syntax Highlight › A-L › F#"
+  menu = 33164
+
+  [[rules.commands]]
+  name = "Go"
+  subtitle = "View › Syntax Highlight › A-L › Go"
+  menu = 33165
+
+  [[rules.commands]]
+  name = "HTML"
+  subtitle = "View › Syntax Highlight › A-L › HTML"
+  menu = 33166
+
+  [[rules.commands]]
+  name = "INI"
+  subtitle = "View › Syntax Highlight › A-L › INI"
+  menu = 33167
+
+  [[rules.commands]]
+  name = "InnoSetup"
+  subtitle = "View › Syntax Highlight › A-L › InnoSetup"
+  menu = 33168
+
+  [[rules.commands]]
+  name = "InstallShield"
+  subtitle = "View › Syntax Highlight › A-L › InstallShield"
+  menu = 33169
+
+  [[rules.commands]]
+  name = "Java"
+  subtitle = "View › Syntax Highlight › A-L › Java"
+  menu = 33170
+
+  [[rules.commands]]
+  name = "JavaScript"
+  subtitle = "View › Syntax Highlight › A-L › JavaScript"
+  menu = 33171
+
+  [[rules.commands]]
+  name = "JSON"
+  subtitle = "View › Syntax Highlight › A-L › JSON"
+  menu = 33172
+
+  [[rules.commands]]
+  name = "AutoLISP"
+  subtitle = "View › Syntax Highlight › A-L › AutoLISP"
+  menu = 33173
+
+  [[rules.commands]]
+  name = "Lua"
+  subtitle = "View › Syntax Highlight › A-L › Lua"
+  menu = 33174
+
+  [[rules.commands]]
+  name = "MATLAB"
+  subtitle = "View › Syntax Highlight › A-L › MATLAB"
+  menu = 33175
+
+  [[rules.commands]]
+  name = "NSIS"
+  subtitle = "View › Syntax Highlight › A-L › NSIS"
+  menu = 33176
+
+  [[rules.commands]]
+  name = "Pascal"
+  subtitle = "View › Syntax Highlight › M-Z › Pascal"
+  menu = 33177
+
+  [[rules.commands]]
+  name = "Perl"
+  subtitle = "View › Syntax Highlight › M-Z › Perl"
+  menu = 33178
+
+  [[rules.commands]]
+  name = "PHP"
+  subtitle = "View › Syntax Highlight › M-Z › PHP"
+  menu = 33179
+
+  [[rules.commands]]
+  name = "Portable Object"
+  subtitle = "View › Syntax Highlight › M-Z › Portable Object"
+  menu = 33180
+
+  [[rules.commands]]
+  name = "PowerShell"
+  subtitle = "View › Syntax Highlight › M-Z › PowerShell"
+  menu = 33181
+
+  [[rules.commands]]
+  name = "Python"
+  subtitle = "View › Syntax Highlight › M-Z › Python"
+  menu = 33182
+
+  [[rules.commands]]
+  name = "REXX"
+  subtitle = "View › Syntax Highlight › M-Z › REXX"
+  menu = 33183
+
+  [[rules.commands]]
+  name = "Resources"
+  subtitle = "View › Syntax Highlight › M-Z › Resources"
+  menu = 33184
+
+  [[rules.commands]]
+  name = "Ruby"
+  subtitle = "View › Syntax Highlight › M-Z › Ruby"
+  menu = 33185
+
+  [[rules.commands]]
+  name = "Rust"
+  subtitle = "View › Syntax Highlight › M-Z › Rust"
+  menu = 33186
+
+  [[rules.commands]]
+  name = "SGML"
+  subtitle = "View › Syntax Highlight › M-Z › SGML"
+  menu = 33187
+
+  [[rules.commands]]
+  name = "Shell"
+  subtitle = "View › Syntax Highlight › M-Z › Shell"
+  menu = 33188
+
+  [[rules.commands]]
+  name = "SIOD"
+  subtitle = "View › Syntax Highlight › M-Z › SIOD"
+  menu = 33189
+
+  [[rules.commands]]
+  name = "Smarty"
+  subtitle = "View › Syntax Highlight › M-Z › Smarty"
+  menu = 33190
+
+  [[rules.commands]]
+  name = "SQL"
+  subtitle = "View › Syntax Highlight › M-Z › SQL"
+  menu = 33191
+
+  [[rules.commands]]
+  name = "TCL"
+  subtitle = "View › Syntax Highlight › M-Z › TCL"
+  menu = 33192
+
+  [[rules.commands]]
+  name = "TEX"
+  subtitle = "View › Syntax Highlight › M-Z › TEX"
+  menu = 33193
+
+  [[rules.commands]]
+  name = "Verilog"
+  subtitle = "View › Syntax Highlight › M-Z › Verilog"
+  menu = 33194
+
+  [[rules.commands]]
+  name = "VHDL"
+  subtitle = "View › Syntax Highlight › M-Z › VHDL"
+  menu = 33195
+
+  [[rules.commands]]
+  name = "XML"
+  subtitle = "View › Syntax Highlight › M-Z › XML"
+  menu = 33196
+
+  [[rules.commands]]
+  name = "All Lines"
+  subtitle = "View › Diff Context › All Lines"
+  menu = 33218
+
+  [[rules.commands]]
+  name = "0 Lines"
+  subtitle = "View › Diff Context › 0 Lines"
+  menu = 33219
+
+  [[rules.commands]]
+  name = "1 Line"
+  subtitle = "View › Diff Context › 1 Line"
+  menu = 33220
+
+  [[rules.commands]]
+  name = "3 Lines"
+  subtitle = "View › Diff Context › 3 Lines"
+  menu = 33221
+
+  [[rules.commands]]
+  name = "5 Lines"
+  subtitle = "View › Diff Context › 5 Lines"
+  menu = 33222
+
+  [[rules.commands]]
+  name = "7 Lines"
+  subtitle = "View › Diff Context › 7 Lines"
+  menu = 33223
+
+  [[rules.commands]]
+  name = "9 Lines"
+  subtitle = "View › Diff Context › 9 Lines"
+  menu = 33224
+
+  [[rules.commands]]
+  name = "Toggle All and 0-9 Lines"
+  subtitle = "View › Diff Context › Toggle All and 0-9 Lines  —  Ctrl+D"
+  menu = 33225
+
+  [[rules.commands]]
+  name = "Invert (Hide Different Lines)"
+  subtitle = "View › Diff Context › Invert (Hide Different Lines)"
+  menu = 33226
+
+  [[rules.commands]]
+  name = "Lock Panes"
+  subtitle = "View › Lock Panes"
+  menu = 33205
+
+  [[rules.commands]]
+  name = "View Whitespace"
+  subtitle = "View › View Whitespace"
+  menu = 32818
+
+  [[rules.commands]]
+  name = "View EOL"
+  subtitle = "View › View EOL"
+  menu = 32815
+
+  [[rules.commands]]
+  name = "View Line Differences"
+  subtitle = "View › View Line Differences"
+  menu = 32823
+
+  [[rules.commands]]
+  name = "View Line Numbers"
+  subtitle = "View › View Line Numbers"
+  menu = 32825
+
+  [[rules.commands]]
+  name = "View Margins"
+  subtitle = "View › View Margins"
+  menu = 21402
+
+  [[rules.commands]]
+  name = "View Top Margins"
+  subtitle = "View › View Top Margins"
+  menu = 21404
+
+  [[rules.commands]]
+  name = "Wrap Lines"
+  subtitle = "View › Wrap Lines"
+  menu = 21403
+
+  [[rules.commands]]
+  name = "Swap 1st | 2nd"
+  subtitle = "View › Swap Panes › Swap 1st | 2nd"
+  menu = 34172
+
+  [[rules.commands]]
+  name = "Swap 2nd | 3rd"
+  subtitle = "View › Swap Panes › Swap 2nd | 3rd"
+  menu = 34173
+
+  [[rules.commands]]
+  name = "Swap 1st | 3rd"
+  subtitle = "View › Swap Panes › Swap 1st | 3rd"
+  menu = 34174
+
+  [[rules.commands]]
+  name = "Split Vertically"
+  subtitle = "View › Split Vertically"
+  menu = 33228
+
+  [[rules.commands]]
+  name = "View Tab Bar"
+  subtitle = "View › Tab Bar › View Tab Bar"
+  menu = 32826
+
+  [[rules.commands]]
+  name = "On Title Bar"
+  subtitle = "View › Tab Bar › On Title Bar"
+  menu = 35743
+
+  [[rules.commands]]
+  name = "None"
+  subtitle = "View › Toolbar › None"
+  menu = 33200
+
+  [[rules.commands]]
+  name = "Small"
+  subtitle = "View › Toolbar › Small"
+  menu = 33201
+
+  [[rules.commands]]
+  name = "Medium"
+  subtitle = "View › Toolbar › Medium"
+  menu = 33202
+
+  [[rules.commands]]
+  name = "Big"
+  subtitle = "View › Toolbar › Big"
+  menu = 33203
+
+  [[rules.commands]]
+  name = "Huge"
+  subtitle = "View › Toolbar › Huge"
+  menu = 33204
+
+  [[rules.commands]]
+  name = "Menu Bar"
+  subtitle = "View › Menu Bar"
+  menu = 33277
+
+  [[rules.commands]]
+  name = "Status Bar"
+  subtitle = "View › Status Bar"
+  menu = 59393
+
+  [[rules.commands]]
+  name = "Diff Pane"
+  subtitle = "View › Diff Pane"
+  menu = 32819
+
+  [[rules.commands]]
+  name = "Location Pane"
+  subtitle = "View › Location Pane"
+  menu = 32820
+
+  [[rules.commands]]
+  name = "Output Pane"
+  subtitle = "View › Output Pane"
+  menu = 32822
+
+  [[rules.commands]]
+  name = "Refresh"
+  subtitle = "View › Refresh  —  F5"
+  menu = 32787
+
+  [[rules.commands]]
+  name = "Next Difference"
+  subtitle = "Merge › Next Difference  —  Alt+Down"
+  menu = 32833
+
+  [[rules.commands]]
+  name = "Previous Difference"
+  subtitle = "Merge › Previous Difference  —  Alt+Up"
+  menu = 32832
+
+  [[rules.commands]]
+  name = "Next Conflict"
+  subtitle = "Merge › Next Conflict  —  Alt+Shift+Down"
+  menu = 32835
+
+  [[rules.commands]]
+  name = "Previous Conflict"
+  subtitle = "Merge › Previous Conflict  —  Alt+Shift+Up"
+  menu = 32834
+
+  [[rules.commands]]
+  name = "First Difference"
+  subtitle = "Merge › First Difference  —  Alt+Home"
+  menu = 32850
+
+  [[rules.commands]]
+  name = "Current Difference"
+  subtitle = "Merge › Current Difference  —  Alt+Enter"
+  menu = 32851
+
+  [[rules.commands]]
+  name = "Last Difference"
+  subtitle = "Merge › Last Difference  —  Alt+End"
+  menu = 32852
+
+  [[rules.commands]]
+  name = "Next Difference (Left/Middle)"
+  subtitle = "Merge › Advanced › Next Difference (Left/Middle)  —  Alt+1"
+  menu = 32837
+
+  [[rules.commands]]
+  name = "Previous Difference (Left/Middle)"
+  subtitle = "Merge › Advanced › Previous Difference (Left/Middle)  —  Alt+Shift+1"
+  menu = 32836
+
+  [[rules.commands]]
+  name = "Next Difference (Left/Right)"
+  subtitle = "Merge › Advanced › Next Difference (Left/Right)  —  Alt+2"
+  menu = 32839
+
+  [[rules.commands]]
+  name = "Previous Difference (Left/Right)"
+  subtitle = "Merge › Advanced › Previous Difference (Left/Right)  —  Alt+Shift+2"
+  menu = 32838
+
+  [[rules.commands]]
+  name = "Next Difference (Middle/Right)"
+  subtitle = "Merge › Advanced › Next Difference (Middle/Right)  —  Alt+3"
+  menu = 32841
+
+  [[rules.commands]]
+  name = "Previous Difference (Middle/Right)"
+  subtitle = "Merge › Advanced › Previous Difference (Middle/Right)  —  Alt+Shift+3"
+  menu = 32840
+
+  [[rules.commands]]
+  name = "Next Left-Only Difference"
+  subtitle = "Merge › Advanced › Next Left-Only Difference  —  Alt+7"
+  menu = 32845
+
+  [[rules.commands]]
+  name = "Previous Left-Only Difference"
+  subtitle = "Merge › Advanced › Previous Left-Only Difference  —  Alt+Shift+7"
+  menu = 32842
+
+  [[rules.commands]]
+  name = "Next Middle-Only Difference"
+  subtitle = "Merge › Advanced › Next Middle-Only Difference  —  Alt+8"
+  menu = 32847
+
+  [[rules.commands]]
+  name = "Previous Middle-Only Difference"
+  subtitle = "Merge › Advanced › Previous Middle-Only Difference  —  Alt+Shift+8"
+  menu = 32846
+
+  [[rules.commands]]
+  name = "Next Right-Only Difference"
+  subtitle = "Merge › Advanced › Next Right-Only Difference  —  Alt+9"
+  menu = 32849
+
+  [[rules.commands]]
+  name = "Previous Right-Only Difference"
+  subtitle = "Merge › Advanced › Previous Right-Only Difference  —  Alt+Shift+9"
+  menu = 32848
+
+  [[rules.commands]]
+  name = "Middle"
+  subtitle = "Merge › Advanced › Copy from Left to › Middle"
+  menu = 33235
+
+  [[rules.commands]]
+  name = "Right"
+  subtitle = "Merge › Advanced › Copy from Left to › Right"
+  menu = 33236
+
+  [[rules.commands]]
+  name = "Left"
+  subtitle = "Merge › Advanced › Copy from Middle to › Left"
+  menu = 33239
+
+  [[rules.commands]]
+  name = "Right"
+  subtitle = "Merge › Advanced › Copy from Middle to › Right"
+  menu = 33240
+
+  [[rules.commands]]
+  name = "Left"
+  subtitle = "Merge › Advanced › Copy from Right to › Left"
+  menu = 33244
+
+  [[rules.commands]]
+  name = "Middle"
+  subtitle = "Merge › Advanced › Copy from Right to › Middle"
+  menu = 33243
+
+  [[rules.commands]]
+  name = "Middle"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Left to › Middle"
+  menu = 33251
+
+  [[rules.commands]]
+  name = "Right"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Left to › Right"
+  menu = 33252
+
+  [[rules.commands]]
+  name = "Left"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Middle to › Left"
+  menu = 33255
+
+  [[rules.commands]]
+  name = "Right"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Middle to › Right"
+  menu = 33256
+
+  [[rules.commands]]
+  name = "Left"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Right to › Left"
+  menu = 33260
+
+  [[rules.commands]]
+  name = "Middle"
+  subtitle = "Merge › Advanced › Copy Selected Lines from Right to › Middle"
+  menu = 33259
+
+  [[rules.commands]]
+  name = "Copy to Right"
+  subtitle = "Merge › Copy to Right  —  Alt+Right"
+  menu = 32853
+
+  [[rules.commands]]
+  name = "Copy to Left"
+  subtitle = "Merge › Copy to Left  —  Alt+Left"
+  menu = 32854
+
+  [[rules.commands]]
+  name = "Copy from Left"
+  subtitle = "Merge › Copy from Left  —  Alt+Shift+Right"
+  menu = 33247
+
+  [[rules.commands]]
+  name = "Copy from Right"
+  subtitle = "Merge › Copy from Right  —  Alt+Shift+Left"
+  menu = 33248
+
+  [[rules.commands]]
+  name = "Copy to Right and Advance"
+  subtitle = "Merge › Copy to Right and Advance  —  Ctrl+Alt+Right"
+  menu = 32855
+
+  [[rules.commands]]
+  name = "Copy to Left and Advance"
+  subtitle = "Merge › Copy to Left and Advance  —  Ctrl+Alt+Left"
+  menu = 32856
+
+  [[rules.commands]]
+  name = "Copy All to Right"
+  subtitle = "Merge › Copy All to Right"
+  menu = 32857
+
+  [[rules.commands]]
+  name = "Copy All to Left"
+  subtitle = "Merge › Copy All to Left"
+  menu = 32858
+
+  [[rules.commands]]
+  name = "Auto Merge"
+  subtitle = "Merge › Auto Merge  —  Ctrl+Alt+M"
+  menu = 32859
+
+  [[rules.commands]]
+  name = "Add Synchronization Point"
+  subtitle = "Merge › Add Synchronization Point  —  Alt+S"
+  menu = 33230
+
+  [[rules.commands]]
+  name = "Clear Synchronization Points"
+  subtitle = "Merge › Clear Synchronization Points"
+  menu = 33231
+
+  [[rules.commands]]
+  name = "Filters..."
+  subtitle = "Tools › Filters..."
+  menu = 32866
+
+  [[rules.commands]]
+  name = "Generate Patch..."
+  subtitle = "Tools › Generate Patch..."
+  menu = 32865
+
+  [[rules.commands]]
+  name = "Generate Report..."
+  subtitle = "Tools › Generate Report..."
+  menu = 32868
+
+  [[rules.commands]]
+  name = "Plugin Settings..."
+  subtitle = "Plugins › Plugin Settings..."
+  menu = 33209
+
+  [[rules.commands]]
+  name = "Manual Prediffer"
+  subtitle = "Plugins › Manual Prediffer"
+  menu = 33210
+
+  [[rules.commands]]
+  name = "Automatic Prediffer"
+  subtitle = "Plugins › Automatic Prediffer"
+  menu = 33211
+
+  [[rules.commands]]
+  name = "Manual Unpacking"
+  subtitle = "Plugins › Manual Unpacking"
+  menu = 32880
+
+  [[rules.commands]]
+  name = "Automatic Unpacking"
+  subtitle = "Plugins › Automatic Unpacking"
+  menu = 32881
+
+  [[rules.commands]]
+  name = "Edit with Unpacker..."
+  subtitle = "Plugins › Edit with Unpacker..."
+  menu = 32882
+
+  [[rules.commands]]
+  name = "<PlaceHolder>"
+  subtitle = "Plugins › Prediffer › <PlaceHolder>"
+  menu = 32883
+
+  [[rules.commands]]
+  name = "Apply Prediffer..."
+  subtitle = "Plugins › Apply Prediffer..."
+  menu = 32888
+
+  [[rules.commands]]
+  name = "< Empty >"
+  subtitle = "Plugins › Scripts › < Empty >"
+  menu = 32931
+
+  [[rules.commands]]
+  name = "Transform with Editor Script..."
+  subtitle = "Plugins › Transform with Editor Script..."
+  menu = 32889
+
+  [[rules.commands]]
+  name = "< Empty >"
+  subtitle = "Plugins › Scripts for Copying › Scripts › < Empty >"
+  menu = 32932
+
+  [[rules.commands]]
+  name = "Select Editor Script..."
+  subtitle = "Plugins › Scripts for Copying › Select Editor Script..."
+  menu = 32890
+
+  [[rules.commands]]
+  name = "Reload Plugins"
+  subtitle = "Plugins › Reload Plugins"
+  menu = 32886
+
+  [[rules.commands]]
+  name = "Close"
+  subtitle = "Window › Close  —  Ctrl+W"
+  menu = 57602
+
+  [[rules.commands]]
+  name = "Close All"
+  subtitle = "Window › Close All"
+  menu = 32897
+
+  [[rules.commands]]
+  name = "Change Pane"
+  subtitle = "Window › Change Pane  —  F6"
+  menu = 57680
+
+  [[rules.commands]]
+  name = "Split"
+  subtitle = "Window › Split"
+  menu = 57653
+
+  [[rules.commands]]
+  name = "Tile Horizontally"
+  subtitle = "Window › Tile Horizontally"
+  menu = 57651
+
+  [[rules.commands]]
+  name = "Tile Vertically"
+  subtitle = "Window › Tile Vertically"
+  menu = 57652
+
+  [[rules.commands]]
+  name = "Cascade"
+  subtitle = "Window › Cascade"
+  menu = 57650
+
+  [[rules.commands]]
+  name = "WinMerge Help"
+  subtitle = "Help › WinMerge Help  —  F1"
+  menu = 32912
+
+  [[rules.commands]]
+  name = "Release Notes"
+  subtitle = "Help › Release Notes"
+  menu = 33401
+
+  [[rules.commands]]
+  name = "Translations"
+  subtitle = "Help › Translations"
+  menu = 33402
+
+  [[rules.commands]]
+  name = "Configuration"
+  subtitle = "Help › Configuration"
+  menu = 32913
+
+  [[rules.commands]]
+  name = "GNU General Public License"
+  subtitle = "Help › GNU General Public License"
+  menu = 32914
+
+  [[rules.commands]]
+  name = "About WinMerge..."
+  subtitle = "Help › About WinMerge..."
+  menu = 57664
+
+  [[rules.commands]]
+  name = "Show Identical Items"
+  subtitle = "View › Show Identical Items"
+  menu = 32800
+
+  [[rules.commands]]
+  name = "Show Different Items"
+  subtitle = "View › Show Different Items"
+  menu = 32801
+
+  [[rules.commands]]
+  name = "Show Left Unique Items"
+  subtitle = "View › Show Left Unique Items"
+  menu = 32802
+
+  [[rules.commands]]
+  name = "Show Middle Unique Items"
+  subtitle = "View › Show Middle Unique Items"
+  menu = 32803
+
+  [[rules.commands]]
+  name = "Show Right Unique Items"
+  subtitle = "View › Show Right Unique Items"
+  menu = 32804
+
+  [[rules.commands]]
+  name = "Show Skipped Items"
+  subtitle = "View › Show Skipped Items"
+  menu = 32806
+
+  [[rules.commands]]
+  name = "Show Binary Files"
+  subtitle = "View › Show Binary Files"
+  menu = 32805
+
+  [[rules.commands]]
+  name = "Show Left Only Different Items"
+  subtitle = "View › 3-way Compare › Show Left Only Different Items"
+  menu = 32807
+
+  [[rules.commands]]
+  name = "Show Middle Only Different Items"
+  subtitle = "View › 3-way Compare › Show Middle Only Different Items"
+  menu = 32808
+
+  [[rules.commands]]
+  name = "Show Right Only Different Items"
+  subtitle = "View › 3-way Compare › Show Right Only Different Items"
+  menu = 32809
+
+  [[rules.commands]]
+  name = "Show Left Only Missing Items"
+  subtitle = "View › 3-way Compare › Show Left Only Missing Items"
+  menu = 32810
+
+  [[rules.commands]]
+  name = "Show Middle Only Missing Items"
+  subtitle = "View › 3-way Compare › Show Middle Only Missing Items"
+  menu = 32811
+
+  [[rules.commands]]
+  name = "Show Right Only Missing Items"
+  subtitle = "View › 3-way Compare › Show Right Only Missing Items"
+  menu = 32812
+
+  [[rules.commands]]
+  name = "Show Hidden Items"
+  subtitle = "View › Show Hidden Items"
+  menu = 33117
+
+  [[rules.commands]]
+  name = "Tree Mode"
+  subtitle = "View › Tree Mode"
+  menu = 32827
+
+  [[rules.commands]]
+  name = "All Subfolders"
+  subtitle = "View › Expand Subfolders › All Subfolders"
+  menu = 32828
+
+  [[rules.commands]]
+  name = "Different Subfolders"
+  subtitle = "View › Expand Subfolders › Different Subfolders"
+  menu = 32830
+
+  [[rules.commands]]
+  name = "Identical Subfolders"
+  subtitle = "View › Expand Subfolders › Identical Subfolders"
+  menu = 32831
+
+  [[rules.commands]]
+  name = "Collapse All Subfolders"
+  subtitle = "View › Collapse All Subfolders"
+  menu = 32829
+
+  [[rules.commands]]
+  name = "Compare Statistics..."
+  subtitle = "View › Compare Statistics..."
+  menu = 32821
+
+  [[rules.commands]]
+  name = "Compare"
+  subtitle = "Merge › Compare  —  Enter"
+  menu = 32869
+
+  [[rules.commands]]
+  name = "Delete"
+  subtitle = "Merge › Delete  —  Del"
+  menu = 32860
+
+  [[rules.commands]]
+  name = "Customize Columns..."
+  subtitle = "Tools › Customize Columns..."
+  menu = 32864
+
+  [[rules.commands]]
+  name = "Recent Projects"
+  subtitle = "File › Recent Projects"
+  menu = 35401

@@ -1,0 +1,310 @@
+# Flow Commander — command definitions
+# Edit this file, then run the built-in "Reload Config" entry in Flow
+# Launcher (type the action keyword, then "reload") to apply the change
+# without restarting Flow Launcher. Changes are also picked up
+# automatically on the next query, but an explicit reload tells you
+# immediately whether the file parsed.
+#
+# Every other *.toml in this folder is merged in as well (this file first,
+# then the rest in name order) — that is how the "<exe>_menu.toml" files
+# written by "c dump menu" take effect without copying anything here. Only
+# [settings] is read from this file; a broken extra file is skipped and
+# reported, and duplicate commands (same name + action) are dropped.
+#
+# Match fields (optional, case-insensitive substring):
+#   exe    — process name, e.g. "notepad", "brave", "code"
+#   class  — window class name
+#   title  — window title
+# If none are set, the rule matches every window.
+#
+# Key notation: modifier+key, e.g. "ctrl+n", "ctrl+shift+s", "win+d"
+# Modifiers: ctrl, alt, shift, win
+# Named keys: enter, esc, tab, space, backspace, delete, home, end,
+#             up, down, left, right, f1-f24, volume_up, media_play_pause,
+#             numpad0-9, browser_back, ...
+#
+# In the keys array:
+#   - strings with "+" or known key names → key press
+#   - "tab*3"                            → the same key three times
+#   - other strings                      → literal text typed
+#   - numbers                            → delay (seconds) after the step
+#   - "@..."                             → a command, see below
+#
+# Default delay between steps is 0.05s if not specified.
+#
+# @commands (they replace the old "text:" prefix):
+#   @type:enter          type the literal word "enter"
+#   @paste:C:\dir\x.txt  paste through the clipboard, then restore it
+#   @paste               plain Ctrl+V, clipboard untouched
+#   @clip:some text      put text on the clipboard (it stays there)
+#   @wait:0.5            pause (aliases: @sleep / @delay)
+#   @keys:ctrl+n         press a combo explicitly
+#   @hold:ctrl ... @release:ctrl   press down / let go (for drags)
+#   @click | @click:right | @click:400,300 | @click:right:400,300
+#   @move:400,300        move the pointer
+#   @wheel:up:5          scroll up five notches
+#   @vk:0xB3             any virtual-key code or name
+#   @menu:57664          send a menu command id to the target window
+#                        (combine with keys: @menu:57664, 0.8, "escape")
+# A typo in an @command is reported by "c reload", never silently ignored.
+#
+# Double Commander internal commands:
+#   [[rules.commands]]
+#   name = "Pack files"
+#   dc = "cm_PackFiles"          # any cm_Xxx from the Shift+F12 list
+#   params = ""                  # optional arguments, exactly as typed in
+#                                # DC's command line (quote paths with spaces)
+# A rule can also use `builtin = "dc_commands"` to get every cm_ command
+# at once (see the Double Commander section below).
+#
+# Menu commands (any program with a Win32 menu; also programs that draw their
+# own menu bar but still handle WM_COMMAND, e.g. WinMerge):
+#   [[rules.commands]]
+#   name = "About"
+#   subtitle = "Help › About"
+#   menu = 57664                  # WM_COMMAND id, decimal or 0xE100
+# Generate ids with:
+#   python tools\dump_menus.py --exe winmerge --toml --out winmerge_menus.toml
+# or, straight from Flow Launcher (writes <exe>_menu.toml into the plugin dir):
+#   c dump menu
+# Open the .toml, copy the entries you want into this file, then `c reload`.
+# Programs that draw their own menu bar expose no HMENU, so the tool reads the
+# RT_MENU resources of the .exe (WinMerge, for example).
+
+# ── Global settings ────────────────────────────────────────────
+# Subtitle text is searchable, so Double Commander commands always carry
+# their English description (easier to type). The Chinese one is optional.
+[settings]
+# true  → "Ctrl+P — Insert current path into the command line. / 将当前路径插入命令行。"
+# false → "Ctrl+P — Insert current path into the command line."
+show_chinese = false
+
+[[rules]]
+exe = "DeepSeek Harness"
+
+  [[rules.commands]]
+  name = "Options"
+  subtitle = "Ctrl+,"
+  keys = ["ctrl+,"]
+
+  [[rules.commands]]
+  name = "Terminal"
+  subtitle = "console, cmd, terminal"
+  keys = ["ctrl+`"]
+  
+  [[rules.commands]]
+  name = "Files"
+  subtitle = "files, explorer"
+  keys = ["ctrl+p"]  
+
+  [[rules.commands]]
+  name = "Rename"
+  subtitle = "rename conversation"
+  keys = ["ctrl+alt+g"]  
+
+
+# ── Notepad ────────────────────────────────────────────────────
+[[rules]]
+exe = "notepad"
+
+  [[rules.commands]]
+  name = "New Document"
+  subtitle = "Ctrl+N — Create a new file"
+  keys = ["ctrl+n", 0.1]
+
+  [[rules.commands]]
+  name = "Save"
+  subtitle = "Ctrl+S — Save current file"
+  keys = ["ctrl+s"]
+
+  [[rules.commands]]
+  name = "Find"
+  subtitle = "Ctrl+F — Find text"
+  keys = ["ctrl+f"]
+
+  [[rules.commands]]
+  name = "Word Wrap Toggle"
+  subtitle = "Alt+V then W — Toggle word wrap"
+  keys = ["alt+v", 0.15, "w"]
+
+  [[rules.commands]]
+  name = "Save As Report"
+  subtitle = "Ctrl+Shift+S, type filename, Enter"
+  keys = ["ctrl+shift+s", 0.3, "report.txt", 0.1, "enter"]
+  
+# ── Double Commander ──────────────────────────────────────────
+# `builtin = "dc_commands"` expands into *every* internal command of the
+# running Double Commander — the same list the Shift+F12 dialog shows —
+# with its English + Chinese description and your current hotkey. The data
+# comes from dc_commands.json, generated by:
+#     python tools\build_dc_commands.py
+# Re-run that after updating Double Commander.
+#
+# Exclude commands with glob patterns, e.g.
+#     exclude = ["cm_Edit", "cm_View*"]
+[[rules]]
+exe = "doublecmd"
+builtin = "dc_commands"
+
+  # Hand-written entries are appended after the generated ones, e.g. to
+  # give a command a nicer name or to send arguments:
+  # [[rules.commands]]
+  # name = "Options (menu id)"
+  # keys = ["alt+o", 0.1, "o"]
+  #
+  # [[rules.commands]]
+  # name = "Change dir to workspace"
+  # dc = "cm_ChangeDir"
+  # params = "C:\\Users\\ruoyu\\workspace"
+
+# ── File Explorer ──────────────────────────────────────────────
+[[rules]]
+exe = "explorer"
+
+  [[rules.commands]]
+  name = "New Folder"
+  subtitle = "Ctrl+Shift+N"
+  keys = ["ctrl+shift+n"]
+
+  [[rules.commands]]
+  name = "Address Bar"
+  subtitle = "Ctrl+L"
+  keys = ["ctrl+l"]
+
+  [[rules.commands]]
+  name = "Paste Path"
+  subtitle = "Ctrl+L, Ctrl+V, Enter"
+  keys = ["ctrl+l", 0.15, "ctrl+v", 0.1, "enter"]
+
+# ── Chrome ─────────────────────────────────────────────────────
+[[rules]]
+exe = "chrome"
+
+  [[rules.commands]]
+  name = "New Tab"
+  subtitle = "Ctrl+T"
+  keys = ["ctrl+t"]
+
+  [[rules.commands]]
+  name = "Close Tab"
+  subtitle = "Ctrl+W"
+  keys = ["ctrl+w"]
+
+  [[rules.commands]]
+  name = "Reopen Closed Tab"
+  subtitle = "Ctrl+Shift+T"
+  keys = ["ctrl+shift+t"]
+
+  [[rules.commands]]
+  name = "DevTools"
+  subtitle = "F12"
+  keys = ["f12", 0.2]
+
+  [[rules.commands]]
+  name = "Address Bar"
+  subtitle = "Ctrl+L"
+  keys = ["ctrl+l"]
+
+  [[rules.commands]]
+  name = "Reload"
+  subtitle = "Ctrl+R"
+  keys = ["ctrl+r"]
+
+# ── Brave ──────────────────────────────────────────────────────
+[[rules]]
+exe = "brave"
+
+  [[rules.commands]]
+  name = "reload deepseek extension"
+  subtilte = ""
+  keys = ["ctrl+t", "brave://extensions/?id=afcilcfbimcafolmgpemidijmbpobaad", "enter", 0.1, "tab", "enter", 0.1, "ctrl+w"]
+
+  [[rules.commands]]
+  name = "New Tab"
+  subtitle = "Ctrl+T"
+  keys = ["ctrl+t"]
+
+  [[rules.commands]]
+  name = "Close Tab"
+  subtitle = "Ctrl+W"
+  keys = ["ctrl+w"]
+
+  [[rules.commands]]
+  name = "DevTools"
+  subtitle = "F12"
+  keys = ["f12", 0.2]
+
+  [[rules.commands]]
+  name = "Address Bar"
+  subtitle = "Ctrl+L"
+  keys = ["ctrl+l"]
+
+# ── VS Code ────────────────────────────────────────────────────
+[[rules]]
+exe = "code"
+
+  [[rules.commands]]
+  name = "Command Palette"
+  subtitle = "Ctrl+Shift+P"
+  keys = ["ctrl+shift+p"]
+
+  [[rules.commands]]
+  name = "Quick Open"
+  subtitle = "Ctrl+P"
+  keys = ["ctrl+p"]
+
+  [[rules.commands]]
+  name = "Toggle Terminal"
+  subtitle = "Ctrl+`"
+  keys = ["ctrl+`"]
+
+# ── WinMerge (demo of `menu = <id>`; see WinMergeU_menu.toml) ──
+# Generated with  "c dump menu"  (or the tools\dump_menus.py CLI), which writes
+# <exe file name>_menu.toml into the plugin folder. That file lists all 194 menu
+# items — keep the ones you want, delete the rest.
+[[rules]]
+exe = "WinMergeU"
+
+  [[rules.commands]]
+  name = "About WinMerge"
+  subtitle = "Help › About WinMerge — version info"
+  menu = 57664
+
+  [[rules.commands]]
+  name = "Configuration"
+  subtitle = "Help › Configuration — WinMerge options"
+  menu = 32913
+
+  # a menu id can also be a step inside a key macro — useful when you want to
+  # do something in the dialog that the menu item opens
+  [[rules.commands]]
+  name = "About, then close"
+  subtitle = "@menu:57664 → wait → Esc"
+  keys = ["@menu:57664", 0.8, "escape"]
+
+# ── Global commands (match every window) ───────────────────────
+[[rules]]
+
+  [[rules.commands]]
+  name = "Show Active Window Info"
+  subtitle = "Display exe, class, title of active window"
+  python = """
+import ctypes, win32process, psutil
+hwnd = ctypes.windll.user32.GetForegroundWindow()
+_, pid = win32process.GetWindowThreadProcessId(hwnd)
+p = psutil.Process(pid)
+buf = ctypes.create_unicode_buffer(256)
+ctypes.windll.user32.GetClassNameW(hwnd, buf, 256)
+length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+tbuf = ctypes.create_unicode_buffer(length+1)
+ctypes.windll.user32.GetWindowTextW(hwnd, tbuf, length+1)
+msg = f'EXE: {p.name()}\\nClass: {buf.value}\\nTitle: {tbuf.value}\\nPID: {pid}'
+win32gui.MessageBox(0, msg, 'Window Info', 0)
+"""
+
+# ── Shorthand example (single command, inline match) ───────────
+# [[commands]]
+# name = "Toggle Desktop"
+# subtitle = "Win+D"
+# exe = ""          # empty = matches everything
+# keys = ["win+d"]

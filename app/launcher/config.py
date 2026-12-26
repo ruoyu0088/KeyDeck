@@ -1,0 +1,268 @@
+"""TOML persistence for KeyDeck Launcher (launcher.toml, favorites.toml, win_settings.toml, mru)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..core.toml_config import _toml_key, _toml_val
+
+
+@dataclass
+class ScanDirSpec:
+    path: str
+    max_depth: int = 2
+    enabled: bool = True
+
+
+@dataclass
+class LauncherGroup:
+    id: str
+    name: str
+    icon: str = "tools"
+    color: str = "accent"
+
+
+@dataclass
+class FavoriteItem:
+    name: str
+    command: str
+    group: str = "tools"
+    subtitle: str = ""
+    keywords: str = ""
+    enabled: bool = True
+
+
+@dataclass
+class WinSettingItem:
+    name: str
+    command: str
+    keywords: str = ""
+    enabled: bool = True
+
+
+@dataclass
+class LauncherConfig:
+    enabled: bool = True
+    hotkey: str = "pause"
+    commander_prefix: str = "c"
+    mix_commander_without_prefix: bool = False
+    auto_hide_on_blur: bool = True
+    max_results: int = 30
+    extensions: list[str] = field(default_factory=lambda: [".exe", ".lnk", ".bat", ".cmd"])
+    exclude_keywords: list[str] = field(
+        default_factory=lambda: ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
+    )
+    scan_dirs: list[ScanDirSpec] = field(default_factory=list)
+
+
+def default_groups() -> list[LauncherGroup]:
+    return [
+        LauncherGroup("folder", "常用文件夹", "folder", "amber"),
+        LauncherGroup("config", "配置相关", "config", "purple"),
+        LauncherGroup("dev", "开发相关", "dev", "cyan"),
+        LauncherGroup("tools", "效率工具", "tools", "accent"),
+        LauncherGroup("device", "硬件桌面", "device", "teal"),
+    ]
+
+
+def load_launcher_config(path: Path) -> LauncherConfig:
+    if not path.exists():
+        cfg = LauncherConfig(
+            scan_dirs=[
+                ScanDirSpec(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs", 3, True),
+                ScanDirSpec(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs", 3, True),
+                ScanDirSpec(r"C:\portable_apps", 2, True),
+            ]
+        )
+        save_launcher_config(cfg, path)
+        return cfg
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return LauncherConfig()
+
+    sec = data.get("launcher", {})
+    raw_dirs = data.get("scan_dirs", [])
+    dirs: list[ScanDirSpec] = []
+    if isinstance(raw_dirs, list):
+        for d in raw_dirs:
+            if isinstance(d, dict) and str(d.get("path", "")).strip():
+                dirs.append(
+                    ScanDirSpec(
+                        path=str(d["path"]).strip(),
+                        max_depth=max(1, min(6, int(d.get("max_depth", 2)))),
+                        enabled=bool(d.get("enabled", True)),
+                    )
+                )
+    return LauncherConfig(
+        enabled=bool(sec.get("enabled", True)),
+        hotkey=str(sec.get("hotkey", "pause")).strip() or "pause",
+        commander_prefix=str(sec.get("commander_prefix", "c")).strip() or "c",
+        mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", False)),
+        auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
+        max_results=max(8, min(100, int(sec.get("max_results", 30)))),
+        extensions=[str(x).lower() for x in sec.get("extensions", [".exe", ".lnk", ".bat", ".cmd"])],
+        exclude_keywords=[str(x).lower() for x in sec.get("exclude_keywords", [])],
+        scan_dirs=dirs,
+    )
+
+
+def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
+    lines = [
+        "# KeyDeck 启动器设置 (TOML)",
+        "",
+        "[launcher]",
+        f"enabled = {_toml_val(bool(cfg.enabled))}",
+        f"hotkey = {_toml_val(cfg.hotkey)}",
+        f"commander_prefix = {_toml_val(cfg.commander_prefix)}",
+        f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
+        f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
+        f"max_results = {_toml_val(int(cfg.max_results))}",
+        f"extensions = {_toml_val(list(cfg.extensions))}",
+        f"exclude_keywords = {_toml_val(list(cfg.exclude_keywords))}",
+    ]
+    for d in cfg.scan_dirs:
+        lines.extend([
+            "",
+            "[[scan_dirs]]",
+            f"path = {_toml_val(d.path)}",
+            f"max_depth = {_toml_val(int(d.max_depth))}",
+            f"enabled = {_toml_val(bool(d.enabled))}",
+        ])
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]:
+    if not path.exists():
+        return default_groups(), []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default_groups(), []
+
+    raw_groups = data.get("groups")
+    if isinstance(raw_groups, list) and raw_groups:
+        groups = [
+            LauncherGroup(
+                id=str(g.get("id", "tools")).strip(),
+                name=str(g.get("name", g.get("id", "未分组"))).strip(),
+                icon=str(g.get("icon", "tools")).strip(),
+                color=str(g.get("color", "accent")).strip(),
+            )
+            for g in raw_groups
+            if isinstance(g, dict) and str(g.get("id", "")).strip()
+        ]
+    else:
+        groups = default_groups()
+
+    items: list[FavoriteItem] = []
+    for it in data.get("items", []):
+        if isinstance(it, dict) and str(it.get("name", "")).strip():
+            items.append(
+                FavoriteItem(
+                    name=str(it["name"]).strip(),
+                    command=str(it.get("command", "")).strip(),
+                    group=str(it.get("group", "tools")).strip() or "tools",
+                    subtitle=str(it.get("subtitle", "")).strip(),
+                    keywords=str(it.get("keywords", "")).strip(),
+                    enabled=bool(it.get("enabled", True)),
+                )
+            )
+    return groups, items
+
+
+def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path: Path) -> None:
+    lines = ["# KeyDeck 自定义启动项与分组配置 (TOML)"]
+    for g in groups:
+        lines.extend([
+            "",
+            "[[groups]]",
+            f"id = {_toml_val(g.id)}",
+            f"name = {_toml_val(g.name)}",
+            f"icon = {_toml_val(g.icon)}",
+            f"color = {_toml_val(g.color)}",
+        ])
+    for it in items:
+        lines.extend([
+            "",
+            "[[items]]",
+            f"name = {_toml_val(it.name)}",
+            f"subtitle = {_toml_val(it.subtitle)}",
+            f"group = {_toml_val(it.group)}",
+            f"command = {_toml_val(it.command)}",
+            f"keywords = {_toml_val(it.keywords)}",
+            f"enabled = {_toml_val(bool(it.enabled))}",
+        ])
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def load_win_settings(path: Path) -> list[WinSettingItem]:
+    if not path.exists():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    items: list[WinSettingItem] = []
+    for it in data.get("items", []):
+        if isinstance(it, dict) and str(it.get("name", "")).strip():
+            items.append(
+                WinSettingItem(
+                    name=str(it["name"]).strip(),
+                    command=str(it.get("command", "")).strip(),
+                    keywords=str(it.get("keywords", "")).strip(),
+                    enabled=bool(it.get("enabled", True)),
+                )
+            )
+    return items
+
+
+def save_win_settings(items: list[WinSettingItem], path: Path) -> None:
+    lines = ["# KeyDeck Windows 常用系统设置直达清单 (TOML)"]
+    for it in items:
+        lines.extend([
+            "",
+            "[[items]]",
+            f"name = {_toml_val(it.name)}",
+            f"command = {_toml_val(it.command)}",
+            f"keywords = {_toml_val(it.keywords)}",
+            f"enabled = {_toml_val(bool(it.enabled))}",
+        ])
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def load_mru(path: Path) -> dict[str, int]:
+    if not path.exists():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        sec = data.get("counts", {})
+        if isinstance(sec, dict):
+            return {str(k): int(v) for k, v in sec.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def save_mru(counts: dict[str, int], path: Path) -> None:
+    lines = ["# KeyDeck 启动器使用频次记录", "", "[counts]"]
+    for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:300]:
+        lines.append(f"{_toml_key(k)} = {_toml_val(int(v))}")
+    lines.append("")
+    text = "\n".join(lines)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")

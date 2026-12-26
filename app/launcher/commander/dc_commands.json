@@ -1,0 +1,2130 @@
+[
+ {
+  "name": "cm_AddPathToCmdLine",
+  "hint_en": "Place current path in command line.",
+  "hint_zh": "将当前路径插入命令行。",
+  "params": [
+   "mode"
+  ],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Ctrl+P"
+ },
+ {
+  "name": "cm_AddFilenameToCmdLine",
+  "hint_en": "Place filename of current selected item in command line. Note: Command also accepts the same parameters as the cm_AddPathToCmdLine.",
+  "hint_zh": "将当前选中项的文件名插入命令行。 注意：该命令也接受与 cm_AddPathToCmdLine 相同的参数。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Ctrl+Enter"
+ },
+ {
+  "name": "cm_AddPathAndFilenameToCmdLine",
+  "hint_en": "Place current path and filename of selected item in command line. Note: Command also accepts the same parameters as the cm_AddPathToCmdLine.",
+  "hint_zh": "将当前路径与选中项的文件名一起插入命令行。 注意：该命令也接受与 cm_AddPathToCmdLine 相同的参数。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Ctrl+Shift+Enter"
+ },
+ {
+  "name": "cm_CmdLineNext",
+  "hint_en": "Will activate in the next command line typed prior the current one, if any.",
+  "hint_zh": "激活当前之前输入的上一个命令（若存在）。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CmdLinePrev",
+  "hint_en": "Will activate in the next command line typed after the current one, if any.",
+  "hint_zh": "激活当前之后输入的下一个命令（若存在）。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ContextMenu",
+  "hint_en": "Shows context menu for files and folders. In Windows Double Commander will show the system context menu (as in Windows Explorer), in other operating systems Double Commander creates its own context menu with typical actions.",
+  "hint_zh": "显示文件和文件夹的右键菜单。 在 Windows 上 Double Commander 会显示系统上下文菜单（如资源管理器），在其他操作系统上 Double Commander 会生成包含常用操作的自有上下文菜单。",
+  "params": [
+   "justactionmenu"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Shift+F10"
+ },
+ {
+  "name": "cm_CopyFullNamesToClip",
+  "hint_en": "Copy item full names to clipboard. One parameter is available, we can specify the preferred directory separator:",
+  "hint_zh": "将条目 完整路径名 复制到剪贴板。 可通过一个参数指定首选目录分隔符：",
+  "params": [
+   "separator",
+   "(nothing, default)"
+  ],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": "Ctrl+Shift+C"
+ },
+ {
+  "name": "cm_CopyFileDetailsToClip",
+  "hint_en": "Will copy file information of selected items onto the clipboard.",
+  "hint_zh": "将所选项的文件信息复制到剪贴板。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SaveFileDetailsToFile",
+  "hint_en": "Save all shown columns of selected items to file. We may specify the output filename into the first parameter. If no parameter is supplied, Double Commander will prompt user to enter one.",
+  "hint_zh": "将所选条目显示的所有列信息保存到文件。 可在第一个参数中指定输出文件名；若未提供参数，Double Commander 会提示输入。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Exchange",
+  "hint_en": "Swap file panels.",
+  "hint_zh": "交换 文件面板。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+U"
+ },
+ {
+  "name": "cm_FlatView",
+  "hint_en": "Will scan all subdirectories in the current directory of the panel and show all files in one list. Calling the command again will return to the normal mode.",
+  "hint_zh": "扫描当前面板目录下的所有子目录并将所有文件汇总到一个列表中。再次调用命令可返回到普通模式。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+B"
+ },
+ {
+  "name": "cm_FlatViewSel",
+  "hint_en": "Like the cm_FlatView command without parameter, but for selected files and folders only.",
+  "hint_zh": "类似于 cm_FlatView，但仅针对已选择的文件和文件夹。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+Shift+B"
+ },
+ {
+  "name": "cm_LeftFlatView",
+  "hint_en": "Will scan all subdirectories in the current directory of the left panel and show all files in one list.",
+  "hint_zh": "扫描左侧面板当前目录下的所有子目录并将所有文件汇总到一个列表中。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightFlatView",
+  "hint_en": "Will scan all subdirectories in the current directory of the right panel and show all files in one list.",
+  "hint_zh": "扫描右侧面板当前目录下的所有子目录并将所有文件汇总到一个列表中。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_OpenArchive",
+  "hint_en": "If a directory is selected, will open this directory to show its content. If a file is selected, ignoring its extension, will try to open it as an archive based on its detected content (see ID configuration in other help page).",
+  "hint_zh": "若选中的是目录，将打开该目录以显示其内容。 若选中的是文件（不考虑扩展名），将尝试根据检测到的内容将其作为档案打开（参见其他帮助页中的 ID 配置）。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Ctrl+PgDn"
+ },
+ {
+  "name": "cm_TestArchive",
+  "hint_en": "Validate the integrity of the content of selected archive file. If archive content is corrupted, error message will be reported.",
+  "hint_zh": "验证所选压缩档案文件内容的完整性。 如果档案内容损坏，将报告错误信息。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Shift+Alt+F9"
+ },
+ {
+  "name": "cm_OpenDirInNewTab",
+  "hint_en": "Open directory under cursor at new tab, but don't switch to it.",
+  "hint_zh": "在新的标签中打开光标下的目录（不切换到该标签）。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+Up"
+ },
+ {
+  "name": "cm_Open",
+  "hint_en": "Open a file or program under cursor. Associated application based on file association configuration might be used, etc.",
+  "hint_zh": "打开光标下的文件或程序。 可能会根据文件关联配置使用相应的应用程序。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ShellExecute",
+  "hint_en": "Will invoke a program for the selected file from the system file associations. A single parameter may also be provided for the call.",
+  "hint_zh": "根据系统的文件关联为所选文件调用程序。 调用时可提供单个参数。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Ctrl+Alt+Enter"
+ },
+ {
+  "name": "cm_OpenVirtualFileSystemList",
+  "hint_en": "Open VFS list. One parameter is available(Alpha version):",
+  "hint_zh": "打开虚拟文件系统（VFS）列表。",
+  "params": [
+   "plugin",
+   "(nothing, default)"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_TargetEqualSource",
+  "hint_en": "Open the directory of the active panel in the opposite panel.",
+  "hint_zh": "在另一个面板中打开活动面板所显示的目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Alt+Z"
+ },
+ {
+  "name": "cm_LeftEqualRight",
+  "hint_en": "Show same directory in left panel than what is in the right panel.",
+  "hint_zh": "使左侧面板显示与右侧面板相同的目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightEqualLeft",
+  "hint_en": "Show same directory in right panel than what is in the left panel.",
+  "hint_zh": "使右侧面板显示与左侧面板相同的目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_PackFiles",
+  "hint_en": "Pack items into archive.",
+  "hint_zh": "压缩 条目为压缩包文件。",
+  "params": [
+   "PackHere",
+   "(nothing, default)"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Alt+F5"
+ },
+ {
+  "name": "cm_ExtractFiles",
+  "hint_en": "Unpack one or more selected archives.",
+  "hint_zh": "解压缩 一个或多个所选压缩包文件。",
+  "params": [
+   "ExtractHere",
+   "(nothing, default)"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Alt+F9"
+ },
+ {
+  "name": "cm_QuickSearch",
+  "hint_en": "Quick search in directory.",
+  "hint_zh": "快速搜索/过滤 当前目录。",
+  "params": [
+   "search",
+   "direction",
+   "matchbeginning",
+   "matchending",
+   "casesensitive",
+   "files",
+   "directories",
+   "filesdirectories",
+   "text"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+S"
+ },
+ {
+  "name": "cm_QuickFilter",
+  "hint_en": "It allows to filter the file list to show only desired files/directories. For example, setting a tool button with the following parameters will allow pressing button to toggle the application of a filter to show only the \"txt\" file or not each time the button is pressed: text=txt filter=toggle files=on directories=on matchbeginning=off matchending=on When no parameter at all is specified, it will be assumed to activate the filter AND the other options will be the same as previous filter except for the text with the focus ready in the text box to allow you to type the desired text to set filter.",
+  "hint_zh": "用于 快速搜索/过滤，只显示所需的文件/目录。 例如，将下列参数设置到工具按钮上，可实现每次按下按钮时切换是否仅显示扩展名为 \"txt\" 的文件： text=txt filter=toggle files=on directories=on matchbeginning=off matchending=on 若未指定任何参数，默认会激活过滤，并沿用上次过滤的其他选项，唯独文本字段会获得焦点以便输入新的过滤字符串。",
+  "params": [
+   "filter",
+   "matchbeginning",
+   "matchending",
+   "casesensitive",
+   "files",
+   "directories",
+   "filesdirectories",
+   "text"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+F"
+ },
+ {
+  "name": "cm_SrcOpenDrives",
+  "hint_en": "Open drives list for active panel.",
+  "hint_zh": "打开活动面板的驱动器列表。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftOpenDrives",
+  "hint_en": "Open drives list for left panel.",
+  "hint_zh": "打开左侧面板的驱动器列表（详见 说明）。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": "Alt+F1"
+ },
+ {
+  "name": "cm_RightOpenDrives",
+  "hint_en": "Open drives list for right panel.",
+  "hint_zh": "打开右侧面板的驱动器列表（详见 说明）。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": "Alt+F2"
+ },
+ {
+  "name": "cm_OpenBar",
+  "hint_en": "Ex-command not implemented anymore. Since the configuration of the toolbar is done via one single simple versatile dedicated configuration window, you may want to refer to cm_ConfigToolbars command instead.",
+  "hint_zh": "该外部命令已不再实现。 工具栏的配置通过专用配置窗口完成，建议使用 cm_ConfigToolbars 命令。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ShowButtonMenu",
+  "hint_en": "Determine if we see the toolbar or not.",
+  "hint_zh": "确定我们是否看到工具栏。",
+  "params": [
+   "toolbar",
+   "treeview",
+   "(nothing, default)"
+  ],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_TransferLeft",
+  "hint_en": "Open directory under cursor in the left panel.",
+  "hint_zh": "在左侧面板中打开光标下的目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+Left"
+ },
+ {
+  "name": "cm_TransferRight",
+  "hint_en": "Open directory under cursor in the right panel.",
+  "hint_zh": "在右侧面板中打开光标下的目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+Right"
+ },
+ {
+  "name": "cm_GoToFirstEntry",
+  "hint_en": "Place cursor on first folder or file in list.",
+  "hint_zh": "将光标移到列表中的第一个文件或文件夹。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_GoToLastEntry",
+  "hint_en": "Place cursor on last folder or file in list.",
+  "hint_zh": "将光标移到列表中的最后一个文件或文件夹。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_GoToFirstFile",
+  "hint_en": "Place cursor on first file in list.",
+  "hint_zh": "将光标移到列表中的第一个文件。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_GoToNextEntry",
+  "hint_en": "Place cursor on next folder or file.",
+  "hint_zh": "将光标移到下一个文件或文件夹。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_GoToPrevEntry",
+  "hint_en": "Place cursor on previous folder or file.",
+  "hint_zh": "将光标移到上一个文件或文件夹。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_GoToLastFile",
+  "hint_en": "Place cursor on last file in list.",
+  "hint_zh": "将光标移到列表中的最后一个文件。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Minimize",
+  "hint_en": "Minimize the Double Commander window.",
+  "hint_zh": "最小化 Double Commander 窗口。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Wipe",
+  "hint_en": "Wipe file.",
+  "hint_zh": "彻底擦除 文件。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Alt+Del"
+ },
+ {
+  "name": "cm_Exit",
+  "hint_en": "Close Double Commander.",
+  "hint_zh": "关闭 Double Commander。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": "Alt+X"
+ },
+ {
+  "name": "cm_NewTab",
+  "hint_en": "Create a new tab for opened directory.",
+  "hint_zh": "为当前打开的目录 新建标签。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+T"
+ },
+ {
+  "name": "cm_RenameTab",
+  "hint_en": "Prompt user to rename current tab of active panel. Also we can specify a new tab name as a parameter.",
+  "hint_zh": "提示用户重命名活动面板的当前标签。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CloseTab",
+  "hint_en": "Close current tab of active panel.",
+  "hint_zh": "关闭活动面板的当前标签。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+W"
+ },
+ {
+  "name": "cm_CloseAllTabs",
+  "hint_en": "Close all tabs of panel(s), excluding the active one, according to following parameters:",
+  "hint_zh": "根据下列参数关闭面板中的所有标签（不包括活动标签）：",
+  "params": [
+   "side",
+   "dolocked",
+   "confirmlocked",
+   "(nothing, default)",
+   "For legacy backward compatibility, you may also provide simply a single word as single parameter like \"LeftTabs\" and \"RightTabs\" to specify the panel where to apply command."
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CloseDuplicateTabs",
+  "hint_en": "Close tabs pointing to same dirs so at the end of action, only one tab for each dir is kept (priority rules).",
+  "hint_zh": "关闭指向相同目录的重复标签，操作结束后每个目录仅保留一个标签。",
+  "params": [
+   "side",
+   "dolocked",
+   "confirmlocked",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_NextTab",
+  "hint_en": "Change to next tab.",
+  "hint_zh": "切换到 下一标签。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+Tab"
+ },
+ {
+  "name": "cm_PrevTab",
+  "hint_en": "Change to previous tab.",
+  "hint_zh": "切换到 上一标签。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+Shift+Tab"
+ },
+ {
+  "name": "cm_MoveTabLeft",
+  "hint_en": "Move current tab to the left.",
+  "hint_zh": "将当前标签向左移动。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MoveTabRight",
+  "hint_en": "Move current tab to the right.",
+  "hint_zh": "将当前标签向右移动。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ShowTabsList",
+  "hint_en": "Show a menu with a list of all open tabs.",
+  "hint_zh": "显示包含所有打开标签列表的菜单。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Ctrl+Shift+A"
+ },
+ {
+  "name": "cm_ActivateTabByIndex",
+  "hint_en": "Will activate the specified tab in the specified panel where it will also switch to. If no panel is specified, tabs used will be from the active panel. Example: \"cm_ActivateTabByIndex side=right index=1\" will activate the 1st tab in the rigth panel and will switch focus on it.",
+  "hint_zh": "在指定面板中激活指定索引的标签并切换到该面板。 若未指定面板，则使用活动面板。 示例: \"cm_ActivateTabByIndex side=right index=1\" 将激活右侧面板的第 1 个标签并切换焦点。",
+  "params": [
+   "index",
+   "side",
+   "(nothing)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": "Alt+1"
+ },
+ {
+  "name": "cm_SaveTabs",
+  "hint_en": "Will save into a file the current tab names and their associated directories, for both left and right, to a .tab file to be eventually loaded back with previous described command.",
+  "hint_zh": "将当前标签（左右两侧）及其关联目录保存到 .tab 文件，以便稍后用加载命令恢复。",
+  "params": [
+   "filename",
+   "savedirhistory",
+   "For legacy backward compatibility, you may also provide simply a single filename as single parameter and DC will save to that .tab file."
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LoadTabs",
+  "hint_en": "Open a file expected to contains tab names and their associated directories to apply to panel.",
+  "hint_zh": "打开一个包含标签名称及其关联目录的文件，以应用到面板。",
+  "params": [
+   "filename",
+   "loadleftto",
+   "loadrightto",
+   "keep",
+   "For legacy backward compatibility, you may also provide simply a single filename as single parameter and DC will load that .tab file \"as is\", so left and right tabs will be restored to left and right panel respectively."
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetTabOptionNormal",
+  "hint_en": "Current tab status to normal.",
+  "hint_zh": "将当前标签状态设为“正常”。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetTabOptionPathLocked",
+  "hint_en": "Current tab to \"locked\", user cannot change directory.",
+  "hint_zh": "将当前标签设为“锁定”，用户无法更改目录。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetTabOptionPathResets",
+  "hint_en": "Current tab to \"locked with dir change allowed\", user may change directory inside the panel, but if user changes tab and then come back to that one, it will come back to original directory where it was \"locked with dir changed allowed\".",
+  "hint_zh": "将当前标签设为“锁定但允许更改目录”：用户可在面板内更改目录，但切换回该标签时会恢复到被“锁定”时的原始目录。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetTabOptionDirsInNewTab",
+  "hint_en": "Current tab to \"locked with dir change in new tab\", user may change directory inside the panel, but as user enters in new directory, that one will be opened in a new tab.",
+  "hint_zh": "将当前标签设为“锁定且在新标签中打开目录”：用户在面板内进入新目录时，该目录会在新标签中打开。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Copy",
+  "hint_en": "Copy items from source to target. Example: \"cm_Copy confirmation=1\" will prompt user to confirm the copy, no matter how file operations confirmation for copy operations setting is set.",
+  "hint_zh": "将条目从源复制到目标。 示例：\"cm_Copy confirmation=1\" 会提示用户确认复制，不论全局复制确认设置如何。",
+  "params": [
+   "confirmation",
+   "queueid"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F5"
+ },
+ {
+  "name": "cm_CopyNoAsk",
+  "hint_en": "Copy items from source to target without asking for confirmation.",
+  "hint_zh": "复制条目到目标且不询问确认。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Delete",
+  "hint_en": "Delete selected item to trash (recycle bin) or permanently. Deleting to trash can might not be available for all platforms. A different confirmation message is given when deleting to trash or permanently.",
+  "hint_zh": "将选中项删除到回收站或永久删除。 删除到回收站在某些平台上可能不可用。 删除到回收站与永久删除会显示不同的确认信息。",
+  "params": [
+   "confirmation",
+   "trashcan"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F8"
+ },
+ {
+  "name": "cm_CheckSumCalc",
+  "hint_en": "Calculate file checksum (MD5, SHA1, etc).",
+  "hint_zh": "计算 文件校验和（MD5、SHA1 等）。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CheckSumVerify",
+  "hint_en": "Verify MD5, SHA1, etc. checksum.",
+  "hint_zh": "验证 MD5、SHA1 等校验和。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Edit",
+  "hint_en": "Open file in editor (internal or external, see Tools > Editor). If several files are selected, the first selected file will be opened (as in the viewer): at the moment, the command's work with several selected files is not fully implemented, so we can deselect files, add \"cursor=1\" or use cm_EditNew.",
+  "hint_zh": "在编辑器中打开文件（内部或外部，见 工具 > 编辑器）。 如果选中了多个文件，将打开第一个选中文件（与 查看器 的行为一致）：目前该命令对多个选中文件的处理并不完整，可以取消选择文件、添加“cursor=1”或使用 cm_EditNew。",
+  "params": [
+   "cursor"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F4"
+ },
+ {
+  "name": "cm_EditPath",
+  "hint_en": "User may type directly the directory he wants see in the selected panel. Also see F2 and Shift+F6 here.",
+  "hint_zh": "用户可以直接输入想要在选中面板中查看的目录。另请参阅F2和Shift+F6快捷键，详见此处。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+L"
+ },
+ {
+  "name": "cm_MakeDir",
+  "hint_en": "Create a new directory.",
+  "hint_zh": "创建新目录。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F7"
+ },
+ {
+  "name": "cm_Rename",
+  "hint_en": "Rename or move items. Example: \"cm_Rename confirmation=1\" will prompt user to confirm the rename/move, no matter how file operations confirmation for move operations setting is set.",
+  "hint_zh": "重命名或移动条目。 示例：\"cm_Rename confirmation=1\" 会提示用户确认重命名/移动，不论全局移动确认设置如何。",
+  "params": [
+   "confirmation",
+   "queueid"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F6"
+ },
+ {
+  "name": "cm_RenameNoAsk",
+  "hint_en": "Rename or move items without asking for confirmation.",
+  "hint_zh": "在不询问确认的情况下重命名或移动条目。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_View",
+  "hint_en": "Open file in the viewer program. The \"mode\" parameter allows to forcibly choose the viewing mode (in this case, plugins will be ignored, but we can switch the mode later in the viewer window), but this parameter will work under one of the conditions: there are no selected files, only the file under the cursor is selected, or together with the \"cursor=1\" parameter. See the description of the modes on this page.",
+  "hint_zh": "在 查看器 中打开文件。 “mode” 参数可以强制选择查看模式（在此情况下将忽略插件，但可以在查看器窗口中切换模式）。此参数在以下条件下起作用：没有选中文件、仅选中光标下的文件，或与“cursor=1” 参数一起使用。有关模式的说明见 此页。",
+  "params": [
+   "cursor",
+   "mode"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F3"
+ },
+ {
+  "name": "cm_QuickView",
+  "hint_en": "Content of selected item shown in opposite panel (instead of a separate window). See details here.",
+  "hint_zh": "在相对的面板中显示所选项的内容（而不是弹出独立窗口）。 详情见 查看器。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+Q"
+ },
+ {
+  "name": "cm_BriefView",
+  "hint_en": "Just the name of the items. If possible, more than one column.",
+  "hint_zh": "仅显示条目名称。 如果可能，显示多列。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F1"
+ },
+ {
+  "name": "cm_LeftBriefView",
+  "hint_en": "In left panel, just the name of the items. If possible, more than one column.",
+  "hint_zh": "左侧面板仅显示条目名称。 如果可能，显示多列。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightBriefView",
+  "hint_en": "In right panel, just the name of the items. If possible, more than one column.",
+  "hint_zh": "右侧面板仅显示条目名称。 如果可能，显示多列。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ColumnsView",
+  "hint_en": "One item per line, with default or user defined columns. See column section.",
+  "hint_zh": "每行显示一项，使用默认或用户定义的列。 参见 列配置 部分。",
+  "params": [
+   "columnset",
+   "(nothing, default)"
+  ],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F2"
+ },
+ {
+  "name": "cm_LeftColumnsView",
+  "hint_en": "In left panel, one item per line, with default or user defined columns. See column section.",
+  "hint_zh": "左侧面板每行显示一项，使用默认或用户定义的列。 参见 列配置 部分。",
+  "params": [
+   "columnset",
+   "(nothing, default)"
+  ],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightColumnsView",
+  "hint_en": "In right panel, one item per line, with default or user defined columns. See column section.",
+  "hint_zh": "右侧面板每行显示一项，使用默认或用户定义的列。 参见 列配置 部分。",
+  "params": [
+   "columnset",
+   "(nothing, default)"
+  ],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ThumbnailsView",
+  "hint_en": "Items shown as small images. If possible, in more than one column.",
+  "hint_zh": "以缩略图形式显示条目。 如果可能，按多列显示。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+Shift+F1"
+ },
+ {
+  "name": "cm_LeftThumbView",
+  "hint_en": "In left panel, items shown as thumbnails. If possible, more than one column.",
+  "hint_zh": "左侧面板以缩略图形式显示条目。 如果可能，按多列显示。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightThumbView",
+  "hint_en": "In right panel, items shown as thumbnails. If possible, more than one column.",
+  "hint_zh": "右侧面板以缩略图形式显示条目。 如果可能，按多列显示。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_TreeView",
+  "hint_en": "Tree View Panel.",
+  "hint_zh": "树状视图面板。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": "Ctrl+Shift+F8"
+ },
+ {
+  "name": "cm_CopyNamesToClip",
+  "hint_en": "Copy item names to clipboard.",
+  "hint_zh": "将条目 名称 复制到剪贴板。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": "Ctrl+Shift+X"
+ },
+ {
+  "name": "cm_FocusTreeView",
+  "hint_en": "Switch focus between current file list and tree view (if enabled).",
+  "hint_zh": "在当前文件列表和树状视图之间切换焦点（如果已启用）。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": "Shift+Tab"
+ },
+ {
+  "name": "cm_FocusCmdLine",
+  "hint_en": "Change focus to the command line.",
+  "hint_zh": "将焦点切换到命令行。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Shift+F2"
+ },
+ {
+  "name": "cm_FileAssoc",
+  "hint_en": "Open file associations configuration.",
+  "hint_zh": "打开 文件关联配置 。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_HelpIndex",
+  "hint_en": "Open Double Commander help index page.",
+  "hint_zh": "打开 Double Commander 帮助 页面。",
+  "params": [],
+  "category": "2.11. Help",
+  "category_zh": "2.11. 帮助",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Keyboard",
+  "hint_en": "Open the help page with the default keyboard shortcuts of Double Commander.",
+  "hint_zh": "打开 Double Commander 快捷键 帮助页面",
+  "params": [],
+  "category": "2.11. Help",
+  "category_zh": "2.11. 帮助",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_VisitHomePage",
+  "hint_en": "Go to Double Commander's home page.",
+  "hint_zh": "打开 Double Commander 主页。",
+  "params": [],
+  "category": "2.11. Help",
+  "category_zh": "2.11. 帮助",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_About",
+  "hint_en": "Show program \"About\" information.",
+  "hint_zh": "打开程序“关于”。",
+  "params": [],
+  "category": "2.11. Help",
+  "category_zh": "2.11. 帮助",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ShowSysFiles",
+  "hint_en": "Show hidden and system files.",
+  "hint_zh": "显示隐藏/系统文件。",
+  "params": [],
+  "category": "2.15. View",
+  "category_zh": "2.15. 视图",
+  "hotkey": "Ctrl+."
+ },
+ {
+  "name": "cm_SwitchIgnoreList",
+  "hint_en": "Enable or not the \"Ignore list\" depending of the parameter. Example: \"cm_SwitchIgnoreList ignorelist=on\", ignore list is enabled so item present in the ignore list won't be shown in the panels.",
+  "hint_zh": "根据参数启用或禁用 \"忽略列表\"。 示例: \"cm_SwitchIgnoreList ignorelist=on\" 将启用忽略列表，面板中存在于忽略列表的条目将不再显示。",
+  "params": [
+   "ignorelist",
+   "(nothing, default)"
+  ],
+  "category": "2.15. View",
+  "category_zh": "2.15. 视图",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Options",
+  "hint_en": "Open configuration dialog. Command supports a single parameter to jump to a specific configuration section. Here is a link for possible parameters to use.",
+  "hint_zh": "打开 配置 对话框。 该命令支持单个参数以跳转到特定配置节。 参考 此链接 了解可用参数。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CompareContents",
+  "hint_en": "Open compare by contents dialog. If an external diff program is used, the \"dir\" parameter (without quotes) is available: in this case, the current directories of the left and right file panels will be passed to the program.",
+  "hint_zh": "打开 比较内容 对话框。 如果使用外部 diff 程序，可使用不带引号的 \"dir\" 参数；此时将把左右文件面板的当前目录传递给该程序。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Refresh",
+  "hint_en": "Refresh panel.",
+  "hint_zh": "刷新 面板。",
+  "params": [],
+  "category": "2.15. View",
+  "category_zh": "2.15. 视图",
+  "hotkey": "Ctrl+R"
+ },
+ {
+  "name": "cm_ShowMainMenu",
+  "hint_en": "Determine if we see the main bar menu or not. Example: \"cm_ShowMainMenu menu=off\", will hide the main menu.",
+  "hint_zh": "确定我们是否看到主菜单栏。 示例: \"cm_ShowMainMenu menu=off\" 将隐藏主菜单。",
+  "params": [
+   "menu",
+   "treeview",
+   "(nothing, default)"
+  ],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_DirHotList",
+  "hint_en": "Directory hotlist.",
+  "hint_zh": "常用文件夹列表。",
+  "params": [
+   "menutype",
+   "position",
+   "(nothing, default)"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+D"
+ },
+ {
+  "name": "cm_ConfigDirHotList",
+  "hint_en": "Access configuration of the directory hotlist. It is equivalent to cm_WorkWithDirectoryHotlist command with the following parameters: action=config source=%Ds",
+  "hint_zh": "访问常用文件夹列表（Directory Hotlist）配置。 等价于执行 cm_WorkWithDirectoryHotlist 命令并使用参数： action=config source=%Ds",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": "Ctrl+Shift+D"
+ },
+ {
+  "name": "cm_WorkWithDirectoryHotlist",
+  "hint_en": "Access the \"Directory Hotlist\" configuration window. With the parameters, you may control which actions will be done regarding the hotlist. Example: \"cm_WorkWithDirectoryHotlist action=addboth\" This will add to directory hotlist both current directories of active and inactive frame as source and target respectively.",
+  "hint_zh": "打开“常用文件夹列表”配置窗口。 通过参数可以控制对收藏列表的操作。 示例：\"cm_WorkWithDirectoryHotlist action=addboth\" 这将把活动和非活动面板的当前目录分别作为源和目标同时加入常用文件夹列表。",
+  "params": [
+   "action",
+   "source",
+   "target",
+   "index"
+  ],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MainFontZoomIn",
+  "hint_en": "Increase the main font (for file panels) size.",
+  "hint_zh": "Increase the main font (for file panels) size.",
+  "params": [],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. Miscellaneous",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MainFontZoomOut",
+  "hint_en": "Decrease the main font (for file panels) size.",
+  "hint_zh": "Decrease the main font (for file panels) size.",
+  "params": [],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. Miscellaneous",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MarkInvert",
+  "hint_en": "Will Invert the selected state of all the entries matching the same filter described in table of cm_MarkMarkAll command.",
+  "hint_zh": "反转匹配 cm_MarkMarkAll 过滤器所选条目的选中状态（见 说明）。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Num*"
+ },
+ {
+  "name": "cm_MarkMarkAll",
+  "hint_en": "Will basically select all the entries in the active panel according to attribute filter that follows.",
+  "hint_zh": "根据下表中的属性过滤，选择活动面板中的 所有 条目。",
+  "params": [
+   "attr"
+  ],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Ctrl+A"
+ },
+ {
+  "name": "cm_MarkUnmarkAll",
+  "hint_en": "Will unselect all the entries of the active panel according to the same filter described in table of cm_MarkMarkAll command.",
+  "hint_zh": "根据与 cm_MarkMarkAll 相同的过滤器，取消选择活动面板中的 所有 条目。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Ctrl+Num-"
+ },
+ {
+  "name": "cm_MarkPlus",
+  "hint_en": "Select items in active panel using a mask (provided or not) according the following parameters: Note1: So if command is used without any parameters, user will be prompt to enter its filter and other options will be the same ones as the last time their were specified in the current session foreach file view. Note2: When using filtering like Windows as oppose of DC legacy, file with no extension will be selected with filter *.* Note3: When specifying the \"mask\" parameter, please note you may also use predefined selection type simply by preceding the name of it with symbol \">\" like \"mask=>Pascal files\". Note4: When using filtering parameter \"ignoreaccents=TRUE\", the ligatured characters like \"œ\" for example will be evaluated as the sequence \"oe\". So for example \"cœur\" will match \"coeur\". Note5: The fact to use parameters like \"casesensitive\" for example will not affect the subsequent usage the cm_MarkPlus with no parameters which will use the default same parameters of last time it was prompting the user. Note6: Regarding the \"attr\" possible parameter values, see the \"Searching for files with specific attributes.\" section in the \"Find files\" help file. The way to specify the filter regarding the attributes is the same. Example1: \"cm_MarkPlus mask=*.pas;*.dfm;*.dpr;*.inc casesensitive=false\" This will select all the files matching the given filter mask (which is basically common Delphi source file extensions) and ignoring the case of the letters. Example2: \"cm_MarkPlus mask=*ecole*.docx ignoreaccents=true\" This will select all the files matching the given filter mask (which is basically Microsoft Word document with the word \"ecole\" in them) ignoring the accents. This means it will select file with \"école\" and \"ecole\" in them since accent are ignored. Note7: If the duplicate search result is open in the active panel, all parameters will be ignored.",
+  "hint_zh": "在活动面板中使用掩码 标记 条目（可提供掩码或在运行时输入），支持以下参数： 注意1：若命令无参数调用，则系统会提示输入过滤，并使用当前会话中该文件视图上次使用的其他选项。 注意2：当使用 Windows 风格过滤（而非 DC 传统）时，无扩展名的文件会被 *.* 匹配。 注意3：指定 \"mask\" 参数时，也可使用预定义选择类型，方法是在名称前加上 \">\"，例如：\"mask=>Pascal files\"。 注意4：当使用参数 \"ignoreaccents=TRUE\" 时，连字字符例如 \"œ\" 会被视为序列 \"oe\"，因此 \"cœur\" 会匹配 \"coeur\"。 注意5：使用例如 \"casesensitive\" 之类的参数不会影响后续无参数调用的 cm_MarkPlus；后者会使用上次提示时的默认参数。 注意6：有关 \"attr\" 参数可能的取值，请参见 “查找文件” 帮助文件中的 \"按特定属性查找文件\" 部分，属性过滤的指定方式相同。 示例1：\"cm_MarkPlus mask=*.pas;*.dfm;*.dpr;*.inc casesensitive=false\" 将选择符合给定掩码（典型的 Delphi 源文件扩展名）的所有文件，忽略字母大小写。 示例2：\"cm_MarkPlus mask=*ecole*.docx ignoreaccents=true\" 将选择文件名中包含 \"ecole\" 的 Word 文档，忽略重音，因此会匹配 \"école\" 或 \"ecole\"。 注意7：如果活动面板中打开了 查找重复文件 的结果，则所有参数将被忽略。",
+  "params": [
+   "mask",
+   "casesensitive",
+   "ignoreaccents",
+   "windowsinterpretation",
+   "attr"
+  ],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Num+"
+ },
+ {
+  "name": "cm_MarkMinus",
+  "hint_en": "Unselect items in active panel matching the mask (provided or not) according the the same parameters as the cm_MarkPlus command.",
+  "hint_zh": "取消选择 活动面板中匹配掩码的条目，参数与 cm_MarkPlus 相同。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Num-"
+ },
+ {
+  "name": "cm_MarkCurrentName",
+  "hint_en": "Mark files with the same filename ignoring the extension as item under cursor of active panel.",
+  "hint_zh": "标记 与活动面板中光标项同名（忽略扩展名）的文件。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_UnmarkCurrentName",
+  "hint_en": "Unmark files with the same filename ignoring the extension as item under cursor of active panel.",
+  "hint_zh": "取消标记 与活动面板中光标项同名（忽略扩展名）的文件。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MarkCurrentNameExt",
+  "hint_en": "Mark files with the same filename and extension as item under cursor of active panel. See note of cm_MarkCurrentPath for the possible usefulness of this command.",
+  "hint_zh": "标记 与活动面板中光标项具有相同文件名及扩展名的文件。 参考 cm_MarkCurrentPath 的注释了解更多用途。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_UnmarkCurrentNameExt",
+  "hint_en": "Unmark files with the same filename and extension as item under cursor of active panel. See note of cm_MarkCurrentPath for the possible usefulness of this command.",
+  "hint_zh": "取消标记 与活动面板中光标项具有相同文件名及扩展名的文件。 参考 cm_MarkCurrentPath 的注释了解更多用途。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MarkCurrentExtension",
+  "hint_en": "Mark files with the same extension as item under cursor of active panel.",
+  "hint_zh": "标记 与活动面板中光标项具有相同扩展名的文件。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Shift+Num+"
+ },
+ {
+  "name": "cm_UnmarkCurrentExtension",
+  "hint_en": "Unmark files with the same extension as item under cursor of active panel.",
+  "hint_zh": "取消标记 与活动面板中光标项具有相同扩展名的文件。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": "Shift+Num-"
+ },
+ {
+  "name": "cm_MarkCurrentPath",
+  "hint_en": "Mark files with the same path as item under cursor of active panel. Note: It might seem useless at first look but may be used in at least two situations: After you've filled a panel with search results coming from various level of directories After you've invoke the cm_FlatView internal command.",
+  "hint_zh": "标记 与活动面板中光标项相同路径的文件。 说明：初看似乎不常用，但在以下两种情况下非常有用： 在面板中显示了来自不同目录层级的搜索结果时 在调用 cm_FlatView 内部命令后",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_UnmarkCurrentPath",
+  "hint_en": "Unmark files with the same path as item under cursor of active panel. See note of cm_MarkCurrentPath for the possible usefulness of this command.",
+  "hint_zh": "取消标记 与活动面板中光标项相同路径的文件。 参考 cm_MarkCurrentPath 的说明。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SaveSelection",
+  "hint_en": "Used in conjunction with cm_RestoreSelection. The cm_SaveSelection command will save in internal buffer current selected items. Then later, the command cm_RestoreSelection could be use to re-select again the same items that were selected before.",
+  "hint_zh": "与 cm_RestoreSelection 配合使用。 cm_SaveSelection 会将当前选中的条目保存到内部缓冲区，随后可使用 cm_RestoreSelection 恢复这些选中项。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RestoreSelection",
+  "hint_en": "See previous cm_SaveSelection command.",
+  "hint_zh": "见前述的 cm_SaveSelection 命令。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SaveSelectionToFile",
+  "hint_en": "Save the current selection to a file. We may specify the output filename into the first parameter. If no parameter is supplied, Double Commander will prompt user to enter one.",
+  "hint_zh": "将当前选区保存到文件。 可在第一个参数中指定输出文件名；若未提供参数，Double Commander 会提示输入文件名。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LoadSelectionFromFile",
+  "hint_en": "Will read the content of the supplied file to select items from what is read from the file. This file could be supplied as the first parameter of the internal command. If no file is supplied, application will prompt use to enter one.",
+  "hint_zh": "读取指定文件的内容并根据其中列出的条目进行选择。 可将该文件作为内部命令的第一个参数传入；若未提供文件，应用将提示输入。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LoadSelectionFromClip",
+  "hint_en": "Will select the item of the active panel based on the content of the clipboard.",
+  "hint_zh": "根据剪贴板内容选择活动面板中的条目。",
+  "params": [],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SyncDirs",
+  "hint_en": "Will invoke the directory synchronization tool to scan left and right panel folder to eventually see the content difference and make them equal.",
+  "hint_zh": "将调用 目录同步工具，扫描左右面板文件夹以比较差异并使其一致。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Search",
+  "hint_en": "Open Search dialog with default parameters or with saved template from option \"Default search template\" (see File Operations > File search). Also command supports a single parameter to open Search dialog with saved template, use template name as is without quotes.",
+  "hint_zh": "使用默认参数或从“默认搜索模板”选项加载的模板打开 搜索 对话框（见 文件操作 > 文件搜索）。 该命令也支持单个参数，使用已保存的模板名（不加引号）打开搜索对话框。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": "Alt+F7"
+ },
+ {
+  "name": "cm_HardLink",
+  "hint_en": "Create hard link.",
+  "hint_zh": "创建 硬链接。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MultiRename",
+  "hint_en": "Open Multi-Rename Tool.",
+  "hint_zh": "打开 批量重命名工具.",
+  "params": [
+   "preset",
+   "(nothing, default)"
+  ],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": "Ctrl+M"
+ },
+ {
+  "name": "cm_ReverseOrder",
+  "hint_en": "Invert sorting items displayed in the active panel.",
+  "hint_zh": "反转排序 活动面板中显示的条目顺序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftReverseOrder",
+  "hint_en": "Invert sorting items in the left panel.",
+  "hint_zh": "反转排序 左侧面板中的条目顺序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightReverseOrder",
+  "hint_en": "Invert sorting items in the right panel.",
+  "hint_zh": "反转排序 右侧面板中的条目顺序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_UniversalSingleDirectSort",
+  "hint_en": "Will sort specified column in specified order of the specified panel. See the following table for the possible parameter values. Example: \"cm_UniversalSingleDirectSort panel=active column=size order=descending\" This will sort the item in active by column according to size – larger files first.",
+  "hint_zh": "对指定面板的指定列按指定顺序排序。 下表列出可用参数值。 示例：\"cm_UniversalSingleDirectSort panel=active column=size order=descending\" 将在活动面板按大小降序排序（较大文件优先）。",
+  "params": [
+   "panel",
+   "column",
+   "order"
+  ],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SortByName",
+  "hint_en": "Sort items in active panel by name.",
+  "hint_zh": "按 名称 对活动面板中的条目排序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F3"
+ },
+ {
+  "name": "cm_SortByExt",
+  "hint_en": "Sort items in active panel by extension.",
+  "hint_zh": "按 扩展名 对活动面板中的条目排序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F4"
+ },
+ {
+  "name": "cm_SortByDate",
+  "hint_en": "Sort items in active panel by date.",
+  "hint_zh": "按 日期 对活动面板中的条目排序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F5"
+ },
+ {
+  "name": "cm_SortBySize",
+  "hint_en": "Sort items in active panel by file size.",
+  "hint_zh": "按 文件大小 对活动面板中的条目排序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Ctrl+F6"
+ },
+ {
+  "name": "cm_SortByAttr",
+  "hint_en": "Sort items in active panel by attributes.",
+  "hint_zh": "按 属性 对活动面板中的条目排序。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftSortByName",
+  "hint_en": "Sort items in left panel by name.",
+  "hint_zh": "按 名称 对左侧面板中的条目排序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftSortByExt",
+  "hint_en": "Sort items in left panel by extension.",
+  "hint_zh": "按 扩展名 对左侧面板中的条目排序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftSortByDate",
+  "hint_en": "Sort items in left panel by date.",
+  "hint_zh": "按 日期 对左侧面板中的条目排序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftSortBySize",
+  "hint_en": "Sort items in left panel by size.",
+  "hint_zh": "按 大小 对左侧面板中的条目排序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LeftSortByAttr",
+  "hint_en": "Sort items in left panel by attributes.",
+  "hint_zh": "按 属性 对左侧面板中的条目排序。",
+  "params": [],
+  "category": "2.2. Left Panel",
+  "category_zh": "2.2. 左侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightSortByName",
+  "hint_en": "Sort items in right panel by name.",
+  "hint_zh": "按 名称 对右侧面板中的条目排序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightSortByExt",
+  "hint_en": "Sort items in right panel by extension.",
+  "hint_zh": "按 扩展名 对右侧面板中的条目排序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightSortByDate",
+  "hint_en": "Sort items in right panel by date.",
+  "hint_zh": "按 日期 对右侧面板中的条目排序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightSortBySize",
+  "hint_en": "Sort items in right panel by size.",
+  "hint_zh": "按 大小 对右侧面板中的条目排序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_RightSortByAttr",
+  "hint_en": "Sort items in right panel by attributes.",
+  "hint_zh": "按 属性 对右侧面板中的条目排序。",
+  "params": [],
+  "category": "2.3. Right Panel",
+  "category_zh": "2.3. 右侧面板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SymLink",
+  "hint_en": "Create symlink to file/directory.",
+  "hint_zh": "为文件/目录创建 符号链接。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CopySamePanel",
+  "hint_en": "Copy items in the same directory.",
+  "hint_zh": "在同一目录内复制条目。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Shift+F5"
+ },
+ {
+  "name": "cm_DirHistory",
+  "hint_en": "Invoke dir history menu.",
+  "hint_zh": "调用 目录历史 菜单。",
+  "params": [
+   "menutype",
+   "position",
+   "(nothing, default)"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+H"
+ },
+ {
+  "name": "cm_ViewHistory",
+  "hint_en": "Will popup at the cursor position, the last directories visited.",
+  "hint_zh": "在光标位置弹出最近访问目录的列表。",
+  "params": [
+   "menutype",
+   "position",
+   "(nothing, default)"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ViewHistoryPrev",
+  "hint_en": "According to list of last directories visited, will set the active panel to the very last one visited prior to current one.",
+  "hint_zh": "根据最近访问目录列表，将活动面板切换到在当前目录之前访问过的上一个目录（如果有）。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Alt+Left"
+ },
+ {
+  "name": "cm_ViewHistoryNext",
+  "hint_en": "According to list of last directories visited, will set the active panel to the very next one, if any, visited prior to current one.",
+  "hint_zh": "根据最近访问目录列表，将活动面板切换到在当前目录之前访问过的下一个目录（如果有）。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Alt+Right"
+ },
+ {
+  "name": "cm_EditNew",
+  "hint_en": "Create a new text file in the current directory and open in the editor (see Tools > Editor) or open existing file (if a file with the same name already exists). We can enter the full name of the file (with path) and it will be created in the specified directory. Keep in mind that the command does not create new folders in the path.",
+  "hint_zh": "在当前目录中新建文本文件并在编辑器中打开（见 工具 > 编辑器），或打开已存在的同名文件。 可以输入包含路径的完整文件名，文件将被创建在指定目录中。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Shift+F4"
+ },
+ {
+  "name": "cm_RenameOnly",
+  "hint_en": "Rename file in the same directory. One parameter is available(Alpha version):",
+  "hint_zh": "在同一目录中重命名文件。",
+  "params": [
+   "extension",
+   "(nothing, default)"
+  ],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "F2"
+ },
+ {
+  "name": "cm_RunTerm",
+  "hint_en": "Starts a terminal.",
+  "hint_zh": "启动 终端 。",
+  "params": [],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. 杂项",
+  "hotkey": "F9"
+ },
+ {
+  "name": "cm_ShowCmdLineHistory",
+  "hint_en": "Show history of all commands used in the command line.",
+  "hint_zh": "显示 命令行 中使用过的所有命令历史。",
+  "params": [
+   "menutype"
+  ],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Alt+F8"
+ },
+ {
+  "name": "cm_ToggleFullscreenConsole",
+  "hint_en": "Toggle fullscreen mode console window.",
+  "hint_zh": "切换控制台窗口的全屏模式。",
+  "params": [],
+  "category": "2.13. Command Line",
+  "category_zh": "2.13. 命令行",
+  "hotkey": "Ctrl+O"
+ },
+ {
+  "name": "cm_CalculateSpace",
+  "hint_en": "Calculate occupied space of selected items in active panel.",
+  "hint_zh": "计算活动面板中所选条目的 占用 空间。",
+  "params": [],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. 杂项",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CountDirContent",
+  "hint_en": "Compute overall size of the contents of each of the directories present in current selected panel.",
+  "hint_zh": "计算当前面板中每个目录内容的总大小。",
+  "params": [],
+  "category": "2.1. Active Panel",
+  "category_zh": "2.1. 活动面板",
+  "hotkey": "Shift+Alt+Enter"
+ },
+ {
+  "name": "cm_SetFileProperties",
+  "hint_en": "Adjust item properties like creation, modified and last access date, file permission, etc.",
+  "hint_zh": "调整条目属性，例如创建/修改/最后访问时间、文件权限等。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_FileProperties",
+  "hint_en": "Show item properties (size, data, attributes, etc).",
+  "hint_zh": "显示条目 属性（大小、日期、属性等）。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Alt+Enter"
+ },
+ {
+  "name": "cm_FileLinker",
+  "hint_en": "Combine multiple splitted files together to form one single file.",
+  "hint_zh": "将多个分割的文件 合并 成一个文件。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_FileSpliter",
+  "hint_en": "Split files dialog.",
+  "hint_zh": "分割文件 对话框。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_PanelsSplitterPerPos",
+  "hint_en": "Set the panels width, e.g. 50% – equal size. Example: \"cm_PanelsSplitterPerPos splitpct=80\", with vertical panels, will set the left panel width to 80% of the available space.",
+  "hint_zh": "设置面板宽度，例如 50% –等大。 示例: \"cm_PanelsSplitterPerPos splitpct=80\"（垂直面板）将把左侧面板宽度设为可用空间的 80%。",
+  "params": [
+   "splitpct",
+   "(nothing, default)"
+  ],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_EditComment",
+  "hint_en": "Create or edit comment for file/directory.",
+  "hint_zh": "为文件/目录创建或编辑 注释。",
+  "params": [],
+  "category": "2.4. File Operations",
+  "category_zh": "2.4. 文件操作",
+  "hotkey": "Ctrl+Z"
+ },
+ {
+  "name": "cm_CopyToClipboard",
+  "hint_en": "Copy selected text, file or directory to clipboard.",
+  "hint_zh": "将所选文本、文件或目录复制到剪贴板。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": "Ctrl+C"
+ },
+ {
+  "name": "cm_CutToClipboard",
+  "hint_en": "Cut selected text, file or directory to clipboard.",
+  "hint_zh": "将所选文本、文件或目录剪切到剪贴板。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": "Ctrl+X"
+ },
+ {
+  "name": "cm_PasteFromClipboard",
+  "hint_en": "Paste data from clipboard.",
+  "hint_zh": "从剪贴板粘贴数据。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": "Ctrl+V"
+ },
+ {
+  "name": "cm_SyncChangeDir",
+  "hint_en": "Synchronous directory changing in both panels. Synchronous navigation is disabled when this command is called again or automatically if there are no matching folder names.",
+  "hint_zh": "在两个面板中同步更改目录。 再次调用此命令可禁用同步导航；若找不到匹配的文件夹名，同步导航也会自动停用。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ChangeDirToRoot",
+  "hint_en": "Go to root directory (\"/\" in Unix and GNU/Linux) or root of the current disk (Windows). Also see the description of the \"\\\" button here.",
+  "hint_zh": "跳转到根目录（Unix/Linux 下为“/”，Windows 为当前磁盘根）。 另请在 此处 参阅 “/” 按钮的说明。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+\\"
+ },
+ {
+  "name": "cm_ChangeDirToHome",
+  "hint_en": "Go to to the user's home directory.",
+  "hint_zh": "跳转到用户的主目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+Shift+Home"
+ },
+ {
+  "name": "cm_ChangeDirToParent",
+  "hint_en": "Go to the parent directory of the current shown one.",
+  "hint_zh": "切换到当前显示目录的父目录。",
+  "params": [],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+PgUp"
+ },
+ {
+  "name": "cm_ChangeDir",
+  "hint_en": "Will switch the active/inactive/left/right panel to the specified directory(ies). Please note that you may specify more than one parameter, so with only one command, you may set both source and target path. Examples: cm_ChangeDir activepath=%$DESKTOP% inactivepath=E:\\Medias\\Paul Houde This will make the active panel to show content of the current user's desktop folder and in the inactive panel you'll see the content of \"Paul Houde\" one. cm_ChangeDir leftpath=C:\\Working rightpath=E:\\Euler No matter where is the current active panel, the left one will show content of \"Working\" folder and the right panel will show the one of \"Euler\". cm_ChangeDir \\\\TERA-06\\OPENSHARE1\\MEDIAS\\PICTURES\\2015 The active panel will switch to show content of the network mentioned path. cm_ChangeDir wfx://FTP The mentioned WFX plugin will be opened in the active panel.",
+  "hint_zh": "将活动/非活动/左侧/右侧面板切换到指定目录。 请注意，您可以指定多个参数，因此只需一个命令即可同时设置源路径和目标路径。 示例： cm_ChangeDir activepath=%$DESKTOP% inactivepath=E:\\Medias\\Paul Houde 这会使活动面板显示当前用户桌面文件夹的内容，而在非活动面板中您将看到 \"Paul Houde\" 文件夹的内容。 cm_ChangeDir leftpath=C:\\Working rightpath=E:\\Euler 无论当前活动面板在何处，左侧面板将显示 \"Working\" 文件夹的内容，右侧面板将显示 \"Euler\" 文件夹的内容。 cm_ChangeDir \\\\TERA-06\\OPENSHARE1\\MEDIAS\\PICTURES\\2015 活动面板将切换以显示上述网络路径的内容。 cm_ChangeDir wfx://FTP 提到的 WFX 插件将在活动面板中打开。",
+  "params": [
+   "activepath",
+   "inactivepath",
+   "leftpath",
+   "rightpath",
+   "For legacy backward compatibility, you may also provide simply a single path as single parameter and DC will switch active panel to that path."
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ClearLogWindow",
+  "hint_en": "Will clear the log window content.",
+  "hint_zh": "清空日志窗口的内容。",
+  "params": [],
+  "category": "2.17. Logs",
+  "category_zh": "2.17. 日志",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ClearLogFile",
+  "hint_en": "Will erase the current log file of operation.",
+  "hint_zh": "清空当前的操作日志文件。",
+  "params": [],
+  "category": "2.17. Logs",
+  "category_zh": "2.17. 日志",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_NetworkConnect",
+  "hint_en": "Network connect.",
+  "hint_zh": "网络连接 。",
+  "params": [],
+  "category": "2.6. Network",
+  "category_zh": "2.6. 网络",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_NetworkDisconnect",
+  "hint_en": "Network disconnect.",
+  "hint_zh": "断开网络连接 。",
+  "params": [],
+  "category": "2.6. Network",
+  "category_zh": "2.6. 网络",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CopyNetNamesToClip",
+  "hint_en": "Windows only: copy names with UNC path.",
+  "hint_zh": "仅 Windows：复制带 UNC 路径的名称到剪贴板。",
+  "params": [],
+  "category": "2.6. Network",
+  "category_zh": "2.6. 网络",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_MapNetworkDrive",
+  "hint_en": "This command allows to connect network devices, the behavior depends on the operating system: Windows: will call the Windows system dialog to connect network drives. macOS: similar to the \"Connect to Server\" command in Finder. Linux and other Unix-like systems: Double Commander will prompt to specify the path, we can use GVfs paths (see FAQ for more details) or specify a local directory. Thus, the result of this command is similar to the cm_EditPath command.",
+  "hint_zh": "This command allows to connect network devices, the behavior depends on the operating system: Windows: will call the Windows system dialog to connect network drives. macOS: similar to the \"Connect to Server\" command in Finder. Linux and other Unix-like systems: Double Commander will prompt to specify the path, we can use GVfs paths (see FAQ for more details) or specify a local directory. Thus, the result of this command is similar to the cm_EditPath command.",
+  "params": [],
+  "category": "2.6. Network",
+  "category_zh": "2.6. Network",
+  "hotkey": "Ctrl+K"
+ },
+ {
+  "name": "cm_HorizontalFilePanels",
+  "hint_en": "Will set the arrangement of panels between two vertical ones disposed in left/right OR two horizontal ones disposed in top/bottom. Example: \"cm_HorizontalFilePanels mode=horizontal\" will force the two panels to be in horizontal disposition, one above the other.",
+  "hint_zh": "将设置两个垂直放置的左/右面板或两个水平放置的顶/底部面板之间的面板排列。 示例: \"cm_HorizontalFilePanels mode=horizontal\" 将强制两个面板以垂直堆叠（上下）方式显示。",
+  "params": [
+   "mode"
+  ],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": "Ctrl+Shift+H"
+ },
+ {
+  "name": "cm_OperationsViewer",
+  "hint_en": "Shows a window with the file operations process currently in progress if any.",
+  "hint_zh": "显示当前正在进行的文件操作进度窗口（如果有）。",
+  "params": [],
+  "category": "2.12. Window",
+  "category_zh": "2.12. 窗口",
+  "hotkey": "Alt+V"
+ },
+ {
+  "name": "cm_CompareDirectories",
+  "hint_en": "Will select the items, in both active and inactive panels, that are not present in the opposite panel. Files with the same names will be compared by modification date, after that, newer files will be selected.",
+  "hint_zh": "在活动和非活动面板中选择那些在对方面板中不存在的条目。对于同名文件，会比较修改日期，并选中较新的文件。",
+  "params": [
+   "files",
+   "directories",
+   "(nothing, default)"
+  ],
+  "category": "2.8. Mark",
+  "category_zh": "2.8. 标记",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ViewLogFile",
+  "hint_en": "Open the current log file of operation.",
+  "hint_zh": "打开当前的操作日志文件。",
+  "params": [],
+  "category": "2.17. Logs",
+  "category_zh": "2.17. 日志",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigToolbars",
+  "hint_en": "Access configuration of the toolbar.",
+  "hint_zh": "访问工具栏配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_DebugShowCommandParameters",
+  "hint_en": "Will simply show a message with the info passed as parameters. This may be helpful to validate the parameter you're passing to a command.",
+  "hint_zh": "仅显示传入参数的信息消息。 这对于验证传递给命令的参数很有帮助。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CopyPathOfFilesToClip",
+  "hint_en": "Will copy the full path of the current selected items including an ending directory separator. One parameter is available, we can specify the preferred directory separator, see the description of cm_CopyFullNamesToClip.",
+  "hint_zh": "复制当前所选项的完整路径（包含末尾目录分隔符）。 可通过一个参数指定首选目录分隔符，详见 cm_CopyFullNamesToClip 的说明。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CopyPathNoSepOfFilesToClip",
+  "hint_en": "Will copy the full path of the current selected items excluding an ending directory separator. One parameter is available, we can specify the preferred directory separator, see the description of cm_CopyFullNamesToClip.",
+  "hint_zh": "复制当前所选项的完整路径（不包含末尾目录分隔符）。 可通过一个参数指定首选目录分隔符，详见 cm_CopyFullNamesToClip 的说明。",
+  "params": [],
+  "category": "2.9. Clipboard",
+  "category_zh": "2.9. 剪贴板",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_DoAnyCmCommand",
+  "hint_en": "Will show an internal command selector window where user may select any of the possible internal command and execute it.",
+  "hint_zh": "显示内部命令选择窗口，用户可从中选择并执行任意内部命令。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": "Shift+F12"
+ },
+ {
+  "name": "cm_SetAllTabsOptionNormal",
+  "hint_en": "Set back to \"normal\" all the tabs.",
+  "hint_zh": "将所有标签恢复为“正常”状态。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetAllTabsOptionPathLocked",
+  "hint_en": "All tabs to \"locked\", user cannot change directory.",
+  "hint_zh": "将所有标签设为“锁定”，用户无法更改目录。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetAllTabsOptionPathResets",
+  "hint_en": "All tabs to \"locked with dir change allowed\", user may change directory inside the panel, but if user changes tab and then come back to that one, it will come back to original directory where it was locked.",
+  "hint_zh": "将所有标签设为“锁定但允许更改目录”：用户可在面板内更改目录，但切换回某个标签时会恢复为该标签原来的目录。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SetAllTabsOptionDirsInNewTab",
+  "hint_en": "All tabs to \"locked with dir change in new tab\", user may change directory inside the panel, but as user enters in new directory, that one will be opened in a new tab.",
+  "hint_zh": "将所有标签设为“锁定并在新标签中打开目录”：用户在面板内进入新目录时，系统会为该目录创建并打开新标签。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigFolderTabs",
+  "hint_en": "Access configuration for settings related with folder tabs.",
+  "hint_zh": "访问与 文件夹标签 相关的配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigFavoriteTabs",
+  "hint_en": "Access configuration of the Favorite Tabs.",
+  "hint_zh": "访问 收藏夹 配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LoadFavoriteTabs",
+  "hint_en": "Prompt the user with a menu asking to select a previously saved setup.",
+  "hint_zh": "提示用户选择之前保存的标签配置。",
+  "params": [
+   "setup",
+   "menutype",
+   "position",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_SaveFavoriteTabs",
+  "hint_en": "Will save in the \"Favorite Tabs\" the current opened tabs. Later on, on request, user may reload these saved setup using the cm_LoadFavoriteTabs command.",
+  "hint_zh": "将当前打开的标签保存为“收藏标签”。稍后可使用 cm_LoadFavoriteTabs 命令加载这些保存的配置。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ReloadFavoriteTabs",
+  "hint_en": "Reload again the last Favorite Tabs setup that was loaded. So if after browsing in every tab and additional tabs were added, etc. we want to restore \"as-is\" what has been set for the last Favorite Tabs that was loaded, that's the command to invoke.",
+  "hint_zh": "重新加载最近一次加载的收藏标签配置。比如在加载后浏览并添加了额外标签，想恢复到上次加载时的“原貌”，可使用此命令。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_PreviousFavoriteTabs",
+  "hint_en": "Will load the Favorite Tabs setup that is just before in our list the last one we loaded.",
+  "hint_zh": "加载列表中位于上一次加载项之前的收藏标签配置。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_NextFavoriteTabs",
+  "hint_en": "Will load the Favorite Tabs setup that is just after in our list the last one we loaded.",
+  "hint_zh": "加载列表中位于上一次加载项之后的收藏标签配置。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ResaveFavoriteTabs",
+  "hint_en": "Will resave the current tabs configuration over the last loaded Favorites Tabs entry. This is useful if you realized you're missing a tab in one of your configuration. After loading your Favorite Tabs you add the missing tab you wanted and then you invoke this internal command.",
+  "hint_zh": "将当前标签配置覆盖保存到最后一次加载的收藏项中。若发现某个配置缺少标签，可先加载收藏项、补上缺失标签，再使用此命令保存更新。",
+  "params": [],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_CopyAllTabsToOpposite",
+  "hint_en": "All tabs from the specified side will be added also on the opposite side. By default with no parameter, it copies tab from the active panel to the inactive panel.",
+  "hint_zh": "将把指定侧的所有标签也添加到对侧。默认（无参数）将把活动面板的标签复制到非活动面板。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.16. Tabs",
+  "category_zh": "2.16. 标签",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigTreeViewMenus",
+  "hint_en": "Access configuration of the Tree View Menus. This is where we could configure for which command by default we want to use the tree view menu style of selection.",
+  "hint_zh": "访问 树状视图菜单 配置，用于配置默认使用哪种树状视图菜单样式的命令。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigTreeViewMenusColors",
+  "hint_en": "Access configuration of the color used with the Tree View Menu section interface.",
+  "hint_zh": "访问树状视图菜单界面所使用颜色的配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigSavePos",
+  "hint_en": "Will save current state and position of the main window of DC.",
+  "hint_zh": "保存 Double Commander 主窗口的当前状态和位置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigSaveSettings",
+  "hint_en": "Will save all the current settings and history, just like if you would close application and restore. This might be useful if you've used DC during a long session and you want to save current context in case system would crash and you do not want to lose current history when you would restart DC.",
+  "hint_zh": "保存所有当前设置和历史，相当于关闭应用并保存状态后恢复。 在长时间使用 DC 后，若担心系统崩溃导致历史丢失，可使用此命令保存当前上下文。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_AddNewSearch",
+  "hint_en": "Create and open a new instance of Search dialog window. Invoking this command to do a search will preserve the searches we've made earlier in the session. It will also allow to launch a new search instance to search something else while a long search is in progress.",
+  "hint_zh": "创建并打开一个新的 搜索 对话框实例。调用此命令可在长时间搜索进行时同时保留并启动新的搜索实例，以执行其他搜索。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": "Ctrl+Shift+F7"
+ },
+ {
+  "name": "cm_ViewSearches",
+  "hint_en": "If we've launched a few instances of search with the cm_AddNewSearch, this command will allow us to view a summary of them and be able to switch back to one of them.",
+  "hint_zh": "如果我们使用 cm_AddNewSearch 启动了多个搜索实例，此命令可查看它们的摘要并切换回其中一个。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_DeleteSearches",
+  "hint_en": "If we've launched a few instances of search with the cm_AddNewSearch, this command will allow us to close and remove from memory all of them at once.",
+  "hint_zh": "如果我们使用 cm_AddNewSearch 启动了多个搜索实例，此命令可一次性关闭并从内存中移除所有实例。",
+  "params": [],
+  "category": "2.14. Tools",
+  "category_zh": "2.14. 工具",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigSearches",
+  "hint_en": "Access configuration of general options regarding file search.",
+  "hint_zh": "访问与文件搜索相关的一般选项配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigHotKeys",
+  "hint_en": "Access configuration of hotkeys.",
+  "hint_zh": "访问快捷键（hotkeys）配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ExecuteScript",
+  "hint_en": "Execute Lua script file (requires Lua .DLL installed), see details here.",
+  "hint_zh": "执行 Lua 脚本文件（需已安装 Lua 动态库），详情见 此处。",
+  "params": [
+   "{first}"
+  ],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. 杂项",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_FocusSwap",
+  "hint_en": "Switch focus between left and right panel.",
+  "hint_zh": "在左侧和右侧面板之间切换焦点。",
+  "params": [
+   "side",
+   "(nothing, default)"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_Benchmark",
+  "hint_en": "Launch a simple benchmark consisting in running supported hash functions.",
+  "hint_zh": "启动一个简单基准测试，运行支持的哈希函数。",
+  "params": [],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. 杂项",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigArchivers",
+  "hint_en": "Will launch the configuration page of the external archivers.",
+  "hint_zh": "打开 使用外部压缩程序 配置页面。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigTooltips",
+  "hint_en": "Will launch the configuration page for the tooltips.",
+  "hint_zh": "打开工具提示配置页面。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ConfigPlugins",
+  "hint_en": "Access configuration of plugins.",
+  "hint_zh": "打开插件配置。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_OpenDriveByIndex",
+  "hint_en": "In the current tab of the specified panel, will show content of the specified drive. If no panel is specified, it will be in the current active panel. Example: \"cm_OpenDriveByIndex side=left index=2\" will focus panel on left and show drive E: content assuming in our current drive list we have C:, E:, S: and X:.",
+  "hint_zh": "在指定面板的当前标签中显示指定驱动器的内容。 若未指定面板，则在当前活动面板中显示。 示例：\"cm_OpenDriveByIndex side=left index=2\" 将把焦点设置到左侧面板并显示驱动器 E: 的内容（假设当前驱动器列表为 C:, E:, S:, X:）。",
+  "params": [
+   "index",
+   "side",
+   "(nothing)"
+  ],
+  "category": "2.10. Navigation",
+  "category_zh": "2.10. 导航",
+  "hotkey": "Ctrl+1"
+ },
+ {
+  "name": "cm_AddPlugin",
+  "hint_en": "This command makes it easy to add plugins, two ways are supported: 1) Select a plugin file and Double Commander will automatically detect its type (WCX, WDX, WFX, WLX or DSX), open the required settings section and add it to the list. 2) Select the archive that contains the plugin and a special file pluginst.inf (the plugin file and pluginst.inf must be located in the root of the archive): the content of the archive will be extracted to the appropriate directory, the plugin will be added to the settings and Double Commander will open the corresponding settings section. If settings are stored in the user profile, Double Commander will use the \"plugins\" folder in the user's directory: Windows XP: C:\\Documents and Settings\\<UserName>\\Local Settings\\doublecmd\\plugins Windows Vista/7+: C:\\Users\\<UserName>\\AppData\\Local\\doublecmd\\plugins Unix-like OS: /home/<UserName>/.local/share/doublecmd/plugins In the portable version, Double Commander will use the \"plugins\" folder in the program directory. Note: The first method of adding plugins requires to first place the files in a suitable location, however, in this case, Double Commander will report an error if the plugin could not be loaded (for example, if the operating systems does not contain the necessary libraries). Filename can be passed as a parameter.",
+  "hint_zh": "便捷添加插件的命令，支持两种方式： 1) 选择插件文件，Double Commander 会自动检测类型（WCX、WDX、WFX、WLX 或 DSX），打开相应设置节并添加到列表。 2) 选择包含插件和特殊文件 pluginst.inf 的压缩包（插件文件和 pluginst.inf 必须位于压缩包根目录）：压缩包内容会被解压到合适目录，插件添加到设置并打开相应设置节。如果设置存储在用户配置目录，Double Commander 会使用用户目录下的 \"plugins\" 文件夹： Windows XP: C:\\Documents and Settings\\<UserName>\\Local Settings\\doublecmd\\plugins Windows Vista/7+: C:\\Users\\<UserName>\\AppData\\Local\\doublecmd\\plugins 类 Unix 系统: /home/<UserName>/.local/share/doublecmd/plugins 在便携版中，Double Commander 将使用程序目录下的 \"plugins\" 文件夹。 注意：第一种添加方式要求插件文件已放置在合适位置；若操作系统缺少必要库导致插件无法加载，Double Commander 将报告错误。 可以通过参数传入文件名。",
+  "params": [],
+  "category": "2.5. Configuration",
+  "category_zh": "2.5. 配置",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_LoadList",
+  "hint_en": "Load list of files/folders from the specified text file (plain text file containing full file names, one per line). Use UTF-8 without BOM.",
+  "hint_zh": "从指定的文本文件加载文件/文件夹列表（纯文本，每行一个完整文件名）。请使用 UTF-8（无 BOM）。",
+  "params": [
+   "filename",
+   "side"
+  ],
+  "category": "2.7. Miscellaneous",
+  "category_zh": "2.7. 杂项",
+  "hotkey": ""
+ },
+ {
+  "name": "cm_ExecuteToolbarItem",
+  "hint_en": "",
+  "hint_zh": "",
+  "params": [],
+  "category": "",
+  "category_zh": "",
+  "hotkey": ""
+ }
+]

@@ -1,0 +1,427 @@
+"""Unified KeyDeck Launcher engine (Calculator + Commander + Favorites + Win Settings + Scanned Apps)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from ..core.keymap import WindowInfo
+from .calculator import evaluate_expression
+from .commander.action_engine import execute_action
+from .commander.command_config import Command, CommandConfig
+from .commander.matcher import MIN_SCORE, match_score
+from .config import (
+    FavoriteItem,
+    LauncherConfig,
+    LauncherGroup,
+    WinSettingItem,
+    load_favorites,
+    load_launcher_config,
+    load_mru,
+    load_win_settings,
+    save_favorites,
+    save_launcher_config,
+    save_mru,
+    save_win_settings,
+)
+from .scanner import ProgramScanner
+
+
+@dataclass
+class LauncherResult:
+    id: str
+    title: str
+    subtitle: str
+    group_id: str
+    group_label: str
+    icon_key: str
+    color_key: str
+    kind: str  # "calc" | "commander" | "commander_reload" | "favorite" | "win_setting" | "app"
+    score: int
+    payload: Any
+
+
+def _launch_command_detached(command: str) -> tuple[bool, str]:
+    cmd = os.path.expandvars(command).strip()
+    if not cmd:
+        return False, "命令为空"
+
+    # Direct folder / ms-settings: / .msc / .cpl / .lnk / .ahk -> shell startfile
+    if (
+        cmd.lower().startswith("ms-settings:")
+        or os.path.isdir(cmd)
+        or (os.path.isfile(cmd) and Path(cmd).suffix.lower() in (".lnk", ".ahk", ".msc", ".cpl", ".url"))
+    ):
+        try:
+            os.startfile(cmd)  # type: ignore[attr-defined]
+            return True, f"已打开: {cmd}"
+        except Exception as exc:
+            return False, f"打开失败: {exc}"
+
+    # Direct .bat / .cmd file -> run in its parent working directory
+    if os.path.isfile(cmd) and Path(cmd).suffix.lower() in (".bat", ".cmd"):
+        try:
+            subprocess.Popen(
+                ["cmd.exe", "/c", cmd],
+                cwd=str(Path(cmd).parent),
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                close_fds=True,
+            )
+            return True, f"已启动脚本: {Path(cmd).name}"
+        except Exception as exc:
+            return False, f"启动失败: {exc}"
+
+    # General command line (e.g. `pixi run ...`, `exe arg1 arg2`, `py script.py`)
+    cwd: str | None = None
+    first_tok = cmd.split('"')[1] if cmd.startswith('"') and cmd.count('"') >= 2 else cmd.split()[0]
+    if os.path.isfile(first_tok):
+        cwd = str(Path(first_tok).parent)
+
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    if Path(first_tok).suffix.lower() in (".exe", ".com"):
+        flags |= getattr(subprocess, "DETACHED_PROCESS", 0)
+    try:
+        subprocess.Popen(cmd, cwd=cwd, creationflags=flags, close_fds=True)
+        return True, f"已启动: {cmd}"
+    except OSError:
+        try:
+            os.startfile(cmd)  # type: ignore[attr-defined]
+            return True, f"已打开: {cmd}"
+        except Exception as exc:
+            return False, f"启动失败: {exc}"
+
+
+class LauncherEngine:
+    """Central data, search, and execution coordinator for KeyDeck Launcher."""
+
+    def __init__(
+        self,
+        configs_dir: Path,
+        *,
+        on_log: Callable[[str, str, str], None] | None = None,
+    ) -> None:
+        self.configs_dir = configs_dir
+        self.on_log = on_log
+
+        self.launcher_path = configs_dir / "launcher.toml"
+        self.favorites_path = configs_dir / "favorites.toml"
+        self.win_settings_path = configs_dir / "win_settings.toml"
+        self.mru_path = configs_dir / "launcher_mru.toml"
+        self.commander_path = configs_dir / "commander" / "commands.toml"
+
+        self.config: LauncherConfig = load_launcher_config(self.launcher_path)
+        self.groups, self.favorites = load_favorites(self.favorites_path)
+        self.win_settings: list[WinSettingItem] = load_win_settings(self.win_settings_path)
+        self.mru: dict[str, int] = load_mru(self.mru_path)
+
+        self.commander = CommandConfig(self.commander_path)
+        self.scanner = ProgramScanner()
+        self.scanner.start_scan(self.config, on_done=self._on_scan_done)
+
+    def _log(self, level: str, src: str, msg: str) -> None:
+        if self.on_log is not None:
+            self.on_log(level, src, msg)
+
+    def _on_scan_done(self, count: int) -> None:
+        self._log("ok", "LAUNCH", f"目录程序索引完成，共发现 {count} 个可启动项")
+
+    def group_map(self) -> dict[str, LauncherGroup]:
+        return {g.id: g for g in self.groups}
+
+    def save_config(self) -> None:
+        save_launcher_config(self.config, self.launcher_path)
+
+    def save_favorites(self) -> None:
+        save_favorites(self.groups, self.favorites, self.favorites_path)
+
+    def save_win_settings(self) -> None:
+        save_win_settings(self.win_settings, self.win_settings_path)
+
+    def refresh_programs(self) -> None:
+        self.scanner.start_scan(self.config, on_done=self._on_scan_done)
+
+    def reload_all(self) -> str:
+        self.config = load_launcher_config(self.launcher_path)
+        self.groups, self.favorites = load_favorites(self.favorites_path)
+        self.win_settings = load_win_settings(self.win_settings_path)
+        self.commander.force_reload()
+        self.refresh_programs()
+        if self.commander.last_error:
+            return f"Commander 配置有误: {self.commander.last_error}"
+        return (
+            f"已重载: {len(self.favorites)} 启动项 · {len(self.win_settings)} 系统设置 · "
+            f"{self.commander.rule_count} 条 Commander 规则 ({self.commander.command_count} 命令)"
+        )
+
+    def _mru_bonus(self, item_id: str) -> int:
+        cnt = self.mru.get(item_id, 0)
+        return min(35, cnt * 4)
+
+    def record_use(self, item_id: str) -> None:
+        self.mru[item_id] = self.mru.get(item_id, 0) + 1
+        try:
+            save_mru(self.mru, self.mru_path)
+        except Exception:
+            pass
+
+    def _score_fields(self, query: str, *fields: str) -> int:
+        best = 0
+        for idx, text in enumerate(fields):
+            if not text:
+                continue
+            s = match_score(query, text)
+            if idx > 0 and s > 0:
+                s = max(MIN_SCORE, int(s * 0.88))
+            if s > best:
+                best = s
+        return best
+
+    def search(
+        self,
+        raw_query: str,
+        *,
+        category: str = "all",
+        target_win: WindowInfo | None = None,
+    ) -> list[LauncherResult]:
+        q = raw_query.strip()
+        results: list[LauncherResult] = []
+        gmap = self.group_map()
+
+        # Check explicit commander prefix (e.g. "c " or category == "commander")
+        prefix = self.config.commander_prefix.lower()
+        cmd_only = category == "commander"
+        cmd_query = q
+        if q.lower() == prefix or q.lower().startswith(prefix + " "):
+            cmd_only = True
+            cmd_query = q[len(prefix) :].strip()
+
+        # 1. Safe real-time calculator (when not restricted to commander)
+        if not cmd_only and category == "all":
+            calc = evaluate_expression(q)
+            if calc is not None:
+                val_str, sub = calc
+                results.append(
+                    LauncherResult(
+                        id="__calc__",
+                        title=val_str,
+                        subtitle=sub,
+                        group_id="calc",
+                        group_label="计算器",
+                        icon_key="calc",
+                        color_key="amber",
+                        kind="calc",
+                        score=200,
+                        payload=val_str,
+                    )
+                )
+
+        # 2. Flow Commander window-aware commands
+        include_commander = cmd_only or (
+            category == "all" and self.config.mix_commander_without_prefix and bool(q)
+        )
+        if include_commander:
+            self.commander.reload_if_changed()
+            exe = target_win.process if target_win else ""
+            cls = target_win.class_name if target_win else ""
+            title = target_win.title if target_win else ""
+            cmds: list[Command] = self.commander.get_commands_for_window(exe, cls, title)
+            win_tag = Path(exe).stem if exe else "全局"
+
+            # Built-in reload command when typing `c reload`
+            if cmd_only and (not cmd_query or "reload".startswith(cmd_query.lower())):
+                results.append(
+                    LauncherResult(
+                        id="cmd:__reload__",
+                        title="重载 Commander 与启动器配置",
+                        subtitle=f"{self.commander.rule_count} 规则 · {self.commander.command_count} 命令",
+                        group_id="commander",
+                        group_label="命令",
+                        icon_key="commander",
+                        color_key="teal",
+                        kind="commander_reload",
+                        score=90 if cmd_query else 10,
+                        payload=None,
+                    )
+                )
+
+            for cmd in cmds:
+                item_id = f"cmd:{win_tag}:{cmd.name}"
+                if not cmd_query:
+                    sc = 60 + self._mru_bonus(item_id)
+                else:
+                    sc = self._score_fields(cmd_query, cmd.name, cmd.subtitle)
+                    if sc < MIN_SCORE:
+                        continue
+                    sc += self._mru_bonus(item_id)
+                results.append(
+                    LauncherResult(
+                        id=item_id,
+                        title=cmd.name,
+                        subtitle=cmd.subtitle or f"{win_tag} 窗口命令",
+                        group_id="commander",
+                        group_label=f"命令 · {win_tag}",
+                        icon_key="commander",
+                        color_key="teal",
+                        kind="commander",
+                        score=sc,
+                        payload=cmd,
+                    )
+                )
+
+        if cmd_only:
+            results.sort(key=lambda r: (-r.score, r.title.lower()))
+            return results[: self.config.max_results]
+
+        # 3. Favorites (grouped)
+        for fav in self.favorites:
+            if not fav.enabled:
+                continue
+            if category not in ("all", fav.group):
+                continue
+            grp = gmap.get(fav.group)
+            g_label = grp.name if grp else fav.group
+            g_icon = grp.icon if grp else "tools"
+            g_color = grp.color if grp else "accent"
+            item_id = f"fav:{fav.name}"
+            if not q:
+                sc = 70 + self._mru_bonus(item_id)
+            else:
+                sc = self._score_fields(q, fav.name, fav.subtitle, fav.keywords, g_label)
+                if sc < MIN_SCORE:
+                    continue
+                sc += 12 + self._mru_bonus(item_id)  # slight boost for explicit favorites
+            results.append(
+                LauncherResult(
+                    id=item_id,
+                    title=fav.name,
+                    subtitle=fav.subtitle or fav.command,
+                    group_id=fav.group,
+                    group_label=g_label,
+                    icon_key=g_icon,
+                    color_key=g_color,
+                    kind="favorite",
+                    score=sc,
+                    payload=fav,
+                )
+            )
+
+        # 4. Windows Settings (from configs/win_settings.toml)
+        if category in ("all", "win_settings"):
+            for ws in self.win_settings:
+                if not ws.enabled:
+                    continue
+                item_id = f"ws:{ws.command}"
+                if not q:
+                    if category == "all":
+                        continue  # don't flood empty query with 30 settings unless filtered
+                    sc = 60 + self._mru_bonus(item_id)
+                else:
+                    sc = self._score_fields(q, ws.name, ws.keywords, ws.command)
+                    if sc < MIN_SCORE:
+                        continue
+                    sc += self._mru_bonus(item_id)
+                results.append(
+                    LauncherResult(
+                        id=item_id,
+                        title=ws.name,
+                        subtitle=ws.command,
+                        group_id="win_settings",
+                        group_label="系统设置",
+                        icon_key="win_settings",
+                        color_key="cyan",
+                        kind="win_setting",
+                        score=sc,
+                        payload=ws,
+                    )
+                )
+
+        # 5. Scanned directory programs
+        if category in ("all", "app"):
+            for prog in self.scanner.snapshot():
+                item_id = f"app:{prog.path.lower()}"
+                if not q:
+                    if category == "all":
+                        continue  # show favorites/MRU on empty query; show apps when typing or filtering "app"
+                    sc = 50 + self._mru_bonus(item_id)
+                else:
+                    sc = self._score_fields(q, prog.name, prog.folder)
+                    if sc < MIN_SCORE:
+                        continue
+                    sc += self._mru_bonus(item_id)
+                results.append(
+                    LauncherResult(
+                        id=item_id,
+                        title=prog.name,
+                        subtitle=prog.path,
+                        group_id="app",
+                        group_label="程序",
+                        icon_key="app",
+                        color_key="accent",
+                        kind="app",
+                        score=sc,
+                        payload=prog,
+                    )
+                )
+
+        results.sort(key=lambda r: (-r.score, r.title.lower()))
+        return results[: self.config.max_results]
+
+    def execute(
+        self,
+        item: LauncherResult,
+        *,
+        target_hwnd: int = 0,
+        on_copy: Callable[[str], None] | None = None,
+        on_done: Callable[[bool, str], None] | None = None,
+    ) -> None:
+        if item.kind == "calc":
+            val = str(item.payload)
+            if on_copy is not None:
+                on_copy(val)
+            if on_done is not None:
+                on_done(True, f"已复制计算结果: {val}")
+            return
+
+        if item.kind == "commander_reload":
+            msg = self.reload_all()
+            if on_done is not None:
+                on_done(True, msg)
+            return
+
+        self.record_use(item.id)
+
+        if item.kind == "commander":
+            cmd: Command = item.payload
+
+            def _run_cmd() -> None:
+                # Brief pause so Launcher finishes hiding and OS returns focus to target_hwnd
+                time.sleep(0.08)
+                ok = execute_action(cmd.action, target_hwnd)
+                msg = f"已执行窗口命令: {cmd.name}" if ok else f"命令执行失败: {cmd.name}"
+                self._log("ok" if ok else "err", "CMD", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_run_cmd, name="commander-exec", daemon=True).start()
+            return
+
+        # Favorite / WinSetting / Scanned App
+        if item.kind == "favorite":
+            raw_cmd = item.payload.command
+        elif item.kind == "win_setting":
+            raw_cmd = item.payload.command
+        else:
+            raw_cmd = item.payload.path
+
+        def _run_launch() -> None:
+            ok, msg = _launch_command_detached(raw_cmd)
+            self._log("ok" if ok else "err", "LAUNCH", msg)
+            if on_done is not None:
+                on_done(ok, msg)
+
+        threading.Thread(target=_run_launch, name="launcher-exec", daemon=True).start()

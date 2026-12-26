@@ -1,0 +1,26 @@
+# KeyDeck 启动器设置 (TOML)
+
+[launcher]
+enabled = true
+hotkey = "pause"
+commander_prefix = "c"
+mix_commander_without_prefix = false
+auto_hide_on_blur = true
+max_results = 30
+extensions = [".exe", ".lnk", ".bat", ".cmd"]
+exclude_keywords = ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
+
+[[scan_dirs]]
+path = "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs"
+max_depth = 3
+enabled = true
+
+[[scan_dirs]]
+path = "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs"
+max_depth = 3
+enabled = true
+
+[[scan_dirs]]
+path = "C:\\portable_apps"
+max_depth = 2
+enabled = true

@@ -1,0 +1,157 @@
+"""Unit tests for KeyDeck Quick Launcher & merged Flow Commander."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.keymap import WindowInfo
+from app.launcher.calculator import evaluate_expression
+from app.launcher.config import (
+    FavoriteItem,
+    LauncherConfig,
+    LauncherGroup,
+    ScanDirSpec,
+    WinSettingItem,
+    load_favorites,
+    load_launcher_config,
+    load_win_settings,
+    save_favorites,
+    save_launcher_config,
+    save_win_settings,
+)
+from app.launcher.provider import LauncherEngine
+
+
+REPO_CONFIGS = Path(__file__).resolve().parent.parent / "configs"
+
+
+class TestCalculator(unittest.TestCase):
+    def test_basic_arithmetic(self) -> None:
+        res = evaluate_expression("128 * 3.5")
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res[0], "448")
+
+        res2 = evaluate_expression("(2 + 3) ** 2")
+        self.assertIsNotNone(res2)
+        assert res2 is not None
+        self.assertEqual(res2[0], "25")
+
+    def test_math_functions_and_bases(self) -> None:
+        res = evaluate_expression("sqrt(144)")
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertEqual(res[0], "12")
+
+        res_hex = evaluate_expression("hex(255)")
+        self.assertIsNotNone(res_hex)
+        assert res_hex is not None
+        self.assertEqual(res_hex[0], "0xff")
+
+    def test_plain_words_and_unsafe_code_rejected(self) -> None:
+        self.assertIsNone(evaluate_expression(""))
+        self.assertIsNone(evaluate_expression("notepad"))
+        self.assertIsNone(evaluate_expression("12345"))
+        self.assertIsNone(evaluate_expression("__import__('os').system('echo hi')"))
+        self.assertIsNone(evaluate_expression("().__class__"))
+
+
+class TestLauncherTomlRoundTrip(unittest.TestCase):
+    def test_launcher_config_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "launcher.toml"
+            cfg = LauncherConfig(
+                enabled=True,
+                hotkey="f13",
+                commander_prefix="cmd",
+                mix_commander_without_prefix=True,
+                auto_hide_on_blur=False,
+                max_results=42,
+                extensions=[".exe", ".lnk"],
+                exclude_keywords=["uninstall"],
+                scan_dirs=[ScanDirSpec(r"C:\Tools", 3, True)],
+            )
+            save_launcher_config(cfg, p)
+            loaded = load_launcher_config(p)
+            self.assertEqual(loaded.hotkey, "f13")
+            self.assertEqual(loaded.commander_prefix, "cmd")
+            self.assertTrue(loaded.mix_commander_without_prefix)
+            self.assertFalse(loaded.auto_hide_on_blur)
+            self.assertEqual(loaded.max_results, 42)
+            self.assertEqual(len(loaded.scan_dirs), 1)
+            self.assertEqual(loaded.scan_dirs[0].path, r"C:\Tools")
+
+    def test_favorites_and_win_settings_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "favorites.toml"
+            groups = [LauncherGroup("dev", "开发相关", "dev", "cyan")]
+            items = [
+                FavoriteItem("Open Workspace", r"C:\workspace", "dev", "工作目录", "ws code", True)
+            ]
+            save_favorites(groups, items, fp)
+            lg, li = load_favorites(fp)
+            self.assertEqual(len(lg), 1)
+            self.assertEqual(lg[0].id, "dev")
+            self.assertEqual(len(li), 1)
+            self.assertEqual(li[0].name, "Open Workspace")
+
+            wp = Path(tmp) / "win_settings.toml"
+            ws = [WinSettingItem("蓝牙与设备", "ms-settings:bluetooth", "bt bluetooth", True)]
+            save_win_settings(ws, wp)
+            lws = load_win_settings(wp)
+            self.assertEqual(len(lws), 1)
+            self.assertEqual(lws[0].command, "ms-settings:bluetooth")
+
+
+class TestProductionLauncherEngine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine = LauncherEngine(REPO_CONFIGS)
+
+    def test_repo_configs_loaded(self) -> None:
+        self.assertGreaterEqual(len(self.engine.groups), 5)
+        self.assertGreaterEqual(len(self.engine.favorites), 25)
+        self.assertGreaterEqual(len(self.engine.win_settings), 25)
+        self.assertGreater(self.engine.commander.rule_count, 0)
+        self.assertGreater(self.engine.commander.command_count, 0)
+        self.assertIsNone(self.engine.commander.last_error)
+
+    def test_search_calculator(self) -> None:
+        res = self.engine.search("128 * 3.5")
+        self.assertTrue(res)
+        self.assertEqual(res[0].kind, "calc")
+        self.assertEqual(res[0].title, "448")
+
+    def test_search_favorites_and_category_filter(self) -> None:
+        all_dev = self.engine.search("", category="dev")
+        self.assertTrue(all_dev)
+        self.assertTrue(all(r.group_id == "dev" for r in all_dev))
+
+        matched = self.engine.search("pixi")
+        self.assertTrue(any(r.kind == "favorite" for r in matched))
+
+    def test_search_win_settings(self) -> None:
+        res = self.engine.search("蓝牙")
+        self.assertTrue(any(r.kind == "win_setting" for r in res))
+
+    def test_search_merged_flowcommander(self) -> None:
+        dc_win = WindowInfo(
+            hwnd=12345,
+            pid=100,
+            title="Double Commander",
+            process="doublecmd.exe",
+            class_name="TTOTAL_CMD",
+        )
+        res = self.engine.search("c ", target_win=dc_win)
+        self.assertGreaterEqual(len(res), 10)
+        self.assertTrue(any(r.kind == "commander" for r in res))
+
+        res_reload = self.engine.search("c reload", target_win=dc_win)
+        self.assertTrue(res_reload)
+        self.assertEqual(res_reload[0].kind, "commander_reload")
+
+
+if __name__ == "__main__":
+    unittest.main()

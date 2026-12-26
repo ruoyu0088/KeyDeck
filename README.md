@@ -29,9 +29,18 @@ A Windows desktop keyboard & remote-control studio built with [`imgui-kit`](http
 - Visual table for managing text-expansion triggers (e.g. `;pl` → `import polars as pl`, `;c` → `pl.col(""){left}{left}`), supporting multi-line snippets and `{left N}` / `{enter}` cursor positioning.
 
 ### 5. Floating IME Language Indicator
-- Lightweight Win32 topmost click-through badge (`Z` CN / `E` EN / `J` JP) near the caret or cursor, with auto-hide in fullscreen apps and live GUI controls for colors, opacity, font size, and offset.
+- Lightweight Win32 topmost click-through badge (`Z` CN / `E` EN / `J` JP) near the caret or cursor across multi-monitor setups, with auto-hide in fullscreen apps and live GUI controls for colors, opacity, font size, and offset.
 
-### 6. Desktop Ergonomics & Architecture
+### 6. Quick Launcher & Window Commander (Dual-Mode Window)
+- **Dual-mode window**: press the configurable global wake hotkey (default `Pause`) to pop up a borderless topmost floating search bar centered on the active monitor; click **完整界面** to expand smoothly into the full KeyDeck configuration studio.
+- **Pure TOML + directory scanning** (all editable in the `启动器` settings tab):
+  - **Multi-directory async program scanner** (`configs/launcher.toml`): indexes Start Menu and portable app directories in the background.
+  - **Grouped Favorites** (`configs/favorites.toml`): custom launch items organized into semantic groups (`常用文件夹`, `配置相关`, `开发相关`, `效率工具`, `硬件桌面`) with unified vector squircle icons and MRU frequency ranking.
+  - **Windows Settings direct jump** (`configs/win_settings.toml`): 30+ curated `ms-settings:` and system tool entries with bilingual search keywords.
+  - **Safe AST Calculator**: instant real-time math evaluation (`128 * 3.5`, `sqrt(144)`, `hex(255)`) with `Enter` to copy.
+  - **Merged Flow Commander** (`app/launcher/commander/` + `configs/commander/`): type `c ` to search and execute context-aware commands for the active foreground window (including 216 Double Commander `cm_*` commands, `@paste`, `@menu`, macros, and Python scripts).
+
+### 7. Desktop Ergonomics & Architecture
 - **Single-instance fast wake**: relaunching wakes an existing window (including from the system tray) in ~130 ms.
 - **`Esc` to system tray**, Close button (`×`) to exit cleanly, `--tray` flag for silent tray startup, `Ctrl+K` command palette, and 12 built-in dark/light themes.
 - **Isolated Raw Input worker** (`app/core/raw_worker.py`): keeps `RegisterRawInputDevices` out of the GLFW/hook process to guarantee 0 ms `WH_KEYBOARD_LL` startup responsiveness.
@@ -69,8 +78,12 @@ KeyDeck/
 ├── app/
 │   ├── core/                # Win32 hooks, isolated Raw Input worker, TOML config,
 │   │                        # remapper, debouncer, main-keyboard enhancer, IME indicator
-│   └── ui/                  # imgui-kit DesktopApp, G20S PRO & 87-key canvases, 6 tabs
-├── configs/                 # TOML profiles & enhancements config
+│   ├── launcher/            # Quick Launcher engine, AST calculator, directory scanner,
+│   │                        # and merged Flow Commander window-command runner
+│   └── ui/                  # imgui-kit DesktopApp, G20S PRO & 87-key canvases,
+│                            # floating Launcher overlay, vector icons, and 7 tabs
+├── configs/                 # TOML profiles, enhancements, launcher, favorites,
+│                            # win_settings, and commander rules
 ├── assets/                  # App & tray icon
 └── tests/                   # Pure-logic unit tests
 ```

@@ -522,15 +522,6 @@ note = "反引号"
 
 [[layer_bindings]]
 layer = "j"
-trigger = "f1"
-action_type = "chord"
-action_value = "ctrl+alt+f1"
-app_filter = ""
-enabled = true
-note = "快捷 F1"
-
-[[layer_bindings]]
-layer = "j"
 trigger = "f2"
 action_type = "chord"
 action_value = "ctrl+alt+f2"
@@ -564,6 +555,24 @@ action_value = "end;enter"
 app_filter = "!double commander"
 enabled = true
 note = "行尾换行"
+
+[[layer_bindings]]
+layer = "j"
+trigger = "4"
+action_type = "launch"
+action_value = "C:\\portable_apps\\speedcrunch\\speedcrunch.exe"
+app_filter = ""
+enabled = true
+note = ""
+
+[[layer_bindings]]
+layer = "j"
+trigger = "f1"
+action_type = "show_window"
+action_value = ""
+app_filter = ""
+enabled = true
+note = ""
 
 [[app_groups]]
 name = "JupyterLab (Chrome)"

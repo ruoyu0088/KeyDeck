@@ -1,0 +1,638 @@
+"""Tab 6: KeyDeck Launcher configuration (hotkey, Favorites, scan dirs, Win settings, Commander)."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from imgui_bundle import ImVec2, imgui
+from imgui_kit import (
+    Card,
+    Column,
+    DataTable,
+    ModalDialog,
+    TabControl,
+    TabItem,
+    ThemePalette,
+    accent_button,
+    current_dialogs,
+    danger_button,
+    int_stepper,
+    open_in_explorer,
+    teal_button,
+)
+
+from ..core.main_kb_enhancer import parse_trigger
+from ..launcher.config import FavoriteItem, LauncherGroup, ScanDirSpec, WinSettingItem
+from ..launcher.provider import LauncherEngine, _launch_command_detached
+from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
+
+
+class LauncherSettingsTab:
+    def __init__(
+        self,
+        *,
+        launcher: LauncherEngine,
+        on_hotkey_changed: Callable[[], None],
+        on_open_launcher_now: Callable[[], None],
+        toast: Callable[[str, str], None],
+    ) -> None:
+        self.launcher = launcher
+        self.on_hotkey_changed = on_hotkey_changed
+        self.on_open_launcher_now = on_open_launcher_now
+        self.toast = toast
+
+        self._hotkey_buf: str = launcher.config.hotkey
+        self._sel_group_id: str = "all"
+        self._sel_fav: FavoriteItem | None = None
+        self._sel_ws: WinSettingItem | None = None
+        self._sel_dir_idx: int | None = None
+
+        self.fav_table = DataTable[FavoriteItem](
+            "##fav_tbl",
+            columns=[
+                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=58.0),
+                Column("name", "名称", lambda r: r.name, width=170.0),
+                Column("grp", "分组", self._group_name, width=90.0),
+                Column("sub", "说明", lambda r: r.subtitle or "—", width=180.0),
+                Column("cmd", "启动命令", lambda r: r.command, stretch=True),
+            ],
+            row_key=lambda r: str(id(r)),
+            searchable=True,
+            search_hint="搜索自定义启动项...",
+            empty_text="暂无启动项",
+            on_select=lambda rows: setattr(self, "_sel_fav", rows[0] if rows else None),
+            on_double_click=self._open_fav_modal,
+        )
+
+        self.ws_table = DataTable[WinSettingItem](
+            "##ws_tbl",
+            columns=[
+                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=58.0),
+                Column("name", "设置名称", lambda r: r.name, width=210.0),
+                Column("cmd", "命令 / URI", lambda r: r.command, width=230.0),
+                Column("kw", "搜索关键词", lambda r: r.keywords, stretch=True),
+            ],
+            row_key=lambda r: str(id(r)),
+            searchable=True,
+            search_hint="搜索 Windows 设置项...",
+            empty_text="暂无 Windows 设置项",
+            on_select=lambda rows: setattr(self, "_sel_ws", rows[0] if rows else None),
+            on_double_click=self._open_ws_modal,
+        )
+
+        # Favorite edit modal
+        self._ed_fav: FavoriteItem | None = None
+        self._f_name = ""
+        self._f_group = "tools"
+        self._f_sub = ""
+        self._f_cmd = ""
+        self._f_kw = ""
+        self._f_en = True
+        self.fav_modal = ModalDialog(
+            "##fav_modal",
+            "编辑自定义启动项",
+            content=self._render_fav_modal,
+            size=(540.0, 0.0),
+            confirm_label="保存",
+            cancel_label="取消",
+            on_confirm=self._confirm_fav_modal,
+        )
+
+        # Group edit modal
+        self._ed_grp: LauncherGroup | None = None
+        self._g_id = ""
+        self._g_name = ""
+        self._g_icon = "tools"
+        self._g_color = "accent"
+        self.grp_modal = ModalDialog(
+            "##grp_modal",
+            "编辑分组与图标",
+            content=self._render_grp_modal,
+            size=(420.0, 0.0),
+            confirm_label="保存分组",
+            cancel_label="取消",
+            on_confirm=self._confirm_grp_modal,
+        )
+
+        # WinSetting edit modal
+        self._ed_ws: WinSettingItem | None = None
+        self._w_name = ""
+        self._w_cmd = ""
+        self._w_kw = ""
+        self._w_en = True
+        self.ws_modal = ModalDialog(
+            "##ws_modal",
+            "编辑 Windows 设置项",
+            content=self._render_ws_modal,
+            size=(500.0, 0.0),
+            confirm_label="保存",
+            cancel_label="取消",
+            on_confirm=self._confirm_ws_modal,
+        )
+
+        self.sub_tabs = TabControl(
+            "##launcher_subtabs",
+            [
+                TabItem("favs", "自定义启动项 (Favorites)", self._render_favs_pane),
+                TabItem("dirs", "程序扫描目录", self._render_dirs_pane),
+                TabItem("win", "Windows 设置清单", self._render_win_pane),
+                TabItem("cmd", "窗口命令 (Commander)", self._render_commander_pane),
+            ],
+            active_key="favs",
+        )
+        self._theme: ThemePalette | None = None
+
+    def _group_name(self, fav: FavoriteItem) -> str:
+        g = self.launcher.group_map().get(fav.group)
+        return g.name if g else fav.group
+
+    def render(self, theme: ThemePalette) -> None:
+        self._theme = theme
+        self._render_top_bar(theme)
+        self.sub_tabs.render(tab_style="underline", height=0.0, bordered=True, use_child=True)
+
+    def render_modals(self) -> None:
+        self.fav_modal.render()
+        self.grp_modal.render()
+        self.ws_modal.render()
+
+    def _render_top_bar(self, theme: ThemePalette) -> None:
+        cfg = self.launcher.config
+        style = imgui.get_style()
+        bar_h = imgui.get_frame_height() * 2.0 + style.item_spacing.y + style.window_padding.y * 2.0 + 4.0
+
+        imgui.begin_child(
+            "##LauncherTopBar",
+            ImVec2(0.0, bar_h),
+            imgui.ChildFlags_.borders,
+            imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+        )
+        try:
+            ch_en, nv_en = imgui.checkbox("启用快速启动器", cfg.enabled)
+            if ch_en:
+                cfg.enabled = nv_en
+                self.launcher.save_config()
+                self.on_hotkey_changed()
+
+            imgui.same_line(0.0, 14.0)
+            imgui.align_text_to_frame_padding()
+            imgui.text("唤醒热键:")
+            imgui.same_line()
+            imgui.set_next_item_width(120.0)
+            ch_hk, nv_hk = imgui.input_text_with_hint("##l_hk", "pause / alt+space", self._hotkey_buf)
+            if ch_hk:
+                self._hotkey_buf = nv_hk
+            imgui.same_line()
+            if imgui.button("应用热键"):
+                spec = self._hotkey_buf.strip()
+                if not spec or parse_trigger(spec) is None:
+                    self.toast(f"无效热键: {spec!r}（例如 pause、alt+space）", "err")
+                else:
+                    cfg.hotkey = spec
+                    self.launcher.save_config()
+                    self.on_hotkey_changed()
+                    self.toast(f"启动器唤醒热键已设为 {spec}", "ok")
+
+            imgui.same_line(0.0, 16.0)
+            with accent_button(theme):
+                if imgui.button("立即呼出启动器"):
+                    self.on_open_launcher_now()
+
+            imgui.same_line()
+            if imgui.button("重载全部配置"):
+                msg = self.launcher.reload_all()
+                self._hotkey_buf = self.launcher.config.hotkey
+                self.on_hotkey_changed()
+                self.toast(msg, "ok")
+
+            # Row 2
+            ch_bl, nv_bl = imgui.checkbox("点击外部自动隐藏", cfg.auto_hide_on_blur)
+            if ch_bl:
+                cfg.auto_hide_on_blur = nv_bl
+                self.launcher.save_config()
+
+            imgui.same_line(0.0, 16.0)
+            ch_mx, nv_mx = imgui.checkbox("无前缀混搜当前窗口命令（否则输入 c 搜命令）", cfg.mix_commander_without_prefix)
+            if ch_mx:
+                cfg.mix_commander_without_prefix = nv_mx
+                self.launcher.save_config()
+
+            imgui.same_line(0.0, 16.0)
+            status = (
+                "扫描中..."
+                if self.launcher.scanner.scanning
+                else f"已索引 {self.launcher.scanner.count} 个程序 · {len(self.launcher.favorites)} 启动项 · {len(self.launcher.win_settings)} 系统设置"
+            )
+            imgui.text_colored(theme.text_muted, status)
+        finally:
+            imgui.end_child()
+
+    # ---------------- Sub-tab 1: Favorites & Groups ----------------
+    def _render_favs_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        avail = imgui.get_content_region_avail()
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(195.0, min(240.0, avail.x * 0.22))
+        right_w = max(300.0, avail.x - left_w - gap)
+        h = max(200.0, avail.y)
+
+        # Left: groups with live vector icon badges
+        imgui.begin_child("##FavGroups", ImVec2(left_w, h), imgui.ChildFlags_.borders)
+        try:
+            imgui.text("启动项分组")
+            imgui.same_line()
+            add_g = "+ 分组"
+            bw = imgui.calc_text_size(add_g).x + imgui.get_style().frame_padding.x * 2.0
+            tx = imgui.get_window_width() - imgui.get_style().window_padding.x - bw
+            if tx > imgui.get_cursor_pos_x() + 6.0:
+                imgui.set_cursor_pos_x(tx)
+            with teal_button(theme):
+                if imgui.button(add_g):
+                    self._open_grp_modal(None)
+            imgui.separator()
+
+            if imgui.selectable(f"全部 ({len(self.launcher.favorites)})##grp_all", self._sel_group_id == "all")[0]:
+                self._sel_group_id = "all"
+
+            dl = imgui.get_window_draw_list()
+            for g in self.launcher.groups:
+                cnt = sum(1 for x in self.launcher.favorites if x.group == g.id)
+                p = imgui.get_cursor_screen_pos()
+                draw_launcher_icon(dl, p.x + 2.0, p.y + 1.0, 18.0, g.icon, g.color, theme)
+                imgui.dummy(ImVec2(22.0, 20.0))
+                imgui.same_line(0.0, 4.0)
+                if imgui.selectable(
+                    f"{g.name} ({cnt})##grp_{g.id}",
+                    self._sel_group_id == g.id,
+                    imgui.SelectableFlags_.allow_double_click,
+                )[0]:
+                    self._sel_group_id = g.id
+                    if imgui.is_mouse_double_clicked(0):
+                        self._open_grp_modal(g)
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        # Right: Favorites table
+        imgui.begin_child("##FavItems", ImVec2(right_w, h), imgui.ChildFlags_.borders)
+        try:
+            rows = (
+                self.launcher.favorites
+                if self._sel_group_id == "all"
+                else [f for f in self.launcher.favorites if f.group == self._sel_group_id]
+            )
+            with teal_button(theme):
+                if imgui.button("+ 新增启动项"):
+                    self._open_fav_modal(None)
+            has_sel = self._sel_fav is not None and self._sel_fav in self.launcher.favorites
+            imgui.same_line()
+            if not has_sel:
+                imgui.begin_disabled()
+            with accent_button(theme):
+                if imgui.button("编辑") and has_sel:
+                    self._open_fav_modal(self._sel_fav)
+            imgui.same_line()
+            if imgui.button("测试运行") and has_sel and self._sel_fav is not None:
+                ok, msg = _launch_command_detached(self._sel_fav.command)
+                self.toast(msg, "ok" if ok else "err")
+            imgui.same_line()
+            with danger_button(theme):
+                if imgui.button("删除") and has_sel and self._sel_fav is not None:
+                    name = self._sel_fav.name
+                    self.launcher.favorites.remove(self._sel_fav)
+                    self._sel_fav = None
+                    self.launcher.save_favorites()
+                    self.toast(f"已删除启动项 {name}", "info")
+            if not has_sel:
+                imgui.end_disabled()
+            imgui.separator()
+            self.fav_table.render(rows, height=0.0)
+        finally:
+            imgui.end_child()
+
+    # ---------------- Sub-tab 2: Scan Directories ----------------
+    def _render_dirs_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        cfg = self.launcher.config
+
+        with teal_button(theme):
+            if imgui.button("+ 添加扫描目录"):
+                dlgs = current_dialogs()
+                if dlgs is not None:
+                    dlgs.select_folder("选择要扫描程序的目录", callback=self._on_scan_dir_picked)
+        imgui.same_line()
+        with accent_button(theme):
+            if imgui.button("立即重新扫描索引"):
+                self.launcher.refresh_programs()
+                self.toast("正在后台重新扫描程序目录...", "info")
+        imgui.separator()
+
+        del_idx: int | None = None
+        for idx, spec in enumerate(cfg.scan_dirs):
+            imgui.push_id(f"sdir_{idx}")
+            ch_e, nv_e = imgui.checkbox("##en", spec.enabled)
+            if ch_e:
+                spec.enabled = nv_e
+                self.launcher.save_config()
+                self.launcher.refresh_programs()
+            imgui.same_line()
+            imgui.set_next_item_width(max(240.0, imgui.get_content_region_avail().x - 245.0))
+            ch_p, nv_p = imgui.input_text("##path", spec.path)
+            if ch_p:
+                spec.path = nv_p
+                self.launcher.save_config()
+            imgui.same_line()
+            imgui.text_colored(theme.text_muted, "深度:")
+            imgui.same_line()
+            ch_d, nv_d = int_stepper("##dep", spec.max_depth, 1, 6, 1, 1, width=96.0)
+            if ch_d:
+                spec.max_depth = nv_d
+                self.launcher.save_config()
+                self.launcher.refresh_programs()
+            imgui.same_line()
+            with danger_button(theme):
+                if imgui.button("删除"):
+                    del_idx = idx
+            imgui.pop_id()
+
+        if del_idx is not None:
+            cfg.scan_dirs.pop(del_idx)
+            self.launcher.save_config()
+            self.launcher.refresh_programs()
+            self.toast("已移除扫描目录", "info")
+
+    def _on_scan_dir_picked(self, folder: str | list[str]) -> None:
+        if not folder:
+            return
+        p = folder[0] if isinstance(folder, (list, tuple)) else str(folder)
+        if not p:
+            return
+        self.launcher.config.scan_dirs.append(ScanDirSpec(path=p, max_depth=2, enabled=True))
+        self.launcher.save_config()
+        self.launcher.refresh_programs()
+        self.toast(f"已添加扫描目录: {p}", "ok")
+
+    # ---------------- Sub-tab 3: Windows Settings ----------------
+    def _render_win_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        with teal_button(theme):
+            if imgui.button("+ 新增系统设置项"):
+                self._open_ws_modal(None)
+        has_sel = self._sel_ws is not None and self._sel_ws in self.launcher.win_settings
+        imgui.same_line()
+        if not has_sel:
+            imgui.begin_disabled()
+        with accent_button(theme):
+            if imgui.button("编辑") and has_sel:
+                self._open_ws_modal(self._sel_ws)
+        imgui.same_line()
+        if imgui.button("测试打开") and has_sel and self._sel_ws is not None:
+            ok, msg = _launch_command_detached(self._sel_ws.command)
+            self.toast(msg, "ok" if ok else "err")
+        imgui.same_line()
+        with danger_button(theme):
+            if imgui.button("删除") and has_sel and self._sel_ws is not None:
+                name = self._sel_ws.name
+                self.launcher.win_settings.remove(self._sel_ws)
+                self._sel_ws = None
+                self.launcher.save_win_settings()
+                self.toast(f"已删除设置项 {name}", "info")
+        if not has_sel:
+            imgui.end_disabled()
+        imgui.separator()
+        self.ws_table.render(self.launcher.win_settings, height=0.0)
+
+    # ---------------- Sub-tab 4: Flow Commander ----------------
+    def _render_commander_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        cmd_cfg = self.launcher.commander
+        with Card("##cmd_info_card", "已内置合并的 Flow Commander 窗口命令引擎"):
+            imgui.text(f"配置目录：{self.launcher.commander_path.parent}")
+            imgui.text(
+                f"已加载：{cmd_cfg.file_count} 个 TOML 文件 · {cmd_cfg.rule_count} 条窗口规则 · "
+                f"{cmd_cfg.command_count} 条命令（含 {cmd_cfg.dc_expanded_count} 条 Double Commander 内置命令）"
+            )
+            if cmd_cfg.last_error:
+                imgui.text_colored(theme.red, f"解析错误: {cmd_cfg.last_error}")
+            imgui.spacing()
+            with accent_button(theme):
+                if imgui.button("热重载 Commander 配置"):
+                    cmd_cfg.force_reload()
+                    if cmd_cfg.last_error:
+                        self.toast(f"重载失败: {cmd_cfg.last_error}", "err")
+                    else:
+                        self.toast(f"Commander 已重载 ({cmd_cfg.command_count} 命令)", "ok")
+            imgui.same_line()
+            if imgui.button("打开 configs/commander 目录"):
+                open_in_explorer(str(self.launcher.commander_path.parent))
+
+    # ---------------- Modals ----------------
+    def _open_fav_modal(self, item: FavoriteItem | None) -> None:
+        self._ed_fav = item
+        if item is not None:
+            self._f_name = item.name
+            self._f_group = item.group
+            self._f_sub = item.subtitle
+            self._f_cmd = item.command
+            self._f_kw = item.keywords
+            self._f_en = item.enabled
+        else:
+            self._f_name = ""
+            self._f_group = self._sel_group_id if self._sel_group_id != "all" else "tools"
+            self._f_sub = ""
+            self._f_cmd = ""
+            self._f_kw = ""
+            self._f_en = True
+        self.fav_modal.open()
+
+    def _render_fav_modal(self) -> None:
+        imgui.text("名称:")
+        imgui.set_next_item_width(-1.0)
+        _, self._f_name = imgui.input_text("##fn", self._f_name)
+
+        imgui.spacing()
+        imgui.text("所属分组:")
+        gids = [g.id for g in self.launcher.groups]
+        gnames = [g.name for g in self.launcher.groups]
+        gidx = gids.index(self._f_group) if self._f_group in gids else 0
+        imgui.set_next_item_width(-1.0)
+        ch_g, ng = imgui.combo("##fg", gidx, gnames)
+        if ch_g and 0 <= ng < len(gids):
+            self._f_group = gids[ng]
+
+        imgui.spacing()
+        imgui.text("启动命令 / 文件 / 文件夹路径（可带参数）:")
+        bw = 68.0
+        imgui.set_next_item_width(max(160.0, imgui.get_content_region_avail().x - bw - 8.0))
+        _, self._f_cmd = imgui.input_text("##fc", self._f_cmd)
+        imgui.same_line()
+        if imgui.button("浏览...", ImVec2(bw, 0.0)):
+            dlgs = current_dialogs()
+            if dlgs is not None:
+                dlgs.open_file("选择程序或文件", callback=self._on_fav_file_picked)
+
+        imgui.spacing()
+        imgui.text("说明（副标题）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._f_sub = imgui.input_text("##fs", self._f_sub)
+
+        imgui.spacing()
+        imgui.text("搜索关键词（空格分隔）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._f_kw = imgui.input_text("##fk", self._f_kw)
+
+        imgui.spacing()
+        _, self._f_en = imgui.checkbox("启用", self._f_en)
+
+    def _on_fav_file_picked(self, paths: str | list[str]) -> None:
+        if not paths:
+            return
+        p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        if p:
+            self._f_cmd = f'"{p}"' if " " in p else p
+
+    def _confirm_fav_modal(self) -> None:
+        if not self._f_name.strip() or not self._f_cmd.strip():
+            self.toast("名称和命令不能为空", "warn")
+            return
+        if self._ed_fav is not None:
+            self._ed_fav.name = self._f_name.strip()
+            self._ed_fav.group = self._f_group
+            self._ed_fav.subtitle = self._f_sub.strip()
+            self._ed_fav.command = self._f_cmd.strip()
+            self._ed_fav.keywords = self._f_kw.strip()
+            self._ed_fav.enabled = self._f_en
+        else:
+            self.launcher.favorites.append(
+                FavoriteItem(
+                    name=self._f_name.strip(),
+                    command=self._f_cmd.strip(),
+                    group=self._f_group,
+                    subtitle=self._f_sub.strip(),
+                    keywords=self._f_kw.strip(),
+                    enabled=self._f_en,
+                )
+            )
+        self.launcher.save_favorites()
+        self.toast("已保存自定义启动项", "ok")
+
+    def _open_grp_modal(self, grp: LauncherGroup | None) -> None:
+        self._ed_grp = grp
+        if grp is not None:
+            self._g_id = grp.id
+            self._g_name = grp.name
+            self._g_icon = grp.icon
+            self._g_color = grp.color
+        else:
+            self._g_id = ""
+            self._g_name = ""
+            self._g_icon = "tools"
+            self._g_color = "accent"
+        self.grp_modal.open()
+
+    def _render_grp_modal(self) -> None:
+        imgui.text("分组标识 ID (英文):")
+        imgui.set_next_item_width(-1.0)
+        if self._ed_grp is not None:
+            imgui.begin_disabled()
+        _, self._g_id = imgui.input_text("##gid", self._g_id)
+        if self._ed_grp is not None:
+            imgui.end_disabled()
+
+        imgui.spacing()
+        imgui.text("分组显示名称:")
+        imgui.set_next_item_width(-1.0)
+        _, self._g_name = imgui.input_text("##gname", self._g_name)
+
+        imgui.spacing()
+        ikeys = [k for k, _ in ICON_KEYS]
+        ilbls = [l for _, l in ICON_KEYS]
+        iidx = ikeys.index(self._g_icon) if self._g_icon in ikeys else 0
+        imgui.text("矢量图标:")
+        imgui.set_next_item_width(-1.0)
+        ch_i, ni = imgui.combo("##gicon", iidx, ilbls)
+        if ch_i:
+            self._g_icon = ikeys[ni]
+
+        imgui.spacing()
+        ckeys = [k for k, _ in COLOR_KEYS]
+        clbls = [l for _, l in COLOR_KEYS]
+        cidx = ckeys.index(self._g_color) if self._g_color in ckeys else 0
+        imgui.text("主题配色:")
+        imgui.set_next_item_width(-1.0)
+        ch_c, nc = imgui.combo("##gcol", cidx, clbls)
+        if ch_c:
+            self._g_color = ckeys[nc]
+
+    def _confirm_grp_modal(self) -> None:
+        gid = self._g_id.strip()
+        gname = self._g_name.strip()
+        if not gid or not gname:
+            self.toast("分组 ID 和名称不能为空", "warn")
+            return
+        if self._ed_grp is not None:
+            self._ed_grp.name = gname
+            self._ed_grp.icon = self._g_icon
+            self._ed_grp.color = self._g_color
+        else:
+            if any(g.id == gid for g in self.launcher.groups):
+                self.toast(f"分组 ID {gid!r} 已存在", "warn")
+                return
+            self.launcher.groups.append(LauncherGroup(gid, gname, self._g_icon, self._g_color))
+        self.launcher.save_favorites()
+        self.toast(f"已保存分组「{gname}」", "ok")
+
+    def _open_ws_modal(self, item: WinSettingItem | None) -> None:
+        self._ed_ws = item
+        if item is not None:
+            self._w_name = item.name
+            self._w_cmd = item.command
+            self._w_kw = item.keywords
+            self._w_en = item.enabled
+        else:
+            self._w_name = ""
+            self._w_cmd = "ms-settings:"
+            self._w_kw = ""
+            self._w_en = True
+        self.ws_modal.open()
+
+    def _render_ws_modal(self) -> None:
+        imgui.text("设置名称:")
+        imgui.set_next_item_width(-1.0)
+        _, self._w_name = imgui.input_text("##wn", self._w_name)
+        imgui.spacing()
+        imgui.text("命令或 ms-settings: URI:")
+        imgui.set_next_item_width(-1.0)
+        _, self._w_cmd = imgui.input_text("##wc", self._w_cmd)
+        imgui.spacing()
+        imgui.text("搜索关键词（中英文空格分隔）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._w_kw = imgui.input_text("##wk", self._w_kw)
+        imgui.spacing()
+        _, self._w_en = imgui.checkbox("启用", self._w_en)
+
+    def _confirm_ws_modal(self) -> None:
+        if not self._w_name.strip() or not self._w_cmd.strip():
+            self.toast("名称和命令不能为空", "warn")
+            return
+        if self._ed_ws is not None:
+            self._ed_ws.name = self._w_name.strip()
+            self._ed_ws.command = self._w_cmd.strip()
+            self._ed_ws.keywords = self._w_kw.strip()
+            self._ed_ws.enabled = self._w_en
+        else:
+            self.launcher.win_settings.append(
+                WinSettingItem(
+                    name=self._w_name.strip(),
+                    command=self._w_cmd.strip(),
+                    keywords=self._w_kw.strip(),
+                    enabled=self._w_en,
+                )
+            )
+        self.launcher.save_win_settings()
+        self.toast("已保存 Windows 设置项", "ok")

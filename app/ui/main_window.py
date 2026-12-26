@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes as wt
 import shutil
+import time
+from ctypes import byref, sizeof
 from pathlib import Path
 
-from imgui_bundle import imgui
+from imgui_bundle import ImVec2, imgui
 from imgui_kit import (
     CommandItem,
     CommandPalette,
@@ -22,6 +26,7 @@ from imgui_kit import (
     ToolbarButton,
     default_settings_path,
 )
+from imgui_kit.win32 import get_window_rect, is_window_maximized
 
 from ..core.engine import KeyboardEngine
 from ..core.enhancements_config import (
@@ -29,7 +34,7 @@ from ..core.enhancements_config import (
     load_enhancements_toml,
     save_enhancements_toml,
 )
-from ..core.keymap import ConfigError
+from ..core.keymap import ConfigError, WindowInfo
 from ..core.toml_config import (
     AppConfig,
     RemapperProfile,
@@ -40,12 +45,54 @@ from ..core.toml_config import (
     save_app_config,
     save_profile_toml,
 )
+from ..launcher.provider import LauncherEngine
+from .launcher_view import LauncherOverlayView
 from .tab_devices import DevicesAndMonitorTab
 from .tab_enhancer import MainKbEnhancerTab
 from .tab_hotstrings import HotstringsTab
 from .tab_ime import ImeIndicatorTab
+from .tab_launcher import LauncherSettingsTab
 from .tab_remote import RemoteConfigTab
 from .tab_tester import MainKeyboardTesterTab
+
+_u32 = ctypes.WinDLL("user32", use_last_error=True)
+_HWND_TOPMOST = -1
+_HWND_NOTOPMOST = -2
+_SWP_SHOWWINDOW = 0x0040
+_MONITOR_DEFAULTTONEAREST = 2
+
+
+class _MONINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("rcMonitor", wt.RECT),
+        ("rcWork", wt.RECT),
+        ("dwFlags", wt.DWORD),
+    ]
+
+
+_u32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+_u32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
+_u32.MonitorFromPoint.restype = wt.HMONITOR
+_u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONINFO)]
+_u32.SetWindowPos.argtypes = [
+    wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT
+]
+_u32.GetForegroundWindow.restype = wt.HWND
+_u32.SetForegroundWindow.argtypes = [wt.HWND]
+
+
+def _active_monitor_work_rect() -> tuple[int, int, int, int]:
+    pt = wt.POINT()
+    _u32.GetCursorPos(byref(pt))
+    hmon = _u32.MonitorFromPoint(pt, _MONITOR_DEFAULTTONEAREST)
+    if hmon:
+        mi = _MONINFO()
+        mi.cbSize = sizeof(_MONINFO)
+        if _u32.GetMonitorInfoW(hmon, byref(mi)):
+            r = mi.rcWork
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+    return 0, 0, 1920, 1080
 
 APP_ID = "KeyDeck.DesktopApp"
 APP_TITLE = "KeyDeck · 键盘助手"
@@ -72,6 +119,10 @@ class KeyboardStudioApp(DesktopApp):
         self._tray_deferred_done = False
         self._want_listener = start_listener
         self._startup_frame = 0
+        self._launcher_mode: bool = False
+        self._saved_full_rect: tuple[int, int, int, int] = (140, 90, 1240, 790)
+        self._launcher_opened_ts: float = 0.0
+        self._launcher_prev_hwnd: int = 0
 
         icon_png = Path(__file__).resolve().parents[2] / "assets" / "keyboard.png"
         super().__init__(
@@ -99,6 +150,14 @@ class KeyboardStudioApp(DesktopApp):
             debouncer_enabled=self.app_cfg.debouncer_enabled,
             debouncer_threshold_ms=self.app_cfg.debouncer_threshold_ms,
             enable_ime_thread=enable_ime_thread,
+        )
+        self.launcher = LauncherEngine(self.configs_dir, on_log=self.engine._emit_log)
+        self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
+        self.launcher_view = LauncherOverlayView(
+            launcher=self.launcher,
+            on_open_full_ui=self.exit_launcher_to_full,
+            on_dismiss=self.dismiss_launcher,
+            toast=self._toast_proxy,
         )
 
         # Widgets
@@ -153,15 +212,22 @@ class KeyboardStudioApp(DesktopApp):
             on_toggle_manual_hidden=self._toggle_ime_manual_hidden,
             on_changed=self._save_and_apply_enhancements,
         )
+        self.tab_launcher = LauncherSettingsTab(
+            launcher=self.launcher,
+            on_hotkey_changed=self._sync_launcher_hotkey,
+            on_open_launcher_now=lambda: self.open_launcher_mode(None),
+            toast=self._toast_proxy,
+        )
 
         self.tabs = TabControl(
             "##main_tabs",
             [
                 TabItem("remote", "遥控器", lambda: self.tab_remote.render(self.theme, self.fonts)),
                 TabItem("tester", "防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
-                TabItem("enhancer", "按键增强", lambda: self.tab_enhancer.render(self.theme)),
-                TabItem("hotstrings", "文本展开", lambda: self.tab_hotstrings.render(self.theme)),
+                TabItem("enhancer", "增强", lambda: self.tab_enhancer.render(self.theme)),
+                TabItem("hotstrings", "短语", lambda: self.tab_hotstrings.render(self.theme)),
                 TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
+                TabItem("launcher", "启动器", lambda: self.tab_launcher.render(self.theme)),
                 TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
             ],
             active_key="remote",
@@ -219,6 +285,7 @@ class KeyboardStudioApp(DesktopApp):
         self.palette = CommandPalette(
             "##studio_palette",
             [
+                CommandItem("open_launcher", "呼出快速启动器 (Launcher)", lambda: self.open_launcher_mode(None), category="启动器", shortcut="Pause"),
                 CommandItem("hide_tray", "隐藏到系统托盘", self.hide_to_tray, category="窗口", shortcut="Esc"),
                 CommandItem("reset_local", "重置为主键盘 (Local) 模式", self._reset_local, category="遥控器"),
                 CommandItem("toggle_remap", "切换遥控器映射开关", self._toggle_remapper, category="遥控器"),
@@ -397,6 +464,59 @@ class KeyboardStudioApp(DesktopApp):
         hidden = self.engine.ime_indicator.toggle_manual_hidden()
         self.toast("输入法指示器已临时隐藏" if hidden else "输入法指示器已恢复显示", "info")
 
+    # ---------------- Dual-mode Launcher / Full Window ----------------
+    def _sync_launcher_hotkey(self) -> None:
+        self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
+
+    def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
+        # Toggle off if Launcher is already visible and focused
+        if self._launcher_mode and not self.is_in_tray and not self._hidden:
+            self.dismiss_launcher(True)
+            return
+
+        if not self._launcher_mode and self._hwnd and not self._hidden and not self.is_in_tray:
+            if not is_window_maximized(self._hwnd):
+                r = get_window_rect(self._hwnd)
+                if r is not None and r[2] >= self.min_size[0]:
+                    self._saved_full_rect = r
+
+        prev_win = target_win
+        if prev_win is not None and prev_win.pid == self.engine.own_pid:
+            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
+        self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
+
+        self.launcher_view.reset_for_open(prev_win)
+        self._launcher_mode = True
+        self._launcher_opened_ts = time.perf_counter()
+
+        if self._hwnd and not self._hidden:
+            ml, mt, mw, mh = _active_monitor_work_rect()
+            lw, lh = 760, 500
+            lx = ml + (mw - lw) // 2
+            ly = mt + max(36, int(mh * 0.16))
+            _u32.SetWindowPos(self._hwnd, _HWND_TOPMOST, lx, ly, lw, lh, _SWP_SHOWWINDOW)
+            self.restore_from_tray()
+
+    def exit_launcher_to_full(self) -> None:
+        self._launcher_mode = False
+        if self._hwnd and not self._hidden:
+            x, y, w, h = self._saved_full_rect
+            _u32.SetWindowPos(self._hwnd, _HWND_NOTOPMOST, x, y, w, h, _SWP_SHOWWINDOW)
+            self.restore_from_tray()
+
+    def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
+        self._launcher_mode = False
+        self.hide_to_tray()
+        if restore_prev_focus and self._launcher_prev_hwnd:
+            try:
+                _u32.SetForegroundWindow(self._launcher_prev_hwnd)
+            except Exception:
+                pass
+
+    def on_second_instance(self) -> None:
+        if self._launcher_mode:
+            self.exit_launcher_to_full()
+
     def _toggle_remapper(self) -> None:
         new_state = not self.engine.remapper.enabled
         self.engine.set_remapper_enabled(new_state)
@@ -453,6 +573,9 @@ class KeyboardStudioApp(DesktopApp):
         deb_lbl = "暂停主键盘防抖" if self.engine.debouncer.suppress_enabled else "启用主键盘防抖"
         j_lbl = "关闭 j 键宏层" if self.enhancements_cfg.j_macro_enabled else "开启 j 键宏层"
         return [
+            ("呼出快速启动器 (Pause)", lambda: self.open_launcher_mode(None)),
+            ("显示完整设置窗口", self.exit_launcher_to_full),
+            ("-", None),
             (remap_lbl, self._toggle_remapper),
             (deb_lbl, self._toggle_debouncer),
             (j_lbl, self._toggle_j_macro),
@@ -483,7 +606,21 @@ class KeyboardStudioApp(DesktopApp):
             elif evt.kind == "capture":
                 self.tab_remote.on_capture_result(evt.payload)
             elif evt.kind == "show_window":
-                self.restore_from_tray()
+                self.exit_launcher_to_full()
+            elif evt.kind == "toggle_launcher":
+                self.open_launcher_mode(evt.payload)
+
+        # Auto-hide Launcher when user clicks another window
+        if (
+            self._launcher_mode
+            and not self.is_in_tray
+            and not self._hidden
+            and self.launcher.config.auto_hide_on_blur
+            and (time.perf_counter() - self._launcher_opened_ts) > 0.40
+        ):
+            fg_hwnd = int(_u32.GetForegroundWindow() or 0)
+            if self._hwnd and fg_hwnd and fg_hwnd != self._hwnd:
+                self.dismiss_launcher(False)
 
     def is_busy(self) -> bool:
         return self.engine.is_visual_busy() or self.dialogs.is_active()
@@ -522,10 +659,35 @@ class KeyboardStudioApp(DesktopApp):
         self.split.render(0.0, body_h)
         self.status_bar.render(height=sb_h)
 
+    def _internal_render_gui(self) -> None:
+        if not self._launcher_mode:
+            super()._internal_render_gui()
+            return
+        vp = imgui.get_main_viewport()
+        imgui.set_next_window_pos(vp.work_pos)
+        imgui.set_next_window_size(vp.work_size)
+        flags = (
+            imgui.WindowFlags_.no_title_bar
+            | imgui.WindowFlags_.no_resize
+            | imgui.WindowFlags_.no_move
+            | imgui.WindowFlags_.no_collapse
+            | imgui.WindowFlags_.no_scrollbar
+            | imgui.WindowFlags_.no_scroll_with_mouse
+        )
+        imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(14.0, 12.0))
+        imgui.begin("##keydeck_launcher_root", None, flags)
+        try:
+            self.launcher_view.render(self.theme, self.fonts)
+            self.toasts.render(theme=self.theme)
+        finally:
+            imgui.end()
+            imgui.pop_style_var()
+
     def render_modals(self) -> None:
         self.tab_remote.render_modals()
         self.tab_enhancer.render_modals()
         self.tab_hotstrings.render_modals()
+        self.tab_launcher.render_modals()
         self.tab_devices.render_modals()
         self.msg_dialog.render()
         self.palette.render()

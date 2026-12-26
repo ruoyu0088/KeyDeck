@@ -27,7 +27,7 @@ from .keymap import (
     format_combo,
     key_name,
 )
-from .main_kb_enhancer import MainKeyboardEnhancer
+from .main_kb_enhancer import MainKeyboardEnhancer, parse_trigger
 from .remapper import CompiledProfile, RemapEngine
 from .toml_config import RemapperProfile
 from .win32_input import (
@@ -115,6 +115,11 @@ class KeyboardEngine:
         # Capture state (for GUI "press to record" buttons)
         self._capture_lock = threading.Lock()
         self._capture_mode: CaptureMode = "none"
+
+        # Global Launcher wake hotkey (default: pause)
+        self._launcher_hotkey_enabled: bool = True
+        self._launcher_trigger = parse_trigger("pause")
+        self._launcher_swallowed_vk: int = 0
 
         # Diagnostics & recent foreground windows
         self.last_raw_text: str = "—"
@@ -255,6 +260,10 @@ class KeyboardEngine:
         self.last_activity_ts = time.perf_counter()
         self.events.put(EngineEvent("show_window", None))
 
+    def set_launcher_hotkey(self, enabled: bool, spec: str) -> None:
+        self._launcher_hotkey_enabled = bool(enabled)
+        self._launcher_trigger = parse_trigger(spec) if spec else None
+
     def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
         compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)
         self.remapper.update_profile(compiled)
@@ -389,6 +398,19 @@ class KeyboardEngine:
                 self.cancel_capture()
                 self.events.put(EngineEvent("capture", ("combo", combo_str)))
                 return True
+
+        # Stage 0: Global Launcher wake hotkey (e.g. Pause / Alt+Space)
+        if self._launcher_hotkey_enabled and self._launcher_trigger is not None and not self._launcher_trigger.is_mbutton:
+            trig = self._launcher_trigger
+            if event.vk == trig.vk:
+                if event.down and self.enhancer._mods_match(trig.mods, strict=True):
+                    self._launcher_swallowed_vk = event.vk
+                    fg = foreground_info()
+                    self.events.put(EngineEvent("toggle_launcher", fg))
+                    return True
+                elif not event.down and self._launcher_swallowed_vk == event.vk:
+                    self._launcher_swallowed_vk = 0
+                    return True
 
         # Stage 1: Main-keyboard-only debouncer
         is_remote = self.remapper.mode.is_remote()

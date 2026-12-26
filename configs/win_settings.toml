@@ -1,0 +1,156 @@
+# KeyDeck Windows 常用系统设置直达清单 (纯 TOML 可自由增删改)
+
+[[items]]
+name = "网络和 Internet · Wi-Fi"
+command = "ms-settings:network-wifi"
+keywords = "wifi wireless network 网络 无线"
+
+[[items]]
+name = "以太网与网络状态"
+command = "ms-settings:network-status"
+keywords = "ethernet network status 网络 状态"
+
+[[items]]
+name = "代理设置 (Proxy)"
+command = "ms-settings:network-proxy"
+keywords = "proxy vpn 代理"
+
+[[items]]
+name = "蓝牙和其他设备"
+command = "ms-settings:bluetooth"
+keywords = "bluetooth device 蓝牙 设备"
+
+[[items]]
+name = "声音与音频设备"
+command = "ms-settings:sound"
+keywords = "sound audio volume mic speaker 声音 音频 麦克风"
+
+[[items]]
+name = "显示 · 分辨率与多屏"
+command = "ms-settings:display"
+keywords = "display monitor screen resolution dpi 显示 屏幕 分辨率"
+
+[[items]]
+name = "应用和功能 · 卸载软件"
+command = "ms-settings:appsfeatures"
+keywords = "apps uninstall programs 应用 卸载 软件"
+
+[[items]]
+name = "默认应用"
+command = "ms-settings:defaultapps"
+keywords = "default apps browser 默认应用"
+
+[[items]]
+name = "开机启动应用"
+command = "ms-settings:startupapps"
+keywords = "startup boot 开机 自启"
+
+[[items]]
+name = "电源与睡眠"
+command = "ms-settings:powersleep"
+keywords = "power sleep battery 电源 睡眠"
+
+[[items]]
+name = "存储空间管理"
+command = "ms-settings:storagesense"
+keywords = "storage disk space 存储 磁盘"
+
+[[items]]
+name = "Windows 更新"
+command = "ms-settings:windowsupdate"
+keywords = "update windows 更新"
+
+[[items]]
+name = "时间和语言 · 输入法"
+command = "ms-settings:regionlanguage"
+keywords = "language ime keyboard 语言 输入法 键盘"
+
+[[items]]
+name = "个性化 · 主题与颜色"
+command = "ms-settings:personalization"
+keywords = "theme color wallpaper 个性化 主题 壁纸"
+
+[[items]]
+name = "任务栏设置"
+command = "ms-settings:taskbar"
+keywords = "taskbar 任务栏"
+
+[[items]]
+name = "通知与专注助手"
+command = "ms-settings:notifications"
+keywords = "notifications focus 通知"
+
+[[items]]
+name = "打印机和扫描仪"
+command = "ms-settings:printers"
+keywords = "printer scanner 打印机"
+
+[[items]]
+name = "鼠标与触控板"
+command = "ms-settings:mousetouchpad"
+keywords = "mouse touchpad cursor 鼠标"
+
+[[items]]
+name = "开发者选项"
+command = "ms-settings:developers"
+keywords = "developer mode 开发者"
+
+[[items]]
+name = "系统关于 · 硬件信息"
+command = "ms-settings:about"
+keywords = "about system cpu ram 关于 系统信息"
+
+[[items]]
+name = "隐私和安全性"
+command = "ms-settings:privacy"
+keywords = "privacy security 隐私 安全"
+
+[[items]]
+name = "剪贴板历史设置"
+command = "ms-settings:clipboard"
+keywords = "clipboard 剪贴板"
+
+[[items]]
+name = "环境变量编辑"
+command = "rundll32.exe sysdm.cpl,EditEnvironmentVariables"
+keywords = "env environment path 环境变量"
+
+[[items]]
+name = "设备管理器"
+command = "devmgmt.msc"
+keywords = "device manager driver 设备管理器 驱动"
+
+[[items]]
+name = "磁盘管理"
+command = "diskmgmt.msc"
+keywords = "disk partition 磁盘管理 分区"
+
+[[items]]
+name = "任务管理器"
+command = "taskmgr.exe"
+keywords = "task manager process cpu 任务管理器 进程"
+
+[[items]]
+name = "控制面板"
+command = "control.exe"
+keywords = "control panel 控制面板"
+
+[[items]]
+name = "网络连接 (ncpa.cpl)"
+command = "ncpa.cpl"
+keywords = "network adapter ip dns 网络连接 网卡"
+
+[[items]]
+name = "声音经典面板 (mmsys.cpl)"
+command = "mmsys.cpl"
+keywords = "sound classic playback recording 声音面板"
+
+[[items]]
+name = "服务管理 (services.msc)"
+command = "services.msc"
+keywords = "services daemon 服务"
+
+[[items]]
+name = "注册表编辑器"
+command = "regedit.exe"
+keywords = "registry regedit 注册表"

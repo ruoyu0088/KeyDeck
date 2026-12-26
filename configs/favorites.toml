@@ -1,0 +1,246 @@
+# KeyDeck 自定义启动项与分组配置 (由 Favorites.conf 迁移并分组)
+
+[[groups]]
+id = "folder"
+name = "常用文件夹"
+icon = "folder"
+color = "amber"
+
+[[groups]]
+id = "config"
+name = "配置相关"
+icon = "config"
+color = "purple"
+
+[[groups]]
+id = "dev"
+name = "开发相关"
+icon = "dev"
+color = "cyan"
+
+[[groups]]
+id = "tools"
+name = "效率工具"
+icon = "tools"
+color = "accent"
+
+[[groups]]
+id = "device"
+name = "硬件桌面"
+icon = "device"
+color = "teal"
+
+# ---- 常用文件夹 ----
+[[items]]
+name = "workspace"
+subtitle = "打开工作区目录"
+group = "folder"
+command = "C:\\Users\\ruoyu\\workspace"
+keywords = "dir folder project 工作区"
+
+[[items]]
+name = "portable_apps"
+subtitle = "打开便携软件目录"
+group = "folder"
+command = "C:\\portable_apps"
+keywords = "dir folder portable 便携软件"
+
+# ---- 配置相关 ----
+[[items]]
+name = "edit-favorites"
+subtitle = "编辑 KeyDeck 自定义启动项 (favorites.toml)"
+group = "config"
+command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\workspace\\keyboard\\configs\\favorites.toml"
+keywords = "favorites toml conf 启动项"
+
+[[items]]
+name = "edit-keys"
+subtitle = "编辑旧版 keys2.ahk"
+group = "config"
+command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
+keywords = "ahk keys"
+
+[[items]]
+name = "edit-jwno"
+subtitle = "编辑 jwno 窗口管理配置"
+group = "config"
+command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\portable_apps\\jwno\\jwno-config.janet"
+keywords = "jwno janet wm"
+
+[[items]]
+name = "edit-startup"
+subtitle = "编辑开机启动脚本 startup.bat"
+group = "config"
+command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\portable_apps\\scripts\\startup.bat"
+keywords = "startup boot 开机"
+
+[[items]]
+name = "edit-astur"
+subtitle = "编辑 Astur 配置文件"
+group = "config"
+command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\.astur\\astur.conf C:\\Users\\ruoyu\\.astur\\navbar.conf"
+keywords = "astur conf"
+
+# ---- 开发相关 ----
+[[items]]
+name = "lab-thinking-code"
+subtitle = "JupyterLab · thinking-code"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-thinking-code"
+keywords = "jupyter lab python"
+
+[[items]]
+name = "lab-thinking-code-cn"
+subtitle = "JupyterLab · thinking-code (中文)"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-thinking-code-cn"
+keywords = "jupyter lab python cn"
+
+[[items]]
+name = "lab-polars-guide"
+subtitle = "JupyterLab · polars-guide"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-polars-guide"
+keywords = "jupyter lab polars"
+
+[[items]]
+name = "lab-polars-guide-cn"
+subtitle = "JupyterLab · polars-guide (中文)"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-polars-guide-cn"
+keywords = "jupyter lab polars cn"
+
+[[items]]
+name = "lab-scipybook"
+subtitle = "JupyterLab · scipybook"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-scipybook"
+keywords = "jupyter lab scipy"
+
+[[items]]
+name = "lab-scipybook-cn"
+subtitle = "JupyterLab · scipybook (中文)"
+group = "dev"
+command = "pixi run -m C:\\pixi_env\\pixi.toml lab-scipybook-cn"
+keywords = "jupyter lab scipy cn"
+
+[[items]]
+name = "notebook-diff"
+subtitle = "Notebook 历史版本对比工具"
+group = "dev"
+command = "C:\\Users\\ruoyu\\workspace\\notebook-history-diff\\start.bat"
+keywords = "ipynb diff git"
+
+[[items]]
+name = "pixi-env-manager-gui"
+subtitle = "Pixi 环境管理器 GUI"
+group = "dev"
+command = "C:\\Users\\ruoyu\\workspace\\pixi-env-manager\\start.bat"
+keywords = "pixi env conda"
+
+[[items]]
+name = "ai-patch-web"
+subtitle = "PatchBridge Web 工具"
+group = "dev"
+command = "C:\\Users\\ruoyu\\workspace\\patchbridge\\start.bat"
+keywords = "patchbridge ai patch"
+
+[[items]]
+name = "windowspy"
+subtitle = "AHK WindowSpy 窗口探测工具"
+group = "dev"
+command = "C:\\portable_apps\\autohotkey2\\WindowSpy.ahk"
+keywords = "spy hwnd class window"
+
+# ---- 效率工具 ----
+[[items]]
+name = "run-astur"
+subtitle = "启动 Astur"
+group = "tools"
+command = "C:\\Users\\ruoyu\\workspace\\Astur\\target\\release\\astur.exe"
+keywords = "astur"
+
+[[items]]
+name = "hermes-chats-viewer"
+subtitle = "Hermes 聊天记录查看器"
+group = "tools"
+command = "C:\\Users\\ruoyu\\workspace\\hermes-chat-viewer\\run.bat"
+keywords = "chat hermes viewer"
+
+[[items]]
+name = "dsh-chats-viewer"
+subtitle = "DeepSeek Harness 聊天记录查看器"
+group = "tools"
+command = "C:\\Users\\ruoyu\\workspace\\dsh-chat-viewer\\run.bat"
+keywords = "chat deepseek dsh viewer"
+
+[[items]]
+name = "kanji-gui"
+subtitle = "日语汉字 PDF 转文本 GUI"
+group = "tools"
+command = "C:\\Users\\ruoyu\\workspace\\kanji-pdf2txt\\run.bat"
+keywords = "kanji pdf ocr"
+
+[[items]]
+name = "youtube-download-gui"
+subtitle = "yt-dlp 视频下载 GUI"
+group = "tools"
+command = "C:\\Users\\ruoyu\\workspace\\yt-dlp-gui\\yt-dlp-GUI.bat"
+keywords = "youtube ytdlp download video"
+
+[[items]]
+name = "run-portable-apps-manager"
+subtitle = "便携软件管理器"
+group = "tools"
+command = "C:\\portable_apps\\启动软件管理器.bat"
+keywords = "portable apps manager"
+
+[[items]]
+name = "run-keys"
+subtitle = "启动旧版 AutoHotkey keys2.ahk"
+group = "tools"
+command = "C:\\portable_apps\\autohotkey2\\AutoHotkey64.exe C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
+keywords = "ahk keys"
+
+[[items]]
+name = "run-keyboard"
+subtitle = "启动 KeyDeck"
+group = "tools"
+command = "C:\\pixi_env\\.pixi\\envs\\default\\pythonw.exe C:\\Users\\ruoyu\\workspace\\keyboard\\main.py"
+keywords = "keydeck keyboard"
+
+# ---- 硬件与桌面 ----
+[[items]]
+name = "mini-printer-gui"
+subtitle = "SC03H 迷你热敏打印机 GUI"
+group = "device"
+command = "C:\\Users\\ruoyu\\workspace\\sc03h-printer\\启动打印.bat"
+keywords = "printer sc03h 打印"
+
+[[items]]
+name = "run-keyboard-cat"
+subtitle = "KuroCat 桌面键鼠猫"
+group = "device"
+command = "C:\\portable_apps\\kurocat\\KuroCat.exe"
+keywords = "kurocat cat 桌面宠物"
+
+[[items]]
+name = "run-geekmagic"
+subtitle = "GeekMagic 桌面小屏幕控制"
+group = "device"
+command = "C:\\Users\\ruoyu\\workspace\\geekmagic\\start_gui.bat"
+keywords = "geekmagic screen clock"
+
+[[items]]
+name = "run-ky-42c-desk"
+subtitle = "KY-42C 桌面端控制"
+group = "device"
+command = "C:\\Users\\ruoyu\\workspace\\KY-42C\\ky42c-desk\\pc\\start_desk.bat"
+keywords = "ky42c phone desk"
+
+[[items]]
+name = "run-desk-server"
+subtitle = "PocketDesk 本地服务"
+group = "device"
+command = "py C:\\Users\\ruoyu\\workspace\\KY-42C\\PocketDesk\\pc\\desk_server.py"
+keywords = "pocketdesk server"

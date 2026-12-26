@@ -1,0 +1,25 @@
+# KeyDeck 剪贴板常用分组与固定片段 (TOML)
+
+[[groups]]
+id = "common"
+name = "常用文本"
+icon = "tools"
+color = "accent"
+
+[[groups]]
+id = "code"
+name = "代码片段"
+icon = "dev"
+color = "cyan"
+
+[[groups]]
+id = "work"
+name = "工作模板"
+icon = "config"
+color = "purple"
+
+[[clips]]
+title = "当前日期格式示例"
+group = "common"
+content = "2026-12-26"
+keywords = "date 日期 示例"

@@ -1,0 +1,13 @@
+# KeyDeck 剪贴板管理器设置 (TOML)
+
+[clipboard]
+enabled = true
+hotkey = ""
+dock = "right"
+width = 440
+height_percent = 88
+auto_hide_on_blur = true
+max_history = 500
+merge_separator = "\n"
+font_size = 0
+exclude_processes = ["keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe"]

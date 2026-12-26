@@ -574,6 +574,15 @@ app_filter = ""
 enabled = true
 note = ""
 
+[[layer_bindings]]
+layer = "j"
+trigger = "tab"
+action_type = "toggle_clipboard"
+action_value = ""
+app_filter = ""
+enabled = true
+note = "KeyDeck 剪贴板"
+
 [[app_groups]]
 name = "JupyterLab (Chrome)"
 enabled = true

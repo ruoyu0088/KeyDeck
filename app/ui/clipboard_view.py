@@ -1,0 +1,462 @@
+"""Docked side-panel Clipboard Manager overlay (Ditto-style, with ; group jump & multi-select merge)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+from imgui_bundle import ImVec2, imgui
+from imgui_kit import FontManager, GLTexture, ThemePalette, accent_button, copy_text, trim_label, u32, with_alpha
+
+from ..clipboard.config import ClipGroup
+from ..clipboard.engine import ClipSearchResult, ClipboardEngine
+from ..clipboard.store import HistoryEntry
+from .launcher_icons import draw_launcher_icon, resolve_icon_color
+
+_CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
+
+
+class ClipboardOverlayView:
+    """Dockable left/right clipboard sidebar with fuzzy-pinyin search, ; groups, and merge paste."""
+
+    def __init__(
+        self,
+        *,
+        clipboard: ClipboardEngine,
+        on_open_full_ui: Callable[[], None],
+        on_dismiss: Callable[[bool], None],  # arg: restore_prev_focus
+        toast: Callable[[str, str], None],
+    ) -> None:
+        self.clipboard = clipboard
+        self.on_open_full_ui = on_open_full_ui
+        self.on_dismiss = on_dismiss
+        self.toast = toast
+
+        self.query: str = ""
+        self.filter_kind: str = "all"  # "all" | "groups" | "text" | "image" | "files"
+        self.active_group_id: str = ""
+        self.selected_idx: int = 0
+        self.multi_selected: list[str] = []  # ordered list of ClipSearchResult.uid
+        self._last_click_idx: int = -1
+        self.pinned_open: bool = False  # Pin button: stay visible on blur for multi-paste
+        self._want_focus: bool = False
+        self._focus_after_frames: int = 0
+        self._scroll_to_selected: bool = False
+
+        # Lazy OpenGL thumbnail cache for clipboard PNG images
+        self._thumb_cache: dict[str, GLTexture | None] = {}
+
+    def destroy(self) -> None:
+        for tex in self._thumb_cache.values():
+            if tex is not None:
+                try:
+                    tex.destroy()
+                except Exception:
+                    pass
+        self._thumb_cache.clear()
+
+    def reset_for_open(self) -> None:
+        self.query = ""
+        self.filter_kind = "all"
+        self.active_group_id = ""
+        self.selected_idx = 0
+        self.multi_selected.clear()
+        self._last_click_idx = -1
+        self._want_focus = True
+        self._focus_after_frames = 1
+        self._scroll_to_selected = False
+
+    def _get_thumb_tex(self, img_path: str) -> int:
+        if not img_path:
+            return 0
+        if img_path in self._thumb_cache:
+            t = self._thumb_cache[img_path]
+            return t.tex_id if t is not None else 0
+        if not Path(img_path).is_file():
+            self._thumb_cache[img_path] = None
+            return 0
+        try:
+            tex = GLTexture(nearest=False)
+            if tex.update_from_file(img_path):
+                self._thumb_cache[img_path] = tex
+                return tex.tex_id
+            tex.destroy()
+        except Exception:
+            pass
+        self._thumb_cache[img_path] = None
+        return 0
+
+    def _toggle_multi(self, uid: str) -> None:
+        if uid in self.multi_selected:
+            self.multi_selected.remove(uid)
+        else:
+            self.multi_selected.append(uid)
+
+    def _badge_num(self, pos: int) -> str:
+        return _CIRCLED_NUMS[pos] if 0 <= pos < len(_CIRCLED_NUMS) else f"[{pos + 1}]"
+
+    def render(self, theme: ThemePalette, fonts: FontManager) -> None:
+        cats = [
+            ("all", "全部"),
+            ("groups", "分组 ;"),
+            ("text", "文本"),
+            ("image", "图片"),
+            ("files", "文件"),
+        ]
+        cat_ids = [c[0] for c in cats]
+
+        items = self.clipboard.search(
+            self.query,
+            filter_kind=self.filter_kind,
+            active_group_id=self.active_group_id,
+        )
+        if items:
+            self.selected_idx = max(0, min(self.selected_idx, len(items) - 1))
+        else:
+            self.selected_idx = 0
+
+        # Keyboard shortcuts
+        io = imgui.get_io()
+        if imgui.is_key_pressed(imgui.Key.f1, False):
+            self.on_open_full_ui()
+            return
+        if imgui.is_key_pressed(imgui.Key.down_arrow, True) and items:
+            self.selected_idx = (self.selected_idx + 1) % len(items)
+            self._scroll_to_selected = True
+        elif imgui.is_key_pressed(imgui.Key.up_arrow, True) and items:
+            self.selected_idx = (self.selected_idx - 1) % len(items)
+            self._scroll_to_selected = True
+        elif imgui.is_key_pressed(imgui.Key.tab, False):
+            cur = cat_ids.index(self.filter_kind) if self.filter_kind in cat_ids else 0
+            self.filter_kind = cat_ids[(cur - 1 if io.key_shift else cur + 1) % len(cat_ids)]
+            self.active_group_id = ""
+            self.selected_idx = 0
+            self._want_focus = True
+        elif (
+            (imgui.is_key_pressed(imgui.Key.insert, False) or (io.key_ctrl and imgui.is_key_pressed(imgui.Key.space, False)))
+            and items
+            and items[self.selected_idx].source != "group_dir"
+        ):
+            self._toggle_multi(items[self.selected_idx].uid)
+            if self.selected_idx + 1 < len(items):
+                self.selected_idx += 1
+                self._scroll_to_selected = True
+        elif imgui.is_key_pressed(imgui.Key.escape, False):
+            if self.multi_selected:
+                self.multi_selected.clear()
+            elif self.query:
+                self.query = ""
+                self.selected_idx = 0
+                self._want_focus = True
+            elif self.active_group_id:
+                self.active_group_id = ""
+                self.selected_idx = 0
+                self._want_focus = True
+            else:
+                self.on_dismiss(True)
+                return
+        elif imgui.is_key_pressed(imgui.Key.enter, False) and items:
+            self._activate_selected(items, plain_only=bool(io.key_shift))
+            return
+
+        # Dynamic font scale
+        cfg_sz = int(getattr(self.clipboard.config, "font_size", 0) or 0)
+        base_sz = float(cfg_sz) if cfg_sz >= 12 else float(fonts.ui_size)
+        input_sz = max(13.0, base_sz + 1.0)
+        title_sz = max(12.0, base_sz - 0.5)
+        sub_sz = max(10.5, base_sz - 3.0)
+        pill_sz = max(10.5, base_sz - 3.5)
+
+        # ---- 1. Search Bar + Pin + F1 Settings ----
+        popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+        if not popup_open and not imgui.is_any_item_active() and (
+            io.input_queue_characters.size() > 0 or imgui.is_key_pressed(imgui.Key.backspace, False)
+        ):
+            self._want_focus = True
+            self._focus_after_frames = 0
+
+        do_focus = False
+        if self._want_focus and not popup_open:
+            if self._focus_after_frames > 0:
+                self._focus_after_frames -= 1
+            else:
+                do_focus = True
+                self._want_focus = False
+
+        pin_w = 34.0
+        set_w = 56.0
+        in_w = max(140.0, imgui.get_content_region_avail().x - pin_w - set_w - 12.0)
+
+        with fonts.use_ui(input_sz):
+            if do_focus:
+                imgui.set_keyboard_focus_here()
+            imgui.set_next_item_width(in_w)
+            imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(10.0, 7.0))
+            ch, nv = imgui.input_text_with_hint(
+                "##kd_clip_q",
+                "搜索历史与分组…  (输入 ; 快速选分组)",
+                self.query,
+            )
+            if ch:
+                self.query = nv
+                self.selected_idx = 0
+            in_h = imgui.get_item_rect_size().y
+            imgui.pop_style_var()
+
+        imgui.same_line(0.0, 6.0)
+        with fonts.use_ui(max(11.0, base_sz - 2.0)):
+            if self.pinned_open:
+                with accent_button(theme):
+                    if imgui.button("钉##clip_pin", ImVec2(pin_w, in_h)):
+                        self.pinned_open = False
+            else:
+                if imgui.button("钉##clip_pin", ImVec2(pin_w, in_h)):
+                    self.pinned_open = True
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("固定侧边栏（点亮后失焦不自动隐藏，便于连续粘贴）")
+
+            imgui.same_line(0.0, 6.0)
+            if imgui.button("F1##clip_set", ImVec2(set_w, in_h)):
+                self.on_open_full_ui()
+                return
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("按 F1 打开 KeyDeck 剪贴板设置与分组管理")
+
+        imgui.spacing()
+
+        # ---- 2. Category Filter Pills OR Active Group Breadcrumb ----
+        with fonts.use_ui(pill_sz):
+            imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(7.0, 3.0))
+            imgui.push_style_var(imgui.StyleVar_.item_spacing, ImVec2(5.0, 4.0))
+            if self.active_group_id:
+                grp = self.clipboard.group_map().get(self.active_group_id)
+                gname = grp.name if grp else self.active_group_id
+                if imgui.button("← 全部##exit_grp"):
+                    self.active_group_id = ""
+                    self.selected_idx = 0
+                    self._want_focus = True
+                imgui.same_line()
+                imgui.align_text_to_frame_padding()
+                imgui.text_colored(theme.accent, f"分组：{gname}")
+            else:
+                eff_cat = "groups" if self.query.lstrip().startswith(";") else self.filter_kind
+                for idx, (cid, lbl) in enumerate(cats):
+                    if idx > 0:
+                        imgui.same_line()
+                    if eff_cat == cid:
+                        with accent_button(theme):
+                            if imgui.button(f"{lbl}##cc_{cid}"):
+                                self.filter_kind = cid
+                                self.selected_idx = 0
+                                self._want_focus = True
+                    else:
+                        if imgui.button(f"{lbl}##cc_{cid}"):
+                            self.filter_kind = cid
+                            self.selected_idx = 0
+                            self._want_focus = True
+            imgui.pop_style_var(2)
+
+        # ---- 2b. Multi-select Banner ----
+        if self.multi_selected:
+            with fonts.use_ui(sub_sz):
+                imgui.text_colored(theme.amber, f"已选 {len(self.multi_selected)} 项 · Enter 合并粘贴 · Shift+Enter 纯文本合并")
+                imgui.same_line()
+                if imgui.small_button("清空##ms_clr"):
+                    self.multi_selected.clear()
+
+        imgui.separator()
+
+        # ---- 3. Results List ----
+        footer_h = max(22.0, sub_sz + 10.0)
+        list_h = max(80.0, imgui.get_content_region_avail().y - footer_h - 6.0)
+        imgui.begin_child("##kd_clip_list", ImVec2(0.0, list_h), imgui.ChildFlags_.none)
+        try:
+            if not items:
+                imgui.spacing()
+                with fonts.use_ui(title_sz):
+                    imgui.text_colored(theme.text_muted, "  暂无匹配内容。")
+            else:
+                dl = imgui.get_window_draw_list()
+                row_h = max(48.0, base_sz * 3.0)
+                for idx, item in enumerate(items):
+                    sel = idx == self.selected_idx
+                    ms_pos = self.multi_selected.index(item.uid) if item.uid in self.multi_selected else -1
+                    p0 = imgui.get_cursor_screen_pos()
+                    row_w = imgui.get_content_region_avail().x
+                    p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+
+                    if ms_pos >= 0:
+                        bg = with_alpha(theme.amber, 0.20 if theme.is_dark else 0.14)
+                        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+                        dl.add_rect_filled(ImVec2(p0.x, p0.y + 5.0), ImVec2(p0.x + 3.0, p1.y - 5.0), u32(theme.amber), 2.0)
+                    elif sel:
+                        bg = with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)
+                        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+                        dl.add_rect_filled(ImVec2(p0.x, p0.y + 5.0), ImVec2(p0.x + 3.0, p1.y - 5.0), u32(theme.accent), 2.0)
+                        if self._scroll_to_selected:
+                            imgui.set_scroll_here_y(0.5)
+                            self._scroll_to_selected = False
+
+                    if imgui.invisible_button(f"##c_item_{idx}", ImVec2(row_w, row_h)):
+                        if io.key_ctrl and item.source != "group_dir":
+                            self._toggle_multi(item.uid)
+                            self._last_click_idx = idx
+                        elif io.key_shift and self._last_click_idx >= 0 and item.source != "group_dir":
+                            lo, hi = sorted((self._last_click_idx, idx))
+                            for j in range(lo, hi + 1):
+                                if items[j].source != "group_dir" and items[j].uid not in self.multi_selected:
+                                    self.multi_selected.append(items[j].uid)
+                        else:
+                            self.selected_idx = idx
+                            self._last_click_idx = idx
+                            self._activate_selected(items, plain_only=False)
+                            break
+
+                    # Right-click context menu
+                    if imgui.begin_popup_context_item(f"##c_ctx_{idx}"):
+                        self.selected_idx = idx
+                        if item.source == "group_dir":
+                            if imgui.menu_item_simple("进入分组"):
+                                self.active_group_id = item.payload.id
+                                self.query = ""
+                                self.selected_idx = 0
+                                self._want_focus = True
+                        else:
+                            if imgui.menu_item_simple("粘贴", "Enter"):
+                                self._paste_single(item, plain_only=False)
+                            if imgui.menu_item_simple("纯文本粘贴", "Shift+Enter"):
+                                self._paste_single(item, plain_only=True)
+                            ms_lbl = "取消多选" if ms_pos >= 0 else "加入多选合并"
+                            if imgui.menu_item_simple(ms_lbl, "Ctrl+Space"):
+                                self._toggle_multi(item.uid)
+                            if item.source == "history":
+                                ent: HistoryEntry = item.payload
+                                imgui.separator()
+                                if ent.kind in ("text", "rich") and imgui.begin_menu("收藏到分组"):
+                                    for g in self.clipboard.groups:
+                                        if imgui.menu_item_simple(g.name):
+                                            self.clipboard.save_history_to_group(ent, g.id)
+                                            self.toast(f"已收藏到分组「{g.name}」", "ok")
+                                    imgui.end_menu()
+                                pin_lbl = "取消置顶" if ent.pinned else "置顶历史"
+                                if imgui.menu_item_simple(pin_lbl):
+                                    self.clipboard.store.toggle_pin(ent.id)
+                                if imgui.menu_item_simple("删除此记录"):
+                                    self.clipboard.store.delete(ent.id)
+                                    if item.uid in self.multi_selected:
+                                        self.multi_selected.remove(item.uid)
+                        imgui.end_popup()
+
+                    if imgui.is_item_hovered():
+                        if not sel and ms_pos < 0:
+                            dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 6.0)
+                        if item.source != "group_dir" and len(item.full_text) > 40:
+                            tip = item.full_text[:600] + ("…" if len(item.full_text) > 600 else "")
+                            imgui.set_tooltip(tip)
+
+                    # Left icon / thumbnail / multi-select order number
+                    icon_sz = min(32.0, max(24.0, base_sz * 1.7))
+                    ix = p0.x + 10.0
+                    iy = p0.y + (row_h - icon_sz) * 0.5
+                    if ms_pos >= 0:
+                        dl.add_rect_filled(
+                            ImVec2(ix, iy), ImVec2(ix + icon_sz, iy + icon_sz),
+                            u32(with_alpha(theme.amber, 0.25)), 6.0,
+                        )
+                        num_s = self._badge_num(ms_pos)
+                        nsz = imgui.calc_text_size(num_s)
+                        dl.add_text(
+                            ImVec2(ix + (icon_sz - nsz.x) * 0.5, iy + (icon_sz - nsz.y) * 0.5),
+                            u32(theme.amber),
+                            num_s,
+                        )
+                    elif item.kind == "image" and item.source == "history":
+                        tex_id = self._get_thumb_tex(item.payload.image_path)
+                        if tex_id > 0:
+                            dl.add_image(imgui.ImTextureRef(tex_id), ImVec2(ix, iy), ImVec2(ix + icon_sz, iy + icon_sz))
+                        else:
+                            draw_launcher_icon(dl, ix, iy, icon_sz, "device", "teal", theme)
+                    else:
+                        icon_key = {
+                            "group": "folder",
+                            "files": "folder",
+                            "rich": "config",
+                            "text": "tools" if item.source == "clip" else "app",
+                        }.get(item.kind, "tools")
+                        if item.source == "group_dir":
+                            icon_key = item.payload.icon or "folder"
+                        elif item.source == "clip":
+                            grp = self.clipboard.group_map().get(item.payload.group)
+                            icon_key = grp.icon if grp else "tools"
+                        draw_launcher_icon(dl, ix, iy, icon_sz, icon_key, item.color_key, theme)
+
+                    # Right badge
+                    col_vec = resolve_icon_color(theme, item.color_key)
+                    with fonts.use_ui(pill_sz):
+                        blbl = item.badge
+                        bsz = imgui.calc_text_size(blbl)
+                        bw = bsz.x + 10.0
+                        bh = bsz.y + 4.0
+                        bx1 = p1.x - 8.0
+                        bx0 = bx1 - bw
+                        by0 = p0.y + (row_h - bh) * 0.5
+                        dl.add_rect_filled(ImVec2(bx0, by0), ImVec2(bx1, by0 + bh), u32(with_alpha(col_vec, 0.16)), 4.0)
+                        dl.add_text(ImVec2(bx0 + 5.0, by0 + 2.0), u32(col_vec), blbl)
+
+                    # Title + Content Preview
+                    tx = ix + icon_sz + 10.0
+                    max_tw = max(60.0, bx0 - tx - 8.0)
+                    with fonts.use_ui(title_sz):
+                        t_disp = trim_label(item.title, max_tw)
+                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), t_disp)
+                    with fonts.use_ui(sub_sz):
+                        s_disp = trim_label(item.preview, max_tw)
+                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.55), u32(theme.text_muted), s_disp)
+        finally:
+            imgui.end_child()
+
+        # ---- 4. Footer ----
+        with fonts.use_ui(sub_sz):
+            imgui.text_colored(theme.text_muted, "Enter 粘贴 · Shift+Enter 纯文本 · Ctrl+点 多选 · ; 分组")
+            cnt_txt = f"{len(items)}"
+            cw = imgui.calc_text_size(cnt_txt).x
+            rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
+            imgui.same_line()
+            if rx > imgui.get_cursor_pos_x() + 8.0:
+                imgui.set_cursor_pos_x(rx)
+            imgui.text_colored(theme.text_muted, cnt_txt)
+
+    def _activate_selected(self, items: list[ClipSearchResult], *, plain_only: bool) -> None:
+        if self.multi_selected:
+            by_uid = {it.uid: it for it in items}
+            chosen = [by_uid[u] for u in self.multi_selected if u in by_uid]
+            if chosen:
+                self.multi_selected.clear()
+                if not self.pinned_open:
+                    self.on_dismiss(True)
+                self.clipboard.paste_items(
+                    chosen,
+                    plain_only=plain_only,
+                    send_ctrl_v=not self.pinned_open,
+                    on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
+                )
+                return
+
+        sel = items[self.selected_idx]
+        if sel.source == "group_dir":
+            self.active_group_id = sel.payload.id
+            self.query = ""
+            self.selected_idx = 0
+            self._want_focus = True
+            return
+        self._paste_single(sel, plain_only=plain_only)
+
+    def _paste_single(self, item: ClipSearchResult, *, plain_only: bool) -> None:
+        if not self.pinned_open:
+            self.on_dismiss(True)
+        self.clipboard.paste_items(
+            [item],
+            plain_only=plain_only,
+            send_ctrl_v=not self.pinned_open,
+            on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
+        )

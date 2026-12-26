@@ -44,6 +44,7 @@ ACTION_TYPES: tuple[tuple[str, str], ...] = (
     ("rich", "带光标文本 (如 (){left})"),
     ("launch", "启动外部程序 (支持命令行参数)"),
     ("show_window", "恢复 KeyDeck 窗口显示"),
+    ("toggle_clipboard", "呼出 / 隐藏剪贴板侧边栏"),
     ("layout", "切换系统键盘语言 (0804/0409/0411)"),
     ("ime_toggle", "切换中英 / 日文输入法"),
     ("vscode_search", "VS Code 双击选词并全局搜索"),
@@ -55,6 +56,7 @@ ACTION_TYPE_LABELS: dict[str, str] = {
     "rich": "带光标文本",
     "launch": "启动程序",
     "show_window": "恢复窗口",
+    "toggle_clipboard": "剪贴板",
     "layout": "切语言",
     "ime_toggle": "切输入法",
     "vscode_search": "双击全局搜索",
@@ -426,7 +428,7 @@ class MainKbEnhancerTab:
         if ch_a:
             self._ed_atype = keys[n_idx]
 
-        if self._ed_atype not in ("ime_toggle", "vscode_search", "show_window"):
+        if self._ed_atype not in ("ime_toggle", "vscode_search", "show_window", "toggle_clipboard"):
             imgui.spacing()
             imgui.text("程序路径与参数:" if self._ed_atype == "launch" else "目标输出:")
             if self._ed_atype == "launch":

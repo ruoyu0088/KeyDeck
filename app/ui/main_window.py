@@ -46,10 +46,13 @@ from ..core.toml_config import (
     save_app_config,
     save_profile_toml,
 )
+from ..clipboard.engine import ClipboardEngine
 from ..launcher.commander.matcher import MIN_SCORE
 from ..launcher.pinyin_match import fuzzy_pinyin_score
 from ..launcher.provider import LauncherEngine
+from .clipboard_view import ClipboardOverlayView
 from .launcher_view import LauncherOverlayView
+from .tab_clipboard import ClipboardSettingsTab
 from .tab_devices import DevicesAndMonitorTab
 from .tab_enhancer import MainKbEnhancerTab
 from .tab_hotstrings import HotstringsTab
@@ -250,8 +253,8 @@ class KeyboardStudioApp(DesktopApp):
         self._tray_deferred_done = False
         self._want_listener = start_listener
         self._startup_frame = 0
-        self._launcher_mode: bool = False
-        self._saved_full_rect: tuple[int, int, int, int] = (140, 90, 1300, 790)
+        self._overlay_mode: str = "full"  # "full" | "launcher" | "clipboard"
+        self._saved_full_rect: tuple[int, int, int, int] = (120, 90, 1360, 790)
         self._launcher_opened_ts: float = 0.0
         self._launcher_prev_hwnd: int = 0
         self.restart_requested: bool = False
@@ -261,7 +264,7 @@ class KeyboardStudioApp(DesktopApp):
             app_id=APP_ID,
             title=APP_TITLE,
             window_title=APP_TITLE,
-            size=(1300, 790),
+            size=(1360, 790),
             min_size=(940, 620),
             icon_path=str(icon_png) if icon_png.exists() else "",
             default_theme=initial_theme or "dark",
@@ -291,6 +294,18 @@ class KeyboardStudioApp(DesktopApp):
         self.launcher_view = LauncherOverlayView(
             launcher=self.launcher,
             on_open_full_ui=self.exit_launcher_to_full,
+            on_dismiss=self.dismiss_launcher,
+            toast=self._toast_proxy,
+        )
+        self.clipboard = ClipboardEngine(
+            self.configs_dir,
+            self.configs_dir.parent / "data",
+            on_log=self.engine._emit_log,
+        )
+        self.engine.set_clipboard_hotkey(self.clipboard.config.enabled, self.clipboard.config.hotkey)
+        self.clipboard_view = ClipboardOverlayView(
+            clipboard=self.clipboard,
+            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="clipboard"),
             on_dismiss=self.dismiss_launcher,
             toast=self._toast_proxy,
         )
@@ -355,6 +370,13 @@ class KeyboardStudioApp(DesktopApp):
             on_open_toml_file=self._open_all_toml_editor,
             toast=self._toast_proxy,
         )
+        self.tab_clipboard = ClipboardSettingsTab(
+            clipboard=self.clipboard,
+            on_hotkey_changed=self._sync_clipboard_hotkey,
+            on_open_clipboard_now=lambda: self.open_clipboard_mode(None),
+            on_open_toml_file=self._open_all_toml_editor,
+            toast=self._toast_proxy,
+        )
         self.toml_panel = TomlEditorPanel(
             configs_dir=self.configs_dir,
             on_saved=self._save_any_toml_file,
@@ -370,6 +392,7 @@ class KeyboardStudioApp(DesktopApp):
                 TabItem("hotstrings", "短语", lambda: self.tab_hotstrings.render(self.theme)),
                 TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
                 TabItem("launcher", "启动器", lambda: self.tab_launcher.render(self.theme)),
+                TabItem("clipboard", "剪贴板", lambda: self.tab_clipboard.render(self.theme)),
                 TabItem("toml", "TOML", lambda: self.toml_panel.render(self.theme)),
                 TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
             ],
@@ -429,6 +452,7 @@ class KeyboardStudioApp(DesktopApp):
             "##studio_palette",
             [
                 CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
+                CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
                 CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
                 CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
                 CommandItem("reset_local", "重置为主键盘模式 · Reset to Local Keyboard", self._reset_local, category="遥控器 / Remote", keywords="local main"),
@@ -458,6 +482,8 @@ class KeyboardStudioApp(DesktopApp):
             "win_settings.toml",
             "launcher_mru.toml",
             "launcher_topmost.toml",
+            "clipboard.toml",
+            "clips.toml",
         }
         files = sorted(
             p for p in self.configs_dir.glob("*.toml")
@@ -618,6 +644,8 @@ class KeyboardStudioApp(DesktopApp):
                     "win_settings.toml",
                     "launcher_mru.toml",
                     "launcher_topmost.toml",
+                    "clipboard.toml",
+                    "clips.toml",
                 )
             )
             if is_remote_profile:
@@ -648,6 +676,11 @@ class KeyboardStudioApp(DesktopApp):
                     self.app_cfg.debouncer_threshold_ms, self.app_cfg.debouncer_enabled
                 )
                 return True, "应用配置 app.toml 已保存并热生效"
+
+            if resolved in (self.clipboard.config_path.resolve(), self.clipboard.clips_path.resolve()):
+                msg = self.clipboard.reload_all()
+                self._sync_clipboard_hotkey()
+                return True, msg
 
             # Launcher / Favorites / Win Settings / Commander TOMLs
             msg = self.launcher.reload_all()
@@ -713,20 +746,34 @@ class KeyboardStudioApp(DesktopApp):
                 _u32.ShowWindow(self._hwnd, _SW_SHOW)
                 _force_focus_window(self._hwnd)
 
+    @property
+    def _launcher_mode(self) -> bool:
+        return self._overlay_mode == "launcher"
+
+    @_launcher_mode.setter
+    def _launcher_mode(self, val: bool) -> None:
+        self._overlay_mode = "launcher" if val else "full"
+
     def _sync_launcher_hotkey(self) -> None:
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
 
-    def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
-        # Toggle off if Launcher is already visible
-        if self._launcher_mode and not self.is_in_tray and not self._hidden:
-            self.dismiss_launcher(True)
-            return
+    def _sync_clipboard_hotkey(self) -> None:
+        self.engine.set_clipboard_hotkey(self.clipboard.config.enabled, self.clipboard.config.hotkey)
 
-        if not self._launcher_mode and self._hwnd and not self._hidden and not self.is_in_tray:
+    def _save_full_rect_if_visible(self) -> None:
+        if self._overlay_mode == "full" and self._hwnd and not self._hidden and not self.is_in_tray:
             if not is_window_maximized(self._hwnd):
                 r = get_window_rect(self._hwnd)
                 if r is not None and r[2] >= self.min_size[0]:
                     self._saved_full_rect = r
+
+    def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
+        # Toggle off if Launcher is already visible
+        if self._overlay_mode == "launcher" and not self.is_in_tray and not self._hidden:
+            self.dismiss_launcher(True)
+            return
+
+        self._save_full_rect_if_visible()
 
         prev_win = target_win
         if prev_win is not None and prev_win.pid == self.engine.own_pid:
@@ -734,7 +781,7 @@ class KeyboardStudioApp(DesktopApp):
         self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
 
         self.launcher_view.reset_for_open(prev_win)
-        self._launcher_mode = True
+        self._overlay_mode = "launcher"
         self._launcher_opened_ts = time.perf_counter()
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
 
@@ -760,8 +807,52 @@ class KeyboardStudioApp(DesktopApp):
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
             _force_focus_window(self._hwnd)
 
-    def exit_launcher_to_full(self) -> None:
-        self._launcher_mode = False
+    def open_clipboard_mode(self, target_win: WindowInfo | None) -> None:
+        # Toggle off if Clipboard sidebar is already visible
+        if self._overlay_mode == "clipboard" and not self.is_in_tray and not self._hidden:
+            self.dismiss_launcher(True)
+            return
+
+        self._save_full_rect_if_visible()
+
+        prev_win = target_win
+        if prev_win is not None and prev_win.pid == self.engine.own_pid:
+            prev_win = self.engine.recent_windows[0] if self.engine.recent_windows else None
+        self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
+
+        self.clipboard_view.reset_for_open()
+        self._overlay_mode = "clipboard"
+        self._launcher_opened_ts = time.perf_counter()
+        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
+
+        if self._hwnd and not self._hidden:
+            if _u32.IsIconic(self._hwnd):
+                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
+            _set_window_ime_enabled(self._hwnd, False)
+            _apply_toolwindow_style(self._hwnd, topmost=True)
+            ml, mt, mw, mh = _active_monitor_work_rect()
+            cfg = self.clipboard.config
+            cw = max(320, min(cfg.width, mw - 24))
+            ch = max(360, min(mh, int(mh * cfg.height_percent / 100.0)))
+            cx = (ml + 6) if cfg.dock == "left" else (ml + mw - cw - 6)
+            cy = mt + max(0, (mh - ch) // 2)
+            self._in_tray = False
+            _u32.SetWindowPos(
+                self._hwnd,
+                _HWND_TOPMOST,
+                cx,
+                cy,
+                cw,
+                ch,
+                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+            )
+            _u32.ShowWindow(self._hwnd, _SW_SHOW)
+            _force_focus_window(self._hwnd)
+
+    def exit_launcher_to_full(self, *, select_tab: str | None = None) -> None:
+        self._overlay_mode = "full"
+        if select_tab:
+            self.tabs.select(select_tab)
         if self._hwnd and not self._hidden:
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
@@ -791,7 +882,7 @@ class KeyboardStudioApp(DesktopApp):
         self.exit_launcher_to_full()
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
-        self._launcher_mode = False
+        self._overlay_mode = "full"
         self.hide_to_tray()
         if restore_prev_focus and self._launcher_prev_hwnd:
             try:
@@ -859,6 +950,7 @@ class KeyboardStudioApp(DesktopApp):
         j_lbl = "关闭 j 键宏层" if self.enhancements_cfg.j_macro_enabled else "开启 j 键宏层"
         return [
             ("呼出快速启动器 (Pause)", lambda: self.open_launcher_mode(None)),
+            ("呼出剪贴板侧边栏 (j+Tab)", lambda: self.open_clipboard_mode(None)),
             ("显示完整设置窗口", self.exit_launcher_to_full),
             ("-", None),
             (remap_lbl, self._toggle_remapper),
@@ -879,6 +971,7 @@ class KeyboardStudioApp(DesktopApp):
         self._startup_frame += 1
         if self._want_listener and not self.engine.running and self._startup_frame >= 2:
             self.engine.start()
+            self.clipboard.start()
 
         self._btn_remap.variant = "accent" if self.engine.remapper.enabled else "default"
         self._btn_deb.variant = "accent" if self.engine.debouncer.suppress_enabled else "default"
@@ -900,11 +993,14 @@ class KeyboardStudioApp(DesktopApp):
                 self.exit_launcher_to_full()
             elif evt.kind == "toggle_launcher":
                 self.open_launcher_mode(evt.payload)
+            elif evt.kind == "toggle_clipboard":
+                self.open_clipboard_mode(evt.payload)
 
         now = time.perf_counter()
-        # Re-assert OS focus during the first 250ms after opening Launcher
+        in_overlay = self._overlay_mode in ("launcher", "clipboard")
+        # Re-assert OS focus during the first 250ms after opening overlay
         if (
-            self._launcher_mode
+            in_overlay
             and not self.is_in_tray
             and not self._hidden
             and now < getattr(self, "_launcher_focus_retry_until", 0.0)
@@ -914,12 +1010,17 @@ class KeyboardStudioApp(DesktopApp):
             if fg_hwnd != self._hwnd:
                 _force_focus_window(self._hwnd)
 
-        # Auto-hide Launcher when user clicks another window
+        # Auto-hide Launcher / Clipboard overlay when user clicks another window
+        allow_blur = (
+            self.launcher.config.auto_hide_on_blur
+            if self._overlay_mode == "launcher"
+            else (self.clipboard.config.auto_hide_on_blur and not self.clipboard_view.pinned_open)
+        )
         if (
-            self._launcher_mode
+            in_overlay
+            and allow_blur
             and not self.is_in_tray
             and not self._hidden
-            and self.launcher.config.auto_hide_on_blur
             and (now - self._launcher_opened_ts) > 0.45
         ):
             fg_hwnd = int(_u32.GetForegroundWindow() or 0)
@@ -928,7 +1029,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def is_busy(self) -> bool:
         return (
-            (self._launcher_mode and (time.perf_counter() - self._launcher_opened_ts) < 0.6)
+            (self._overlay_mode != "full" and (time.perf_counter() - self._launcher_opened_ts) < 0.6)
             or self.engine.is_visual_busy()
             or self.dialogs.is_active()
         )
@@ -936,6 +1037,8 @@ class KeyboardStudioApp(DesktopApp):
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)
         self.launcher_view.destroy()
+        self.clipboard_view.destroy()
+        self.clipboard.stop()
         self.engine.stop()
 
     def get_topbar_title(self) -> str:
@@ -969,7 +1072,7 @@ class KeyboardStudioApp(DesktopApp):
         self.status_bar.render(height=sb_h)
 
     def _internal_render_gui(self) -> None:
-        if not self._launcher_mode:
+        if self._overlay_mode == "full":
             super()._internal_render_gui()
             return
         vp = imgui.get_main_viewport()
@@ -984,9 +1087,12 @@ class KeyboardStudioApp(DesktopApp):
             | imgui.WindowFlags_.no_scroll_with_mouse
         )
         imgui.push_style_var(imgui.StyleVar_.window_padding, ImVec2(14.0, 12.0))
-        imgui.begin("##keydeck_launcher_root", None, flags)
+        imgui.begin("##keydeck_overlay_root", None, flags)
         try:
-            self.launcher_view.render(self.theme, self.fonts)
+            if self._overlay_mode == "launcher":
+                self.launcher_view.render(self.theme, self.fonts)
+            else:
+                self.clipboard_view.render(self.theme, self.fonts)
             self.toasts.render(theme=self.theme)
         finally:
             imgui.end()
@@ -997,6 +1103,7 @@ class KeyboardStudioApp(DesktopApp):
         self.tab_enhancer.render_modals()
         self.tab_hotstrings.render_modals()
         self.tab_launcher.render_modals()
+        self.tab_clipboard.render_modals()
         self.tab_devices.render_modals()
         self.msg_dialog.render()
         self.palette.render()

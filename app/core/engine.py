@@ -98,6 +98,7 @@ class KeyboardEngine:
             layout_switcher=switch_to_layout,
             on_toggle_ime_indicator=self.toggle_ime_indicator_visibility,
             on_show_window=self.request_show_window,
+            on_toggle_clipboard=self.request_toggle_clipboard,
             on_log=self._emit_log,
         )
 
@@ -116,10 +117,13 @@ class KeyboardEngine:
         self._capture_lock = threading.Lock()
         self._capture_mode: CaptureMode = "none"
 
-        # Global Launcher wake hotkey (default: pause)
+        # Global Launcher & Clipboard wake hotkeys
         self._launcher_hotkey_enabled: bool = True
         self._launcher_trigger = parse_trigger("pause")
         self._launcher_swallowed_vk: int = 0
+        self._clipboard_hotkey_enabled: bool = False
+        self._clipboard_trigger = None
+        self._clipboard_swallowed_vk: int = 0
 
         # Diagnostics & recent foreground windows
         self.last_raw_text: str = "—"
@@ -260,9 +264,18 @@ class KeyboardEngine:
         self.last_activity_ts = time.perf_counter()
         self.events.put(EngineEvent("show_window", None))
 
+    def request_toggle_clipboard(self) -> None:
+        self.last_activity_ts = time.perf_counter()
+        fg = foreground_info()
+        self.events.put(EngineEvent("toggle_clipboard", fg))
+
     def set_launcher_hotkey(self, enabled: bool, spec: str) -> None:
         self._launcher_hotkey_enabled = bool(enabled)
         self._launcher_trigger = parse_trigger(spec) if spec else None
+
+    def set_clipboard_hotkey(self, enabled: bool, spec: str) -> None:
+        self._clipboard_hotkey_enabled = bool(enabled) and bool(spec.strip())
+        self._clipboard_trigger = parse_trigger(spec.strip()) if spec.strip() else None
 
     def apply_profile(self, profile: RemapperProfile, *, reload_handlers: bool = False) -> None:
         compiled = CompiledProfile.compile(profile, reload_handlers=reload_handlers)
@@ -410,6 +423,19 @@ class KeyboardEngine:
                     return True
                 elif not event.down and self._launcher_swallowed_vk == event.vk:
                     self._launcher_swallowed_vk = 0
+                    return True
+
+        # Stage 0b: Optional standalone Clipboard wake hotkey (in addition to j+tab)
+        if self._clipboard_hotkey_enabled and self._clipboard_trigger is not None and not self._clipboard_trigger.is_mbutton:
+            trig = self._clipboard_trigger
+            if event.vk == trig.vk:
+                if event.down and self.enhancer._mods_match(trig.mods, strict=True):
+                    self._clipboard_swallowed_vk = event.vk
+                    fg = foreground_info()
+                    self.events.put(EngineEvent("toggle_clipboard", fg))
+                    return True
+                elif not event.down and self._clipboard_swallowed_vk == event.vk:
+                    self._clipboard_swallowed_vk = 0
                     return True
 
         # Stage 1: Main-keyboard-only debouncer

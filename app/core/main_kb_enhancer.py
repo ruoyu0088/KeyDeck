@@ -156,6 +156,7 @@ class MainKeyboardEnhancer:
         layout_switcher: Callable[[str], bool] | None = None,
         on_toggle_ime_indicator: Callable[[], None] | None = None,
         on_show_window: Callable[[], None] | None = None,
+        on_toggle_clipboard: Callable[[], None] | None = None,
         on_log: Callable[[str, str, str], None] | None = None,
     ) -> None:
         self._lock = threading.RLock()
@@ -166,6 +167,7 @@ class MainKeyboardEnhancer:
         self.layout_switcher = layout_switcher
         self.on_toggle_ime_indicator = on_toggle_ime_indicator
         self.on_show_window = on_show_window
+        self.on_toggle_clipboard = on_toggle_clipboard
         self.on_log = on_log
 
         self._f13_down = False
@@ -364,6 +366,11 @@ class MainKeyboardEnhancer:
             if self.on_show_window is not None:
                 self.on_show_window()
                 self._log("ok", "WIN", "快捷键 -> 恢复 KeyDeck 窗口")
+            return True
+        if at == "toggle_clipboard":
+            if self.on_toggle_clipboard is not None:
+                self.on_toggle_clipboard()
+                self._log("ok", "CLIP", "快捷键 -> 切换剪贴板侧边栏")
             return True
         if at == "launch":
             if val.strip():

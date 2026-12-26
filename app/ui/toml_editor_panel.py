@@ -26,6 +26,8 @@ _KNOWN_META: dict[str, tuple[str, str, str]] = {
     "favorites.toml": ("启动器", "启动项", "自定义分组、矢量图标与常用命令"),
     "win_settings.toml": ("启动器", "系统设置", "Windows ms-settings: 与系统工具清单"),
     "launcher_topmost.toml": ("启动器", "查询置顶", "Set as topmost for this query 置顶规则"),
+    "clipboard.toml": ("剪贴板", "主配置", "停靠方向、宽高、历史上限与排除进程"),
+    "clips.toml": ("剪贴板", "分组片段", "剪贴板常用分组与固定文本片段"),
     "commander/commands.toml": ("窗口命令", "主规则", "Flow Commander 窗口快捷键与宏"),
     "enhancements.toml": ("键盘配置", "键盘增强", "F13 / j 键层、应用热键与文本展开"),
     "app.toml": ("键盘配置", "应用状态", "防抖阈值、映射开关与当前方案"),
@@ -83,12 +85,14 @@ class TomlEditorPanel:
                 for p in sorted(cmd_dir.glob("*.toml"), key=lambda x: x.name.lower()):
                     found.append(p)
 
-        sec_order = ["启动器", "窗口命令", "键盘配置", "遥控器方案"]
+        sec_order = ["启动器", "剪贴板", "窗口命令", "键盘配置", "遥控器方案"]
         file_order = [
             "launcher.toml",
             "favorites.toml",
             "win_settings.toml",
             "launcher_topmost.toml",
+            "clipboard.toml",
+            "clips.toml",
             "commander/commands.toml",
             "enhancements.toml",
             "app.toml",

@@ -12,6 +12,7 @@ from imgui_kit import (
     GLTexture,
     ThemePalette,
     accent_button,
+    contrast_text,
     copy_text,
     hex_to_vec4,
     trim_label,
@@ -25,6 +26,43 @@ from ..clipboard.store import HistoryEntry
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
 _CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
+
+
+def _draw_pin_icon(
+    dl: imgui.ImDrawList,
+    cx: float,
+    cy: float,
+    size: float,
+    col: int,
+    pinned: bool,
+) -> None:
+    """Draw a crisp vector pushpin icon (upright filled when pinned, tilted 45° when unpinned)."""
+    r = size * 0.44
+    t = max(1.4, size * 0.09)
+    if pinned:
+        # Upright solid pushpin pointing straight down
+        dl.add_rect_filled(ImVec2(cx - r * 0.55, cy - r * 0.92), ImVec2(cx + r * 0.55, cy - r * 0.52), col, 1.5)
+        dl.add_quad_filled(
+            ImVec2(cx - r * 0.36, cy - r * 0.52),
+            ImVec2(cx + r * 0.36, cy - r * 0.52),
+            ImVec2(cx + r * 0.72, cy + r * 0.14),
+            ImVec2(cx - r * 0.72, cy + r * 0.14),
+            col,
+        )
+        dl.add_line(ImVec2(cx, cy + r * 0.12), ImVec2(cx, cy + r * 0.96), col, t * 1.15)
+    else:
+        # Tilted 45° pushpin (top-right head -> bottom-left needle)
+        import math
+        c, s = math.cos(math.pi / 4.0), math.sin(math.pi / 4.0)
+
+        def rot(dx: float, dy: float) -> ImVec2:
+            return ImVec2(cx + dx * c - dy * s, cy + dx * s + dy * c)
+
+        dl.add_line(rot(-r * 0.52, -r * 0.85), rot(r * 0.52, -r * 0.85), col, t * 1.15)
+        dl.add_line(rot(-r * 0.34, -r * 0.85), rot(-r * 0.56, r * 0.12), col, t)
+        dl.add_line(rot(r * 0.34, -r * 0.85), rot(r * 0.56, r * 0.12), col, t)
+        dl.add_line(rot(-r * 0.74, r * 0.14), rot(r * 0.74, r * 0.14), col, t * 1.15)
+        dl.add_line(rot(0.0, r * 0.14), rot(0.0, r * 0.96), col, t * 1.15)
 
 
 def resolve_style_color(hex_str: str, fallback: ImVec4) -> ImVec4:
@@ -309,15 +347,16 @@ def draw_clip_card(
         dl.add_rect_filled(
             ImVec2(bx, by),
             ImVec2(bx + bsz_w, by + bsz_w),
-            u32(with_alpha(theme.amber, 0.26)),
+            u32(theme.amber),
             5.0,
         )
-        num_s = _CIRCLED_NUMS[multi_pos] if 0 <= multi_pos < len(_CIRCLED_NUMS) else f"[{multi_pos + 1}]"
-        with fonts.use_ui(max(11.0, body_sz - 1.0)):
+        num_s = str(multi_pos + 1)
+        num_col = u32(contrast_text(theme.amber))
+        with fonts.use_ui(max(14.0, body_sz + 1.5)):
             nsz = imgui.calc_text_size(num_s)
             dl.add_text(
                 ImVec2(bx + (bsz_w - nsz.x) * 0.5, by + (bsz_w - nsz.y) * 0.5),
-                u32(theme.amber),
+                num_col,
                 num_s,
             )
         tx = bx + bsz_w + 8.0
@@ -715,13 +754,24 @@ class ClipboardOverlayView:
 
         imgui.same_line(0.0, 6.0)
         with fonts.use_ui(max(11.0, base_sz - 2.0)):
+            pin_pos = imgui.get_cursor_screen_pos()
             if self.pinned_open:
                 with accent_button(theme):
-                    if imgui.button("钉##clip_pin", ImVec2(pin_w, in_h)):
+                    if imgui.button("##clip_pin", ImVec2(pin_w, in_h)):
                         self.pinned_open = False
+                pin_col = u32(contrast_text(theme.accent))
             else:
-                if imgui.button("钉##clip_pin", ImVec2(pin_w, in_h)):
+                if imgui.button("##clip_pin", ImVec2(pin_w, in_h)):
                     self.pinned_open = True
+                pin_col = u32(theme.text if imgui.is_item_hovered() else theme.text_muted)
+            _draw_pin_icon(
+                imgui.get_window_draw_list(),
+                pin_pos.x + pin_w * 0.5,
+                pin_pos.y + in_h * 0.5,
+                min(pin_w, in_h) * 0.56,
+                pin_col,
+                self.pinned_open,
+            )
             if imgui.is_item_hovered():
                 imgui.set_tooltip("固定侧边栏（点亮后失焦不自动隐藏，便于连续粘贴）")
 

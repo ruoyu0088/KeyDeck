@@ -79,6 +79,7 @@ _sh32.DragQueryFileW.restype = wt.UINT
 
 CF_HTML = int(_u32.RegisterClipboardFormatW("HTML Format") or 0)
 CF_RTF = int(_u32.RegisterClipboardFormatW("Rich Text Format") or 0)
+CF_PNG = int(_u32.RegisterClipboardFormatW("PNG") or 0)
 
 _WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 
@@ -316,29 +317,37 @@ def write_clipboard_files(paths: list[str]) -> bool:
 
 
 def write_clipboard_image_file(png_path: str) -> bool:
-    if not png_path or not Path(png_path).is_file():
+    p = Path(png_path)
+    if not png_path or not p.is_file():
         return False
     try:
         from imgui_kit.win32 import decode_image_rgba
     except Exception:
         return False
-    decoded = decode_image_rgba(png_path)
-    if decoded is None:
+    arr = decode_image_rgba(png_path)
+    if arr is None or getattr(arr, "ndim", 0) != 3 or arr.shape[2] != 4:
         return False
-    rgba, w, h = decoded
+    h, w = int(arr.shape[0]), int(arr.shape[1])
     if w <= 0 or h <= 0:
         return False
 
-    # Build 32-bit top-down BGRA CF_DIB
-    hdr = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, w * h * 4, 0, 0, 0, 0)
-    bgra = bytearray(rgba)
-    bgra[0::4], bgra[2::4] = bgra[2::4], bgra[0::4]
-    dib = hdr + bytes(bgra)
+    # Build standard Windows bottom-up 32-bit BGRA CF_DIB (widest app compatibility)
+    bgra_bottom_up = arr[::-1, :, [2, 1, 0, 3]].tobytes()
+    hdr = struct.pack("<IiiHHIIiiII", 40, w, h, 1, 32, 0, len(bgra_bottom_up), 0, 0, 0, 0)
+    dib = hdr + bgra_bottom_up
+    try:
+        png_raw = p.read_bytes()
+    except OSError:
+        png_raw = b""
+
     if not _open_clipboard_retry():
         return False
     try:
         _u32.EmptyClipboard()
-        return _set_global_bytes(_CF_DIB, dib)
+        ok = _set_global_bytes(_CF_DIB, dib)
+        if CF_PNG and png_raw:
+            _set_global_bytes(CF_PNG, png_raw)
+        return ok
     finally:
         _u32.CloseClipboard()
 

@@ -27,3 +27,19 @@ enabled = true
 path = "C:\\portable_apps\\shortcuts"
 max_depth = 2
 enabled = true
+
+[[openers]]
+id = "dir_dc"
+name = "文件夹 → Double Commander"
+match = ["dir"]
+program = "C:\\portable_apps\\doublecmd\\doublecmd.exe"
+args = "-C -T {path}"
+enabled = true
+
+[[openers]]
+id = "text_cudatext"
+name = "文本 / 配置 → CudaText"
+match = [".toml", ".conf", ".ini", ".json", ".janet", ".md", ".txt", ".yaml", ".yml", ".py"]
+program = "C:\\portable_apps\\cudatext\\cudatext.exe"
+args = "{path}"
+enabled = true

@@ -24,7 +24,7 @@ from imgui_kit import (
 
 from ..core.main_kb_enhancer import parse_trigger
 from ..launcher.commander.command_config import Action, Command, WindowRule
-from ..launcher.config import FavoriteItem, LauncherGroup, ScanDirSpec, WinSettingItem
+from ..launcher.config import FavoriteItem, LauncherGroup, OpenerRule, ScanDirSpec, WinSettingItem
 from ..launcher.provider import LauncherEngine, _launch_command_detached
 from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
 
@@ -104,6 +104,7 @@ class LauncherSettingsTab:
         self._sel_topmost_key: str | None = None
         self._tm_query_buf: str = ""
         self._tm_id_buf: str = ""
+        self._sel_opener: OpenerRule | None = None
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -145,6 +146,7 @@ class LauncherSettingsTab:
         self._f_sub = ""
         self._f_cmd = ""
         self._f_kw = ""
+        self._f_opener = ""
         self._f_en = True
         self.fav_modal = ModalDialog(
             "##fav_modal",
@@ -239,10 +241,45 @@ class LauncherSettingsTab:
             empty_text="暂无启动次数记录",
         )
 
+        self.opener_table = DataTable[OpenerRule](
+            "##opener_tbl",
+            columns=[
+                Column("en", "状态", lambda r: "✓" if r.enabled else "停", width=54.0),
+                Column("id", "ID", lambda r: r.id, width=120.0),
+                Column("name", "名称", lambda r: r.name, width=190.0),
+                Column("match", "匹配类型 (dir / 扩展名)", lambda r: ", ".join(r.match) or "—", width=210.0),
+                Column("prog", "打开程序", lambda r: r.program, stretch=True),
+                Column("args", "参数模板", lambda r: r.args, width=120.0),
+            ],
+            row_key=lambda r: str(id(r)),
+            searchable=True,
+            search_hint="搜索打开方式名称、扩展名或程序...",
+            empty_text="暂无自定义打开方式（点击 + 新增打开方式）",
+            on_select=lambda rows: setattr(self, "_sel_opener", rows[0] if rows else None),
+            on_double_click=self._open_opener_modal,
+        )
+        self._ed_opener: OpenerRule | None = None
+        self._o_id = ""
+        self._o_name = ""
+        self._o_match = ""
+        self._o_prog = ""
+        self._o_args = "{path}"
+        self._o_en = True
+        self.opener_modal = ModalDialog(
+            "##opener_modal",
+            "编辑打开方式 (Opener)",
+            content=self._render_opener_modal,
+            size=(540.0, 0.0),
+            confirm_label="保存",
+            cancel_label="取消",
+            on_confirm=self._confirm_opener_modal,
+        )
+
         self.sub_tabs = TabControl(
             "##launcher_subtabs",
             [
                 TabItem("favs", "自定义启动项 (Favorites)", self._render_favs_pane),
+                TabItem("openers", "打开方式 (Openers)", self._render_openers_pane),
                 TabItem("dirs", "程序扫描目录", self._render_dirs_pane),
                 TabItem("win", "Windows 设置清单", self._render_win_pane),
                 TabItem("cmd", "窗口命令 (Commander)", self._render_commander_pane),
@@ -270,6 +307,7 @@ class LauncherSettingsTab:
         self.grp_modal.render()
         self.ws_modal.render()
         self.cmd_detail_modal.render()
+        self.opener_modal.render()
 
     def _render_top_bar(self, theme: ThemePalette) -> None:
         cfg = self.launcher.config
@@ -433,7 +471,11 @@ class LauncherSettingsTab:
                     self._open_fav_modal(self._sel_fav)
             imgui.same_line()
             if imgui.button("测试运行") and has_sel and self._sel_fav is not None:
-                ok, msg = _launch_command_detached(self._sel_fav.command)
+                ok, msg = _launch_command_detached(
+                    self._sel_fav.command,
+                    openers=self.launcher.config.openers,
+                    explicit_opener=self._sel_fav.opener,
+                )
                 self.toast(msg, "ok" if ok else "err")
             imgui.same_line()
             with danger_button(theme):
@@ -741,6 +783,121 @@ class LauncherSettingsTab:
         finally:
             imgui.end_child()
 
+    # ---------------- Sub-tab: Openers ----------------
+    def _render_openers_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        openers = self.launcher.config.openers
+        with teal_button(theme):
+            if imgui.button("+ 新增打开方式"):
+                self._open_opener_modal(None)
+        has_sel = self._sel_opener is not None and self._sel_opener in openers
+        imgui.same_line()
+        if not has_sel:
+            imgui.begin_disabled()
+        with accent_button(theme):
+            if imgui.button("编辑##op_ed") and has_sel:
+                self._open_opener_modal(self._sel_opener)
+        imgui.same_line()
+        with danger_button(theme):
+            if imgui.button("删除##op_del") and has_sel and self._sel_opener is not None:
+                name = self._sel_opener.name
+                openers.remove(self._sel_opener)
+                self._sel_opener = None
+                self.launcher.save_config()
+                self.toast(f"已删除打开方式 {name}", "info")
+        if not has_sel:
+            imgui.end_disabled()
+        imgui.same_line(0.0, 14.0)
+        imgui.text_colored(
+            theme.text_muted,
+            "提示：match 填 dir 表示文件夹，填 .toml, .conf 等表示后缀；args 中 {path} 会替换为目标路径",
+        )
+        imgui.separator()
+        self.opener_table.render(openers, height=0.0)
+
+    def _open_opener_modal(self, rule: OpenerRule | None) -> None:
+        self._ed_opener = rule
+        if rule is not None:
+            self._o_id = rule.id
+            self._o_name = rule.name
+            self._o_match = ", ".join(rule.match)
+            self._o_prog = rule.program
+            self._o_args = rule.args
+            self._o_en = rule.enabled
+        else:
+            self._o_id = ""
+            self._o_name = ""
+            self._o_match = ".toml, .conf, .txt"
+            self._o_prog = ""
+            self._o_args = "{path}"
+            self._o_en = True
+        self.opener_modal.open()
+
+    def _render_opener_modal(self) -> None:
+        imgui.text("规则 ID（英文标识，如 dir_dc / text_cudatext）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._o_id = imgui.input_text("##op_id", self._o_id)
+
+        imgui.spacing()
+        imgui.text("显示名称:")
+        imgui.set_next_item_width(-1.0)
+        _, self._o_name = imgui.input_text("##op_name", self._o_name)
+
+        imgui.spacing()
+        imgui.text("匹配类型（逗号分隔：dir 表示文件夹，或 .toml, .conf, .txt）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._o_match = imgui.input_text("##op_match", self._o_match)
+
+        imgui.spacing()
+        imgui.text("打开程序路径 (.exe):")
+        bw = 68.0
+        imgui.set_next_item_width(max(160.0, imgui.get_content_region_avail().x - bw - 8.0))
+        _, self._o_prog = imgui.input_text("##op_prog", self._o_prog)
+        imgui.same_line()
+        if imgui.button("浏览...##op_br", ImVec2(bw, 0.0)):
+            dlgs = current_dialogs()
+            if dlgs is not None:
+                dlgs.open_file("选择打开程序", filters=["可执行文件 (*.exe)", "*.exe"], callback=self._on_opener_prog_picked)
+
+        imgui.spacing()
+        imgui.text("参数模板（{path} 会替换为目标文件或文件夹路径）:")
+        imgui.set_next_item_width(-1.0)
+        _, self._o_args = imgui.input_text("##op_args", self._o_args)
+
+        imgui.spacing()
+        _, self._o_en = imgui.checkbox("启用该打开方式", self._o_en)
+
+    def _on_opener_prog_picked(self, paths: str | list[str]) -> None:
+        if not paths:
+            return
+        p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        if p:
+            self._o_prog = p
+
+    def _confirm_opener_modal(self) -> None:
+        oid = self._o_id.strip()
+        prog = self._o_prog.strip()
+        if not oid or not prog:
+            self.toast("规则 ID 和打开程序路径不能为空", "warn")
+            return
+        matches = [m.strip().lower() for m in self._o_match.replace(";", ",").split(",") if m.strip()]
+        name = self._o_name.strip() or oid
+        args = self._o_args.strip() or "{path}"
+        if self._ed_opener is not None:
+            self._ed_opener.id = oid
+            self._ed_opener.name = name
+            self._ed_opener.match = matches
+            self._ed_opener.program = prog
+            self._ed_opener.args = args
+            self._ed_opener.enabled = self._o_en
+        else:
+            self.launcher.config.openers.append(
+                OpenerRule(id=oid, name=name, match=matches, program=prog, args=args, enabled=self._o_en)
+            )
+        self.launcher.save_config()
+        self.toast(f"已保存打开方式 {name}", "ok")
+
     # ---------------- Modals ----------------
     def _open_fav_modal(self, item: FavoriteItem | None) -> None:
         self._ed_fav = item
@@ -750,6 +907,7 @@ class LauncherSettingsTab:
             self._f_sub = item.subtitle
             self._f_cmd = item.command
             self._f_kw = item.keywords
+            self._f_opener = item.opener
             self._f_en = item.enabled
         else:
             self._f_name = ""
@@ -757,6 +915,7 @@ class LauncherSettingsTab:
             self._f_sub = ""
             self._f_cmd = ""
             self._f_kw = ""
+            self._f_opener = ""
             self._f_en = True
         self.fav_modal.open()
 
@@ -797,6 +956,18 @@ class LauncherSettingsTab:
         _, self._f_kw = imgui.input_text("##fk", self._f_kw)
 
         imgui.spacing()
+        imgui.text("打开方式 (Opener):")
+        op_ids = ["", "system"] + [o.id for o in self.launcher.config.openers]
+        op_names = ["自动匹配（按文件/文件夹类型）", "系统默认 / 直接运行"] + [
+            f"{o.name} ({o.id})" for o in self.launcher.config.openers
+        ]
+        op_idx = op_ids.index(self._f_opener) if self._f_opener in op_ids else 0
+        imgui.set_next_item_width(-1.0)
+        ch_o, no = imgui.combo("##f_op", op_idx, op_names)
+        if ch_o and 0 <= no < len(op_ids):
+            self._f_opener = op_ids[no]
+
+        imgui.spacing()
         _, self._f_en = imgui.checkbox("启用", self._f_en)
 
     def _on_fav_file_picked(self, paths: str | list[str]) -> None:
@@ -816,6 +987,7 @@ class LauncherSettingsTab:
             self._ed_fav.subtitle = self._f_sub.strip()
             self._ed_fav.command = self._f_cmd.strip()
             self._ed_fav.keywords = self._f_kw.strip()
+            self._ed_fav.opener = self._f_opener
             self._ed_fav.enabled = self._f_en
         else:
             self.launcher.favorites.append(
@@ -826,6 +998,7 @@ class LauncherSettingsTab:
                     subtitle=self._f_sub.strip(),
                     keywords=self._f_kw.strip(),
                     enabled=self._f_en,
+                    opener=self._f_opener,
                 )
             )
         self.launcher.save_favorites()

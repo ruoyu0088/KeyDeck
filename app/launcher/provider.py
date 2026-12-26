@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import threading
 import time
@@ -20,6 +21,7 @@ from .config import (
     FavoriteItem,
     LauncherConfig,
     LauncherGroup,
+    OpenerRule,
     WinSettingItem,
     load_favorites,
     load_launcher_config,
@@ -51,10 +53,117 @@ class LauncherResult:
     use_count: int = 0
 
 
-def _launch_command_detached(command: str) -> tuple[bool, str]:
+_DIRECT_EXEC_EXTS = {".exe", ".com", ".lnk", ".bat", ".cmd", ".ahk", ".msc", ".cpl", ".url"}
+
+
+def _split_target_paths(raw_cmd: str) -> list[str]:
+    """Extract one or more filesystem paths from *raw_cmd* (semicolon-separated for multi-file)."""
+    expanded = os.path.expandvars(raw_cmd).strip()
+    if not expanded:
+        return []
+    if ";" in expanded:
+        parts = [p.strip().strip('"') for p in expanded.split(";") if p.strip()]
+        if parts and all(os.path.exists(p) for p in parts):
+            return parts
+    single = expanded.strip('"')
+    if os.path.exists(single):
+        return [single]
+    return []
+
+
+def resolve_opener_argv(
+    command: str,
+    openers: list[OpenerRule],
+    *,
+    explicit_opener: str = "",
+) -> list[str] | None:
+    """Resolve an OpenerRule into a subprocess argv list, or None to use normal launch."""
+    exp = explicit_opener.strip()
+    if exp.lower() == "system":
+        return None
+    if not openers:
+        return None
+
+    targets = _split_target_paths(command)
+    if not targets:
+        return None
+
+    chosen: OpenerRule | None = None
+    if exp and exp.lower() != "auto":
+        for o in openers:
+            if o.id == exp and o.program.strip():
+                chosen = o
+                break
+    else:
+        first = targets[0]
+        if os.path.isdir(first):
+            for o in openers:
+                if o.enabled and o.program.strip() and "dir" in [m.lower() for m in o.match]:
+                    chosen = o
+                    break
+        elif os.path.isfile(first):
+            ext = Path(first).suffix.lower()
+            if ext and ext not in _DIRECT_EXEC_EXTS:
+                for o in openers:
+                    if o.enabled and o.program.strip() and ext in [m.lower() for m in o.match]:
+                        chosen = o
+                        break
+
+    if chosen is None:
+        return None
+
+    prog = os.path.expandvars(chosen.program).strip().strip('"')
+    if not prog:
+        return None
+
+    args_tmpl = chosen.args.strip() or "{path}"
+    try:
+        tokens = shlex.split(args_tmpl, posix=False)
+    except ValueError:
+        tokens = args_tmpl.split()
+
+    argv: list[str] = [prog]
+    replaced = False
+    for tok in tokens:
+        clean_tok = tok.strip('"')
+        if clean_tok == "{path}":
+            argv.extend(targets)
+            replaced = True
+        elif "{path}" in clean_tok:
+            for t in targets:
+                argv.append(clean_tok.replace("{path}", t))
+            replaced = True
+        else:
+            argv.append(clean_tok)
+    if not replaced:
+        argv.extend(targets)
+    return argv
+
+
+def _launch_command_detached(
+    command: str,
+    *,
+    openers: list[OpenerRule] | None = None,
+    explicit_opener: str = "",
+) -> tuple[bool, str]:
     cmd = os.path.expandvars(command).strip()
     if not cmd:
         return False, "命令为空"
+
+    # 1. Custom opener rules (e.g. folders -> Double Commander, .toml/.conf -> CudaText)
+    if openers:
+        argv = resolve_opener_argv(cmd, openers, explicit_opener=explicit_opener)
+        if argv is not None:
+            prog = argv[0]
+            cwd = str(Path(prog).parent) if os.path.isfile(prog) else None
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            if Path(prog).suffix.lower() in (".exe", ".com"):
+                flags |= getattr(subprocess, "DETACHED_PROCESS", 0)
+            try:
+                subprocess.Popen(argv, cwd=cwd, creationflags=flags, close_fds=True)
+                return True, f"已用 {Path(prog).stem} 打开: {Path(argv[-1]).name or argv[-1]}"
+            except Exception as exc:
+                return False, f"打开失败: {exc}"
 
     # Direct folder / ms-settings: / .msc / .cpl / .lnk / .ahk -> shell startfile
     if (
@@ -499,17 +608,39 @@ class LauncherEngine:
             return
 
         # Favorite / WinSetting / Scanned App
+        explicit_opener = ""
         if item.kind == "favorite":
             raw_cmd = item.payload.command
+            explicit_opener = getattr(item.payload, "opener", "")
         elif item.kind == "win_setting":
             raw_cmd = item.payload.command
+            explicit_opener = "system"
         else:
             raw_cmd = item.payload.path
+            explicit_opener = "system"
+
+        openers_snap = list(self.config.openers)
 
         def _run_launch() -> None:
-            ok, msg = _launch_command_detached(raw_cmd)
+            ok, msg = _launch_command_detached(
+                raw_cmd, openers=openers_snap, explicit_opener=explicit_opener
+            )
             self._log("ok" if ok else "err", "LAUNCH", msg)
             if on_done is not None:
                 on_done(ok, msg)
 
         threading.Thread(target=_run_launch, name="launcher-exec", daemon=True).start()
+
+    def open_folder_with_opener(
+        self, folder: str, on_done: Callable[[bool, str], None] | None = None
+    ) -> None:
+        """Open a folder using the configured 'dir' opener (e.g. Double Commander), falling back to Explorer."""
+        openers_snap = list(self.config.openers)
+
+        def _run() -> None:
+            ok, msg = _launch_command_detached(folder, openers=openers_snap)
+            self._log("ok" if ok else "err", "LAUNCH", msg)
+            if on_done is not None:
+                on_done(ok, msg)
+
+        threading.Thread(target=_run, name="launcher-open-dir", daemon=True).start()

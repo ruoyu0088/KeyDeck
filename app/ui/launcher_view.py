@@ -215,6 +215,16 @@ class LauncherOverlayView:
                             txt = str(item.payload) if item.kind == "calc" else item.subtitle
                             copy_text(txt)
                             self.toast(f"已复制: {txt[:48]}", "info")
+                        if item.kind in ("app", "favorite"):
+                            raw_p = item.payload.path if item.kind == "app" else item.payload.command.split(";")[0].strip().strip('"')
+                            p_obj = Path(raw_p)
+                            folder_target = str(p_obj if p_obj.is_dir() else p_obj.parent) if p_obj.exists() else ""
+                            if folder_target and imgui.menu_item_simple("打开所在目录"):
+                                self.on_dismiss(False)
+                                self.launcher.open_folder_with_opener(
+                                    folder_target,
+                                    on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
+                                )
                         imgui.end_popup()
 
                     if imgui.is_item_hovered() and not sel:

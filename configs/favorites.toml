@@ -50,35 +50,37 @@ keywords = "dir folder portable 便携软件"
 name = "edit-favorites"
 subtitle = "编辑 KeyDeck 自定义启动项 (favorites.toml)"
 group = "config"
-command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\workspace\\keyboard\\configs\\favorites.toml"
+command = "C:\\Users\\ruoyu\\workspace\\keyboard\\configs\\favorites.toml"
 keywords = "favorites toml conf 启动项"
 
 [[items]]
 name = "edit-keys"
 subtitle = "编辑旧版 keys2.ahk"
 group = "config"
-command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
+command = "C:\\Users\\ruoyu\\workspace\\keys\\keys2.ahk"
 keywords = "ahk keys"
+opener = "text_cudatext"
 
 [[items]]
 name = "edit-jwno"
 subtitle = "编辑 jwno 窗口管理配置"
 group = "config"
-command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\portable_apps\\jwno\\jwno-config.janet"
+command = "C:\\portable_apps\\jwno\\jwno-config.janet"
 keywords = "jwno janet wm"
 
 [[items]]
 name = "edit-startup"
 subtitle = "编辑开机启动脚本 startup.bat"
 group = "config"
-command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\portable_apps\\scripts\\startup.bat"
+command = "C:\\portable_apps\\scripts\\startup.bat"
 keywords = "startup boot 开机"
+opener = "text_cudatext"
 
 [[items]]
 name = "edit-astur"
 subtitle = "编辑 Astur 配置文件"
 group = "config"
-command = "C:\\portable_apps\\cudatext\\cudatext.exe C:\\Users\\ruoyu\\.astur\\astur.conf C:\\Users\\ruoyu\\.astur\\navbar.conf"
+command = "C:\\Users\\ruoyu\\.astur\\astur.conf; C:\\Users\\ruoyu\\.astur\\navbar.conf"
 keywords = "astur conf"
 
 # ---- 开发相关 ----

@@ -17,6 +17,16 @@ class ScanDirSpec:
 
 
 @dataclass
+class OpenerRule:
+    id: str
+    name: str
+    match: list[str] = field(default_factory=list)  # e.g. ["dir"] or [".toml", ".conf"]
+    program: str = ""
+    args: str = "{path}"
+    enabled: bool = True
+
+
+@dataclass
 class LauncherGroup:
     id: str
     name: str
@@ -32,6 +42,7 @@ class FavoriteItem:
     subtitle: str = ""
     keywords: str = ""
     enabled: bool = True
+    opener: str = ""  # "" = auto by type, "system" = force OS default, or OpenerRule.id
 
 
 @dataclass
@@ -59,6 +70,7 @@ class LauncherConfig:
         default_factory=lambda: ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
     )
     scan_dirs: list[ScanDirSpec] = field(default_factory=list)
+    openers: list[OpenerRule] = field(default_factory=list)
 
 
 def default_groups() -> list[LauncherGroup]:
@@ -100,6 +112,23 @@ def load_launcher_config(path: Path) -> LauncherConfig:
                         enabled=bool(d.get("enabled", True)),
                     )
                 )
+    raw_openers = data.get("openers", [])
+    openers: list[OpenerRule] = []
+    if isinstance(raw_openers, list):
+        for o in raw_openers:
+            if isinstance(o, dict) and str(o.get("id", "")).strip() and str(o.get("program", "")).strip():
+                raw_m = o.get("match", [])
+                matches = [str(x).strip().lower() for x in raw_m if str(x).strip()] if isinstance(raw_m, list) else []
+                openers.append(
+                    OpenerRule(
+                        id=str(o["id"]).strip(),
+                        name=str(o.get("name", o["id"])).strip(),
+                        match=matches,
+                        program=str(o["program"]).strip(),
+                        args=str(o.get("args", "{path}")).strip() or "{path}",
+                        enabled=bool(o.get("enabled", True)),
+                    )
+                )
     return LauncherConfig(
         enabled=bool(sec.get("enabled", True)),
         hotkey=str(sec.get("hotkey", "pause")).strip() or "pause",
@@ -114,6 +143,7 @@ def load_launcher_config(path: Path) -> LauncherConfig:
         extensions=[str(x).lower() for x in sec.get("extensions", [".exe", ".lnk", ".bat", ".cmd"])],
         exclude_keywords=[str(x).lower() for x in sec.get("exclude_keywords", [])],
         scan_dirs=dirs,
+        openers=openers,
     )
 
 
@@ -142,6 +172,17 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
             f"path = {_toml_val(d.path)}",
             f"max_depth = {_toml_val(int(d.max_depth))}",
             f"enabled = {_toml_val(bool(d.enabled))}",
+        ])
+    for o in cfg.openers:
+        lines.extend([
+            "",
+            "[[openers]]",
+            f"id = {_toml_val(o.id)}",
+            f"name = {_toml_val(o.name)}",
+            f"match = {_toml_val(list(o.match))}",
+            f"program = {_toml_val(o.program)}",
+            f"args = {_toml_val(o.args)}",
+            f"enabled = {_toml_val(bool(o.enabled))}",
         ])
     lines.append("")
     text = "\n".join(lines)
@@ -184,6 +225,7 @@ def load_favorites(path: Path) -> tuple[list[LauncherGroup], list[FavoriteItem]]
                     subtitle=str(it.get("subtitle", "")).strip(),
                     keywords=str(it.get("keywords", "")).strip(),
                     enabled=bool(it.get("enabled", True)),
+                    opener=str(it.get("opener", "")).strip(),
                 )
             )
     return groups, items
@@ -209,8 +251,10 @@ def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path:
             f"group = {_toml_val(it.group)}",
             f"command = {_toml_val(it.command)}",
             f"keywords = {_toml_val(it.keywords)}",
-            f"enabled = {_toml_val(bool(it.enabled))}",
         ])
+        if it.opener:
+            lines.append(f"opener = {_toml_val(it.opener)}")
+        lines.append(f"enabled = {_toml_val(bool(it.enabled))}")
     lines.append("")
     text = "\n".join(lines)
     tomllib.loads(text)

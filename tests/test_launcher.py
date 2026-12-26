@@ -250,6 +250,45 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 f"Expected mouse setting to match query {q!r}, got {[r.title for r in res[:5]]}",
             )
 
+    def test_opener_rules_resolution(self) -> None:
+        from app.launcher.config import OpenerRule
+        from app.launcher.provider import resolve_opener_argv
+
+        openers = [
+            OpenerRule("dir_dc", "DC", ["dir"], r"C:\portable_apps\doublecmd\doublecmd.exe", "-C -T {path}", True),
+            OpenerRule("text_ct", "CudaText", [".toml", ".conf"], r"C:\portable_apps\cudatext\cudatext.exe", "{path}", True),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            f_toml = tdir / "a.toml"
+            f_conf = tdir / "b.conf"
+            f_bat = tdir / "run.bat"
+            f_toml.write_text("", encoding="utf-8")
+            f_conf.write_text("", encoding="utf-8")
+            f_bat.write_text("@echo off", encoding="utf-8")
+
+            # Folder -> Double Commander
+            argv_dir = resolve_opener_argv(str(tdir), openers)
+            self.assertEqual(argv_dir, [r"C:\portable_apps\doublecmd\doublecmd.exe", "-C", "-T", str(tdir)])
+
+            # .toml -> CudaText automatically
+            argv_toml = resolve_opener_argv(str(f_toml), openers)
+            self.assertEqual(argv_toml, [r"C:\portable_apps\cudatext\cudatext.exe", str(f_toml)])
+
+            # Multi-file semicolon -> CudaText with both paths
+            argv_multi = resolve_opener_argv(f"{f_toml}; {f_conf}", openers)
+            self.assertEqual(argv_multi, [r"C:\portable_apps\cudatext\cudatext.exe", str(f_toml), str(f_conf)])
+
+            # .bat auto -> None (executes normally, not opened in editor)
+            self.assertIsNone(resolve_opener_argv(str(f_bat), openers))
+
+            # .bat with explicit opener -> CudaText
+            argv_bat_edit = resolve_opener_argv(str(f_bat), openers, explicit_opener="text_ct")
+            self.assertEqual(argv_bat_edit, [r"C:\portable_apps\cudatext\cudatext.exe", str(f_bat)])
+
+            # Explicit "system" bypasses openers
+            self.assertIsNone(resolve_opener_argv(str(tdir), openers, explicit_opener="system"))
+
 
 if __name__ == "__main__":
     unittest.main()

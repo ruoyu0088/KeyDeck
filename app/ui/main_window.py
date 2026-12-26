@@ -927,7 +927,11 @@ class KeyboardStudioApp(DesktopApp):
                 self.dismiss_launcher(False)
 
     def is_busy(self) -> bool:
-        return self._launcher_mode or self.engine.is_visual_busy() or self.dialogs.is_active()
+        return (
+            (self._launcher_mode and (time.perf_counter() - self._launcher_opened_ts) < 0.6)
+            or self.engine.is_visual_busy()
+            or self.dialogs.is_active()
+        )
 
     def on_before_exit(self) -> None:
         save_app_config(self.app_cfg, self.app_toml_path)

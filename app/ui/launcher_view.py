@@ -33,8 +33,8 @@ class LauncherOverlayView:
         self.query: str = ""
         self.category: str = "all"
         self.selected_idx: int = 0
-        self._want_focus: bool = True
-        self._input_active_prev: bool = False
+        self._want_focus: bool = False
+        self._focus_after_frames: int = 0
         self._scroll_to_selected: bool = False
         self.target_win: WindowInfo | None = None
         self.icon_cache = AppIconCache()
@@ -48,7 +48,7 @@ class LauncherOverlayView:
         self.category = "all"
         self.selected_idx = 0
         self._want_focus = True
-        self._input_active_prev = False
+        self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
 
     def _category_tabs(self) -> list[tuple[str, str]]:
@@ -129,14 +129,26 @@ class LauncherOverlayView:
         btn_w = max(72.0, base_sz * 4.5)
         in_w = max(200.0, imgui.get_content_region_avail().x - btn_w - 8.0)
 
-        # Keep the single search input always ready when no context popup is open
+        # One-shot focus: never call set_keyboard_focus_here() repeatedly (which resets cursor blink)
         popup_open = imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
-        if not popup_open and not self._input_active_prev and not imgui.is_any_item_active():
+        io = imgui.get_io()
+        if not popup_open and not imgui.is_any_item_active() and (
+            io.input_queue_characters.size() > 0 or imgui.is_key_pressed(imgui.Key.backspace, False)
+        ):
             self._want_focus = True
+            self._focus_after_frames = 0
+
+        do_focus = False
+        if self._want_focus and not popup_open:
+            if self._focus_after_frames > 0:
+                self._focus_after_frames -= 1
+            else:
+                do_focus = True
+                self._want_focus = False
 
         cfg = self.launcher.config
         with fonts.use_ui(input_sz):
-            if self._want_focus and not self._input_active_prev and not popup_open:
+            if do_focus:
                 imgui.set_keyboard_focus_here()
             imgui.set_next_item_width(in_w)
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
@@ -145,10 +157,6 @@ class LauncherOverlayView:
                 f"搜索程序、收藏、设置、算式…  (前导: {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )
-            active_now = imgui.is_item_active()
-            self._input_active_prev = active_now
-            if active_now:
-                self._want_focus = False
             if ch:
                 self.query = nv
                 self.selected_idx = 0

@@ -230,6 +230,12 @@ class ClipboardStore:
             self._conn.commit()
             return bool(new_val)
 
+    def touch(self, entry_id: int) -> None:
+        """Update updated_at to now so a recently pasted item floats to the top."""
+        with self._lock:
+            self._conn.execute("UPDATE history SET updated_at = ? WHERE id = ?", (time.time(), entry_id))
+            self._conn.commit()
+
     def delete(self, entry_id: int) -> None:
         with self._lock:
             row = self._conn.execute("SELECT image_path FROM history WHERE id = ?", (entry_id,)).fetchone()

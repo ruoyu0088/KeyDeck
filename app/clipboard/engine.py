@@ -75,6 +75,7 @@ class ClipboardEngine:
         self._monitor: ClipboardMonitorThread | None = None
         self._sender = ActionSender()
         self._revision: int = 0
+        self._clip_last_used: dict[str, float] = {}
 
     def _log(self, level: str, src: str, msg: str) -> None:
         if self.on_log is not None:
@@ -238,14 +239,14 @@ class ClipboardEngine:
                 grp = gmap.get(clip.group)
                 g_name = grp.name if grp else clip.group
                 g_col = grp.color if grp else "accent"
+                used_ts = self._clip_last_used.get(f"{clip.group}:{clip.title}", 0.0)
                 if not q:
-                    # In active group show all clips; in "all" with empty query show clips below recent history unless searching
-                    sc = 95 if active_group_id else 55
+                    sc = 95 if active_group_id else (90 if used_ts > 0 else 55)
                 else:
                     sc = self._score(q, clip.title, clip.content[:300], clip.keywords, g_name)
                     if sc < MIN_SCORE:
                         continue
-                    sc += 15  # slight boost for curated clips when searching
+                    sc += 15 + (6 if used_ts > 0 else 0)
                 results.append(
                     ClipSearchResult(
                         uid=f"clip:{idx}:{clip.title}",
@@ -262,9 +263,17 @@ class ClipboardEngine:
                     )
                 )
 
-        # If inside a specific TOML group, only show that group's clips
+        # If inside a specific TOML group, sort recently pasted clips first
         if active_group_id:
-            results.sort(key=lambda r: (-r.score, r.title.lower()))
+            if not q:
+                results.sort(
+                    key=lambda r: (
+                        -self._clip_last_used.get(f"{r.payload.group}:{r.payload.title}", 0.0),
+                        r.title.lower(),
+                    )
+                )
+            else:
+                results.sort(key=lambda r: (-r.score, r.title.lower()))
             return results
 
         # 2. SQLite clipboard history
@@ -316,8 +325,15 @@ class ClipboardEngine:
             )
 
         if not q:
-            # Empty query: newest history first (with pinned on top), then curated clips
-            results.sort(key=lambda r: (0 if r.source == "history" else 1, -r.score))
+            # Empty query: pinned history first, then newest / most-recently-pasted (history or clip)
+            def _empty_key(r: ClipSearchResult) -> tuple[int, float, int]:
+                if r.source == "history":
+                    ent: HistoryEntry = r.payload
+                    return (0 if ent.pinned else 1, -ent.updated_at, 0)
+                used = self._clip_last_used.get(f"{r.payload.group}:{r.payload.title}", 0.0)
+                return (1 if used > 0 else 2, -used, 0)
+
+            results.sort(key=_empty_key)
         else:
             results.sort(key=lambda r: (-r.score, 0 if r.source == "clip" else 1))
         return results[:200]
@@ -334,6 +350,15 @@ class ClipboardEngine:
         if not items:
             return
         sep = self.config.merge_separator
+
+        # Record paste recency immediately so recently pasted items bubble to the top
+        now_ts = time.time()
+        for it in items:
+            if it.source == "history":
+                self.store.touch(it.payload.id)
+            elif it.source == "clip":
+                self._clip_last_used[f"{it.payload.group}:{it.payload.title}"] = now_ts
+        self._revision += 1
 
         def _worker() -> None:
             if self._monitor is not None:

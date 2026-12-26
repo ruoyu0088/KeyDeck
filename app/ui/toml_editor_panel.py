@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from imgui_kit import TomlEditorPanel as _KitTomlEditorPanel, TomlFileEntry
+from imgui_bundle import imgui
+from imgui_kit import ThemePalette, TomlEditorPanel as _KitTomlEditorPanel, TomlFileEntry
 
 _KNOWN_META: dict[str, tuple[str, str, str]] = {
     "launcher.toml": ("启动器", "主配置", "热键、扫描目录、字号与自动隐藏"),
@@ -55,3 +56,14 @@ class TomlEditorPanel(_KitTomlEditorPanel):
             recursive=True,
             id="##kd_all_toml_editor",
         )
+
+    def render(self, theme: ThemePalette | None = None, *, lang: str | None = None) -> None:
+        super().render(theme, lang=lang)
+        io = imgui.get_io()
+        if (
+            io.key_ctrl
+            and not io.key_alt
+            and imgui.is_key_pressed(imgui.Key.s, False)
+            and not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+        ):
+            self.save_current()

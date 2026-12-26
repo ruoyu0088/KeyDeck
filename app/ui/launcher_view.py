@@ -84,6 +84,8 @@ class LauncherOverlayView:
             self.category = cat_ids[(cur - 1 if shift else cur + 1) % len(cat_ids)]
             self.selected_idx = 0
             self._focus_frames = 3
+        elif imgui.is_key_pressed(imgui.Key.t, False) and imgui.get_io().key_ctrl and items:
+            self._toggle_topmost(items[self.selected_idx])
         elif imgui.is_key_pressed(imgui.Key.c, False) and imgui.get_io().key_ctrl and items:
             if not self.query:  # don't hijack Ctrl+C when copying query text
                 sel = items[self.selected_idx]
@@ -206,6 +208,19 @@ class LauncherOverlayView:
                         self._execute_item(item)
                         break
 
+                    if imgui.begin_popup_context_item(f"##l_ctx_{idx}"):
+                        self.selected_idx = idx
+                        if item.kind not in ("calc", "commander_reload"):
+                            pinned = self.launcher.is_topmost_for(self.query, item.id)
+                            pin_lbl = "取消当前搜索置顶" if pinned else "设为当前搜索置顶 (Topmost)"
+                            if imgui.menu_item_simple(pin_lbl, "Ctrl+T"):
+                                self._toggle_topmost(item)
+                        if imgui.menu_item_simple("复制命令 / 路径"):
+                            txt = str(item.payload) if item.kind == "calc" else item.subtitle
+                            copy_text(txt)
+                            self.toast(f"已复制: {txt[:48]}", "info")
+                        imgui.end_popup()
+
                     if imgui.is_item_hovered() and not sel:
                         dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 7.0)
 
@@ -215,7 +230,7 @@ class LauncherOverlayView:
                     iy = p0.y + (row_h - icon_sz) * 0.5
                     draw_launcher_icon(dl, ix, iy, icon_sz, item.icon_key, item.color_key, theme)
 
-                    # Right-side group pill
+                    # Right-side group pill (+ optional Topmost star badge)
                     col_vec = resolve_icon_color(theme, item.color_key)
                     with fonts.use_ui(pill_sz):
                         glbl = item.group_label
@@ -230,9 +245,22 @@ class LauncherOverlayView:
                         if sel:
                             dl.add_text(ImVec2(p1.x - 20.0, p0.y + (row_h - gsz.y) * 0.5), u32(theme.accent), "↵")
 
+                        right_edge = gx0
+                        if item.is_topmost:
+                            plbl = "★ 置顶"
+                            psz = imgui.calc_text_size(plbl)
+                            pw = psz.x + 10.0
+                            px1 = right_edge - 6.0
+                            px0 = px1 - pw
+                            dl.add_rect_filled(
+                                ImVec2(px0, gy0), ImVec2(px1, gy0 + gh), u32(with_alpha(theme.amber, 0.20)), 4.0
+                            )
+                            dl.add_text(ImVec2(px0 + 5.0, gy0 + 2.5), u32(theme.amber), plbl)
+                            right_edge = px0
+
                     # Title + Subtitle
                     tx = ix + icon_sz + 12.0
-                    max_text_w = max(80.0, gx0 - tx - 10.0)
+                    max_text_w = max(80.0, right_edge - tx - 10.0)
                     with fonts.use_ui(title_sz):
                         t_disp = trim_label(item.title, max_text_w)
                         dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), t_disp)
@@ -244,7 +272,7 @@ class LauncherOverlayView:
 
         # ---- 4. Footer ----
         with fonts.use_ui(sub_sz):
-            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 执行 · Tab 切分类 · Esc 关闭")
+            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 执行 · Ctrl+T / 右键置顶 · Tab 切分类 · Esc 关闭")
             cnt_txt = f"共 {len(items)} 项"
             cw = imgui.calc_text_size(cnt_txt).x
             rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
@@ -279,6 +307,18 @@ class LauncherOverlayView:
                         self.selected_idx = 0
                         self._focus_frames = 3
             imgui.pop_style_var(2)
+
+    def _toggle_topmost(self, item: LauncherResult) -> None:
+        if item.kind in ("calc", "commander_reload"):
+            return
+        q_disp = self.query.strip() or "(空查询)"
+        if self.launcher.is_topmost_for(self.query, item.id):
+            self.launcher.clear_topmost(self.query)
+            self.toast(f"已取消「{q_disp}」的置顶项", "info")
+        else:
+            self.launcher.set_topmost(self.query, item.id)
+            self.selected_idx = 0
+            self.toast(f"已将「{item.title}」设为「{q_disp}」置顶", "ok")
 
     def _execute_item(self, item: LauncherResult) -> None:
         if item.kind == "commander_reload":

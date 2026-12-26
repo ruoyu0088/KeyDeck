@@ -203,6 +203,36 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
         self.assertEqual(res[0].title, "CodeRunner")
         self.assertIn("快速运行多语言代码片段", res[0].subtitle)
 
+    def test_flowlauncher_prefix_and_topmost(self) -> None:
+        eng = LauncherEngine(REPO_CONFIGS)
+        dc_win = WindowInfo(
+            hwnd=12345,
+            pid=100,
+            title="Double Commander",
+            process="doublecmd.exe",
+            class_name="TTOTAL_CMD",
+        )
+        # 1. Bare "c" (no space) must NOT lock into commander-only mode; returns mixed results
+        bare_c = eng.search("c", target_win=dc_win)
+        self.assertTrue(any(r.kind == "commander" for r in bare_c))
+        self.assertTrue(any(r.kind != "commander" for r in bare_c))
+
+        # 2. "c " (with space) locks into commander-only mode
+        prefixed = eng.search("c ", target_win=dc_win)
+        self.assertTrue(prefixed)
+        self.assertTrue(all(r.kind in ("commander", "commander_reload") for r in prefixed))
+
+        # 3. Topmost pinning ranks the pinned item #1 for that exact query
+        self.assertGreaterEqual(len(bare_c), 2)
+        target_item = bare_c[-1]
+        with tempfile.TemporaryDirectory() as tmp:
+            eng.topmost_path = Path(tmp) / "launcher_topmost.toml"
+            eng.topmost = {}
+            eng.set_topmost("c", target_item.id)
+            pinned_res = eng.search("c", target_win=dc_win)
+            self.assertEqual(pinned_res[0].id, target_item.id)
+            self.assertTrue(pinned_res[0].is_topmost)
+
 
 if __name__ == "__main__":
     unittest.main()

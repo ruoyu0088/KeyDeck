@@ -23,10 +23,12 @@ from .config import (
     load_favorites,
     load_launcher_config,
     load_mru,
+    load_topmost,
     load_win_settings,
     save_favorites,
     save_launcher_config,
     save_mru,
+    save_topmost,
     save_win_settings,
 )
 from .scanner import ProgramScanner
@@ -44,6 +46,8 @@ class LauncherResult:
     kind: str  # "calc" | "commander" | "commander_reload" | "favorite" | "win_setting" | "app"
     score: int
     payload: Any
+    is_topmost: bool = False
+    use_count: int = 0
 
 
 def _launch_command_detached(command: str) -> tuple[bool, str]:
@@ -114,12 +118,14 @@ class LauncherEngine:
         self.favorites_path = configs_dir / "favorites.toml"
         self.win_settings_path = configs_dir / "win_settings.toml"
         self.mru_path = configs_dir / "launcher_mru.toml"
+        self.topmost_path = configs_dir / "launcher_topmost.toml"
         self.commander_path = configs_dir / "commander" / "commands.toml"
 
         self.config: LauncherConfig = load_launcher_config(self.launcher_path)
         self.groups, self.favorites = load_favorites(self.favorites_path)
         self.win_settings: list[WinSettingItem] = load_win_settings(self.win_settings_path)
         self.mru: dict[str, int] = load_mru(self.mru_path)
+        self.topmost: dict[str, str] = load_topmost(self.topmost_path)
 
         self.commander = CommandConfig(self.commander_path)
         self.scanner = ProgramScanner()
@@ -158,6 +164,7 @@ class LauncherEngine:
         self.config = load_launcher_config(self.launcher_path)
         self.groups, self.favorites = load_favorites(self.favorites_path)
         self.win_settings = load_win_settings(self.win_settings_path)
+        self.topmost = load_topmost(self.topmost_path)
         self.commander.force_reload()
         self.refresh_programs()
         self._notify_mutated()
@@ -168,9 +175,40 @@ class LauncherEngine:
             f"{self.commander.rule_count} 条 Commander 规则 ({self.commander.command_count} 命令)"
         )
 
+    @staticmethod
+    def normalize_topmost_key(raw_query: str) -> str:
+        q = raw_query.strip().lower()
+        return q if q else "*"
+
+    def save_topmost(self) -> None:
+        save_topmost(self.topmost, self.topmost_path)
+        self._notify_mutated()
+
+    def set_topmost(self, raw_query: str, item_id: str) -> None:
+        key = self.normalize_topmost_key(raw_query)
+        self.topmost[key] = item_id
+        self.save_topmost()
+
+    def clear_topmost(self, raw_query: str) -> None:
+        key = self.normalize_topmost_key(raw_query)
+        if key in self.topmost:
+            del self.topmost[key]
+            self.save_topmost()
+
+    def is_topmost_for(self, raw_query: str, item_id: str) -> bool:
+        key = self.normalize_topmost_key(raw_query)
+        return self.topmost.get(key) == item_id
+
+    def reset_mru(self) -> None:
+        self.mru.clear()
+        try:
+            save_mru(self.mru, self.mru_path)
+        except Exception:
+            pass
+
     def _mru_bonus(self, item_id: str) -> int:
         cnt = self.mru.get(item_id, 0)
-        return min(35, cnt * 4)
+        return min(80, cnt * 8)
 
     def record_use(self, item_id: str) -> None:
         self.mru[item_id] = self.mru.get(item_id, 0) + 1
@@ -198,17 +236,25 @@ class LauncherEngine:
         category: str = "all",
         target_win: WindowInfo | None = None,
     ) -> list[LauncherResult]:
-        q = raw_query.strip()
+        q_l = raw_query.lstrip()
+        q = q_l.strip()
         results: list[LauncherResult] = []
         gmap = self.group_map()
+        topmost_key = self.normalize_topmost_key(raw_query)
+        pinned_id = self.topmost.get(topmost_key, "")
 
-        # Check explicit commander prefix (e.g. "c " or category == "commander")
+        # Flow Launcher semantics:
+        # - No space -> normal search across all enabled providers (typing bare "c" searches "c"!)
+        # - With space -> token before first space is action prefix if it matches commander_prefix;
+        #   text after first space is the search query.
         prefix = self.config.commander_prefix.lower()
         cmd_only = category == "commander"
         cmd_query = q
-        if q.lower() == prefix or q.lower().startswith(prefix + " "):
-            cmd_only = True
-            cmd_query = q[len(prefix) :].strip()
+        if " " in q_l:
+            head, tail = q_l.split(" ", 1)
+            if head.lower() == prefix:
+                cmd_only = True
+                cmd_query = tail.strip()
 
         # 1. Safe real-time calculator (when not restricted to commander)
         if not cmd_only and category == "all":
@@ -284,7 +330,12 @@ class LauncherEngine:
                 )
 
         if cmd_only:
-            results.sort(key=lambda r: (-r.score, r.title.lower()))
+            for r in results:
+                r.use_count = self.mru.get(r.id, 0)
+                if pinned_id and r.id == pinned_id:
+                    r.is_topmost = True
+                    r.score += 500
+            results.sort(key=lambda r: (-int(r.is_topmost), -r.score, -r.use_count, r.title.lower()))
             return results[: self.config.max_results]
 
         # 3. Favorites (grouped)
@@ -379,7 +430,13 @@ class LauncherEngine:
                     )
                 )
 
-        results.sort(key=lambda r: (-r.score, r.title.lower()))
+        for r in results:
+            r.use_count = self.mru.get(r.id, 0)
+            if pinned_id and r.id == pinned_id:
+                r.is_topmost = True
+                r.score += 500
+
+        results.sort(key=lambda r: (-int(r.is_topmost), -r.score, -r.use_count, r.title.lower()))
         return results[: self.config.max_results]
 
     def execute(

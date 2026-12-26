@@ -47,7 +47,7 @@ class LauncherConfig:
     enabled: bool = True
     hotkey: str = "pause"
     commander_prefix: str = "c"
-    mix_commander_without_prefix: bool = False
+    mix_commander_without_prefix: bool = True
     auto_hide_on_blur: bool = True
     max_results: int = 30
     font_size: int = 0  # 0 = follow KeyDeck global UI font size; 12..28 = custom px
@@ -101,7 +101,7 @@ def load_launcher_config(path: Path) -> LauncherConfig:
         enabled=bool(sec.get("enabled", True)),
         hotkey=str(sec.get("hotkey", "pause")).strip() or "pause",
         commander_prefix=str(sec.get("commander_prefix", "c")).strip() or "c",
-        mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", False)),
+        mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", True)),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
         font_size=max(0, min(28, int(sec.get("font_size", 0)))),
@@ -267,5 +267,37 @@ def save_mru(counts: dict[str, int], path: Path) -> None:
         lines.append(f"{_toml_key(k)} = {_toml_val(int(v))}")
     lines.append("")
     text = "\n".join(lines)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def load_topmost(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        sec = data.get("topmost", {})
+        if isinstance(sec, dict):
+            return {str(k).strip().lower(): str(v).strip() for k, v in sec.items() if str(k).strip() and str(v).strip()}
+    except Exception:
+        pass
+    return {}
+
+
+def save_topmost(topmost: dict[str, str], path: Path) -> None:
+    lines = [
+        "# KeyDeck 启动器查询置顶规则 (Set as topmost for this query)",
+        "# 格式：\"查询关键词\" = \"项目 ID\"（空查询用 \"*\" 表示）",
+        "",
+        "[topmost]",
+    ]
+    for q, item_id in sorted(topmost.items()):
+        q_clean = str(q).strip().lower()
+        id_clean = str(item_id).strip()
+        if q_clean and id_clean:
+            lines.append(f"{_toml_key(q_clean)} = {_toml_val(id_clean)}")
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")

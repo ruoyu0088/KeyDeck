@@ -27,7 +27,6 @@ from ..launcher.commander.command_config import Action, Command, WindowRule
 from ..launcher.config import FavoriteItem, LauncherGroup, ScanDirSpec, WinSettingItem
 from ..launcher.provider import LauncherEngine, _launch_command_detached
 from .launcher_icons import COLOR_KEYS, ICON_KEYS, draw_launcher_icon
-from .toml_editor_panel import TomlEditorPanel
 
 
 def _rule_label(rule: WindowRule) -> str:
@@ -85,14 +84,14 @@ class LauncherSettingsTab:
         on_hotkey_changed: Callable[[], None],
         on_open_launcher_now: Callable[[], None],
         on_open_font_modal: Callable[[], None] | None = None,
-        on_save_toml_file: Callable[[Path, str], tuple[bool, str]] | None = None,
+        on_open_toml_file: Callable[[Path | None], None] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.launcher = launcher
         self.on_hotkey_changed = on_hotkey_changed
         self.on_open_launcher_now = on_open_launcher_now
         self.on_open_font_modal = on_open_font_modal
-        self.on_save_toml_file = on_save_toml_file
+        self.on_open_toml_file = on_open_toml_file
         self.toast = toast
 
         self._hotkey_buf: str = launcher.config.hotkey
@@ -102,6 +101,9 @@ class LauncherSettingsTab:
         self._sel_dir_idx: int | None = None
         self._sel_cmd_rule_idx: int = -1
         self._sel_cmd_row: tuple[str, Command] | None = None
+        self._sel_topmost_key: str | None = None
+        self._tm_query_buf: str = ""
+        self._tm_id_buf: str = ""
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -208,15 +210,33 @@ class LauncherSettingsTab:
             "窗口命令详情",
             content=self._render_cmd_detail_modal,
             size=(560.0, 0.0),
-            confirm_label="在 TOML 编辑器中编辑",
+            confirm_label="在 TOML 标签页中编辑",
             cancel_label="关闭",
-            on_confirm=lambda: self.open_toml_file(self.launcher.commander_path),
+            on_confirm=lambda: self._jump_toml(self.launcher.commander_path),
         )
 
-        self.toml_panel = TomlEditorPanel(
-            configs_dir=self.launcher.configs_dir,
-            on_saved=self._handle_toml_saved,
-            toast=self.toast,
+        self.topmost_table = DataTable[tuple[str, str]](
+            "##topmost_tbl",
+            columns=[
+                Column("q", "查询关键词", lambda r: "(空查询)" if r[0] == "*" else r[0], width=180.0),
+                Column("id", "置顶项目 ID", lambda r: r[1], stretch=True),
+            ],
+            row_key=lambda r: r[0],
+            searchable=True,
+            search_hint="搜索置顶查询词或项目 ID...",
+            empty_text="暂无置顶规则（可在启动器中按 Ctrl+T 或右键某项设为置顶）",
+            on_select=lambda rows: setattr(self, "_sel_topmost_key", rows[0][0] if rows else None),
+        )
+        self.mru_table = DataTable[tuple[str, int]](
+            "##mru_tbl",
+            columns=[
+                Column("cnt", "次数", lambda r: str(r[1]), width=64.0),
+                Column("id", "项目 ID", lambda r: r[0], stretch=True),
+            ],
+            row_key=lambda r: r[0],
+            searchable=True,
+            search_hint="搜索已记录的启动历史...",
+            empty_text="暂无启动次数记录",
         )
 
         self.sub_tabs = TabControl(
@@ -226,29 +246,15 @@ class LauncherSettingsTab:
                 TabItem("dirs", "程序扫描目录", self._render_dirs_pane),
                 TabItem("win", "Windows 设置清单", self._render_win_pane),
                 TabItem("cmd", "窗口命令 (Commander)", self._render_commander_pane),
-                TabItem("toml", "TOML 编辑器", self._render_toml_pane),
+                TabItem("topmost", "置顶与历史 (Topmost)", self._render_topmost_pane),
             ],
             active_key="favs",
         )
         self._theme: ThemePalette | None = None
 
-    def open_toml_file(self, path: Path | None = None) -> None:
-        self.toml_panel.refresh_file_list()
-        if path is not None and path.exists():
-            self.toml_panel.select_file(path)
-        self.sub_tabs.select("toml")
-
-    def _handle_toml_saved(self, path: Path, text: str) -> tuple[bool, str]:
-        if self.on_save_toml_file is not None:
-            return self.on_save_toml_file(path, text)
-        try:
-            path.write_text(text, encoding="utf-8")
-            msg = self.launcher.reload_all()
-            self._hotkey_buf = self.launcher.config.hotkey
-            self.on_hotkey_changed()
-            return True, msg
-        except Exception as exc:
-            return False, f"保存失败: {exc}"
+    def _jump_toml(self, path: Path | None = None) -> None:
+        if self.on_open_toml_file is not None:
+            self.on_open_toml_file(path)
 
     def _group_name(self, fav: FavoriteItem) -> str:
         g = self.launcher.group_map().get(fav.group)
@@ -341,7 +347,7 @@ class LauncherSettingsTab:
                 self.launcher.save_config()
 
             imgui.same_line(0.0, 16.0)
-            ch_mx, nv_mx = imgui.checkbox("无前缀混搜当前窗口命令（否则输入 c 搜命令）", cfg.mix_commander_without_prefix)
+            ch_mx, nv_mx = imgui.checkbox("无前导时混搜当前窗口命令（输入 c+空格 仅搜窗口命令）", cfg.mix_commander_without_prefix)
             if ch_mx:
                 cfg.mix_commander_without_prefix = nv_mx
                 self.launcher.save_config()
@@ -588,7 +594,7 @@ class LauncherSettingsTab:
                     self.toast(f"Commander 已重载 ({cmd_cfg.command_count} 命令)", "ok")
         imgui.same_line()
         if imgui.button("编辑 commands.toml"):
-            self.open_toml_file(self.launcher.commander_path)
+            self._jump_toml(self.launcher.commander_path)
         imgui.same_line()
         if imgui.button("打开目录"):
             open_in_explorer(str(self.launcher.commander_path.parent))
@@ -659,11 +665,78 @@ class LauncherSettingsTab:
         finally:
             imgui.end_child()
 
-    # ---------------- Sub-tab 5: All TOML Editor ----------------
-    def _render_toml_pane(self) -> None:
+    # ---------------- Sub-tab 5: Topmost & MRU History ----------------
+    def _render_topmost_pane(self) -> None:
         theme = self._theme
         assert theme is not None
-        self.toml_panel.render(theme)
+        avail = imgui.get_content_region_avail()
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(320.0, avail.x * 0.54)
+        right_w = max(240.0, avail.x - left_w - gap)
+        h = max(200.0, avail.y)
+
+        # Left: Topmost rules
+        imgui.begin_child("##TopmostPane", ImVec2(left_w, h), imgui.ChildFlags_.borders)
+        try:
+            imgui.text("查询置顶规则（Set as topmost for this query）")
+            imgui.same_line(max(220.0, left_w - 150.0))
+            if imgui.small_button("编辑 TOML##tm_toml"):
+                self.launcher.save_topmost()
+                self._jump_toml(self.launcher.topmost_path)
+
+            imgui.set_next_item_width(130.0)
+            _, self._tm_query_buf = imgui.input_text_with_hint("##tm_q", "查询词 (空用 *)", self._tm_query_buf)
+            imgui.same_line()
+            imgui.set_next_item_width(max(120.0, left_w - 280.0))
+            _, self._tm_id_buf = imgui.input_text_with_hint("##tm_id", "项目 ID (如 fav:workspace)", self._tm_id_buf)
+            imgui.same_line()
+            with teal_button(theme):
+                if imgui.button("保存##tm_add"):
+                    q = self._tm_query_buf.strip()
+                    iid = self._tm_id_buf.strip()
+                    if not iid:
+                        self.toast("请输入项目 ID", "warn")
+                    else:
+                        self.launcher.set_topmost(q if q != "*" else "", iid)
+                        self._tm_query_buf = ""
+                        self._tm_id_buf = ""
+                        self.toast("已保存置顶规则", "ok")
+            imgui.same_line()
+            has_sel = self._sel_topmost_key is not None and self._sel_topmost_key in self.launcher.topmost
+            if not has_sel:
+                imgui.begin_disabled()
+            with danger_button(theme):
+                if imgui.button("删除##tm_del") and has_sel and self._sel_topmost_key is not None:
+                    del self.launcher.topmost[self._sel_topmost_key]
+                    self._sel_topmost_key = None
+                    self.launcher.save_topmost()
+                    self.toast("已删除置顶规则", "info")
+            if not has_sel:
+                imgui.end_disabled()
+
+            imgui.separator()
+            rows = sorted(self.launcher.topmost.items(), key=lambda kv: kv[0])
+            self.topmost_table.render(rows, height=0.0)
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        # Right: MRU Launch Counts
+        imgui.begin_child("##MruPane", ImVec2(right_w, h), imgui.ChildFlags_.borders)
+        try:
+            imgui.align_text_to_frame_padding()
+            imgui.text(f"启动次数统计 ({len(self.launcher.mru)} 项)")
+            imgui.same_line(max(140.0, right_w - 92.0))
+            with danger_button(theme):
+                if imgui.small_button("清空计数"):
+                    self.launcher.reset_mru()
+                    self.toast("已清空启动次数记录", "info")
+            imgui.separator()
+            mru_rows = sorted(self.launcher.mru.items(), key=lambda kv: (-kv[1], kv[0]))
+            self.mru_table.render(mru_rows, height=0.0)
+        finally:
+            imgui.end_child()
 
     # ---------------- Modals ----------------
     def _open_fav_modal(self, item: FavoriteItem | None) -> None:

@@ -9,38 +9,38 @@ from pathlib import Path
 from typing import Callable
 
 from imgui_bundle import ImVec2, imgui
-from imgui_kit import CodeEditor, ThemePalette, accent_button, open_in_explorer
+from imgui_kit import CodeEditor, ThemePalette, accent_button, open_in_explorer, trim_label, u32, with_alpha
 
 
 @dataclass
 class TomlFileEntry:
     path: Path
     rel_name: str
-    label: str
+    section: str
+    short_tag: str
     desc: str
 
 
-_KNOWN_LABELS: dict[str, tuple[str, str]] = {
-    "launcher.toml": ("启动器主配置", "热键、扫描目录、字号与自动隐藏"),
-    "favorites.toml": ("自定义启动项", "分组、矢量图标与常用命令"),
-    "win_settings.toml": ("Windows 常用设置", "ms-settings: 与系统工具清单"),
-    "enhancements.toml": ("主键盘增强与短语", "F13 / j 键层、应用热键与文本展开"),
-    "app.toml": ("应用状态配置", "防抖阈值、映射开关与当前方案"),
-    "commander/commands.toml": ("Commander 窗口命令", "按进程/窗口标题匹配的快捷键与宏"),
+_KNOWN_META: dict[str, tuple[str, str, str]] = {
+    "launcher.toml": ("启动器", "主配置", "热键、扫描目录、字号与自动隐藏"),
+    "favorites.toml": ("启动器", "启动项", "自定义分组、矢量图标与常用命令"),
+    "win_settings.toml": ("启动器", "系统设置", "Windows ms-settings: 与系统工具清单"),
+    "launcher_topmost.toml": ("启动器", "查询置顶", "Set as topmost for this query 置顶规则"),
+    "commander/commands.toml": ("窗口命令", "主规则", "Flow Commander 窗口快捷键与宏"),
+    "enhancements.toml": ("键盘配置", "键盘增强", "F13 / j 键层、应用热键与文本展开"),
+    "app.toml": ("键盘配置", "应用状态", "防抖阈值、映射开关与当前方案"),
 }
 
 
 def _describe_toml(configs_dir: Path, p: Path) -> TomlFileEntry:
     rel = p.relative_to(configs_dir).as_posix()
-    if rel in _KNOWN_LABELS:
-        lbl, desc = _KNOWN_LABELS[rel]
+    if rel in _KNOWN_META:
+        sec, tag, desc = _KNOWN_META[rel]
     elif rel.startswith("commander/"):
-        lbl = f"菜单: {p.stem}"
-        desc = "Commander 扩展窗口菜单规则"
+        sec, tag, desc = "窗口命令", "菜单", "Commander 扩展窗口菜单规则"
     else:
-        lbl = f"遥控器: {p.stem}"
-        desc = "遥控器按键映射方案"
-    return TomlFileEntry(path=p, rel_name=rel, label=lbl, desc=desc)
+        sec, tag, desc = "遥控器方案", "方案", "遥控器按键映射方案"
+    return TomlFileEntry(path=p, rel_name=rel, section=sec, short_tag=tag, desc=desc)
 
 
 class TomlEditorPanel:
@@ -83,10 +83,12 @@ class TomlEditorPanel:
                 for p in sorted(cmd_dir.glob("*.toml"), key=lambda x: x.name.lower()):
                     found.append(p)
 
-        order = [
+        sec_order = ["启动器", "窗口命令", "键盘配置", "遥控器方案"]
+        file_order = [
             "launcher.toml",
             "favorites.toml",
             "win_settings.toml",
+            "launcher_topmost.toml",
             "commander/commands.toml",
             "enhancements.toml",
             "app.toml",
@@ -94,7 +96,8 @@ class TomlEditorPanel:
         entries = [_describe_toml(self.configs_dir, p) for p in found]
         entries.sort(
             key=lambda e: (
-                order.index(e.rel_name) if e.rel_name in order else 100,
+                sec_order.index(e.section) if e.section in sec_order else 99,
+                file_order.index(e.rel_name) if e.rel_name in file_order else 99,
                 e.rel_name.lower(),
             )
         )
@@ -143,32 +146,67 @@ class TomlEditorPanel:
     def render(self, theme: ThemePalette) -> None:
         avail = imgui.get_content_region_avail()
         gap = imgui.get_style().item_spacing.x
-        left_w = max(215.0, min(260.0, avail.x * 0.24))
+        left_w = max(230.0, min(275.0, avail.x * 0.24))
         right_w = max(320.0, avail.x - left_w - gap)
         h = max(220.0, avail.y)
 
-        # Left: TOML file list
+        # Left: Compact single-line grouped TOML file list
         imgui.begin_child("##TomlFileList", ImVec2(left_w, h), imgui.ChildFlags_.borders)
         try:
             imgui.align_text_to_frame_padding()
-            imgui.text("配置文件列表")
-            imgui.same_line(max(110.0, left_w - 64.0))
+            imgui.text("配置文件")
+            imgui.same_line(max(120.0, left_w - 64.0))
             if imgui.small_button("刷新##toml_ref"):
                 self.refresh_file_list()
             imgui.separator()
 
+            dl = imgui.get_window_draw_list()
+            cur_sec = ""
+            row_h = max(26.0, imgui.get_text_line_height() + 10.0)
             for entry in self._files:
+                if entry.section != cur_sec:
+                    if cur_sec:
+                        imgui.spacing()
+                    cur_sec = entry.section
+                    imgui.text_colored(theme.text_muted, cur_sec)
+
                 selected = self._current_path is not None and entry.path.resolve() == self._current_path
-                dirty_mark = " *" if (selected and getattr(self.editor, "is_dirty", False)) else ""
-                if imgui.selectable(f"{entry.label}{dirty_mark}##tf_{entry.rel_name}", selected)[0]:
+                dirty = selected and getattr(self.editor, "is_dirty", False)
+
+                p0 = imgui.get_cursor_screen_pos()
+                row_w = imgui.get_content_region_avail().x
+                p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+
+                if selected:
+                    dl.add_rect_filled(p0, p1, u32(with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)), 5.0)
+                    dl.add_rect_filled(
+                        ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.0, p1.y - 4.0), u32(theme.accent), 1.5
+                    )
+
+                if imgui.invisible_button(f"##tf_{entry.rel_name}", ImVec2(row_w, row_h)):
                     if not selected:
                         self.select_file(entry.path)
+
                 if imgui.is_item_hovered():
+                    if not selected:
+                        dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.06)), 5.0)
                     imgui.set_tooltip(f"{entry.rel_name}\n{entry.desc}")
-                imgui.indent(8.0)
-                imgui.text_colored(theme.text_muted, entry.rel_name)
-                imgui.unindent(8.0)
-                imgui.spacing()
+
+                # Right-aligned short Chinese tag
+                tag_sz = imgui.calc_text_size(entry.short_tag)
+                tag_x = p1.x - tag_sz.x - 8.0
+                ty = p0.y + (row_h - tag_sz.y) * 0.5
+                dl.add_text(
+                    ImVec2(tag_x, ty),
+                    u32(theme.accent if selected else theme.text_muted),
+                    entry.short_tag,
+                )
+
+                # Left-aligned filename (+ dirty asterisk)
+                fname = entry.path.name + (" *" if dirty else "")
+                max_name_w = max(60.0, tag_x - p0.x - 16.0)
+                fname_disp = trim_label(fname, max_name_w)
+                dl.add_text(ImVec2(p0.x + 10.0, ty), u32(theme.text), fname_disp)
         finally:
             imgui.end_child()
 

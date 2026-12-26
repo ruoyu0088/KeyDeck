@@ -55,6 +55,7 @@ from .tab_ime import ImeIndicatorTab
 from .tab_launcher import LauncherSettingsTab
 from .tab_remote import RemoteConfigTab
 from .tab_tester import MainKeyboardTesterTab
+from .toml_editor_panel import TomlEditorPanel
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -186,7 +187,7 @@ class KeyboardStudioApp(DesktopApp):
         self._want_listener = start_listener
         self._startup_frame = 0
         self._launcher_mode: bool = False
-        self._saved_full_rect: tuple[int, int, int, int] = (140, 90, 1240, 790)
+        self._saved_full_rect: tuple[int, int, int, int] = (140, 90, 1300, 790)
         self._launcher_opened_ts: float = 0.0
         self._launcher_prev_hwnd: int = 0
 
@@ -195,7 +196,7 @@ class KeyboardStudioApp(DesktopApp):
             app_id=APP_ID,
             title=APP_TITLE,
             window_title=APP_TITLE,
-            size=(1240, 790),
+            size=(1300, 790),
             min_size=(940, 620),
             icon_path=str(icon_png) if icon_png.exists() else "",
             default_theme=initial_theme or "dark",
@@ -286,7 +287,12 @@ class KeyboardStudioApp(DesktopApp):
             on_hotkey_changed=self._sync_launcher_hotkey,
             on_open_launcher_now=lambda: self.open_launcher_mode(None),
             on_open_font_modal=self.fonts.open_modal,
-            on_save_toml_file=self._save_any_toml_file,
+            on_open_toml_file=self._open_all_toml_editor,
+            toast=self._toast_proxy,
+        )
+        self.toml_panel = TomlEditorPanel(
+            configs_dir=self.configs_dir,
+            on_saved=self._save_any_toml_file,
             toast=self._toast_proxy,
         )
 
@@ -299,6 +305,7 @@ class KeyboardStudioApp(DesktopApp):
                 TabItem("hotstrings", "短语", lambda: self.tab_hotstrings.render(self.theme)),
                 TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
                 TabItem("launcher", "启动器", lambda: self.tab_launcher.render(self.theme)),
+                TabItem("toml", "TOML", lambda: self.toml_panel.render(self.theme)),
                 TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
             ],
             active_key="remote",
@@ -383,6 +390,7 @@ class KeyboardStudioApp(DesktopApp):
             "favorites.toml",
             "win_settings.toml",
             "launcher_mru.toml",
+            "launcher_topmost.toml",
         }
         files = sorted(
             p for p in self.configs_dir.glob("*.toml")
@@ -523,8 +531,10 @@ class KeyboardStudioApp(DesktopApp):
             self.toast(f"{token} 已在遥控器匹配列表中", "info")
 
     def _open_all_toml_editor(self, path: Path | None = None) -> None:
-        self.tabs.select("launcher")
-        self.tab_launcher.open_toml_file(path)
+        self.toml_panel.refresh_file_list()
+        if path is not None and path.exists():
+            self.toml_panel.select_file(path)
+        self.tabs.select("toml")
 
     def _save_any_toml_file(self, path: Path, text: str) -> tuple[bool, str]:
         resolved = path.resolve()
@@ -540,6 +550,7 @@ class KeyboardStudioApp(DesktopApp):
                     "favorites.toml",
                     "win_settings.toml",
                     "launcher_mru.toml",
+                    "launcher_topmost.toml",
                 )
             )
             if is_remote_profile:

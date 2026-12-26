@@ -14,10 +14,14 @@ from imgui_kit import (
     accent_button,
     contrast_text,
     copy_text,
+    draw_gear_icon,
+    draw_pin_icon,
     hex_to_vec4,
     trim_label,
     u32,
     with_alpha,
+    wrap_lines_to_width,
+    wrapped_tooltip,
 )
 
 from ..clipboard.config import ClipGroup, ClipboardStyleConfig
@@ -26,69 +30,6 @@ from ..clipboard.store import HistoryEntry
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
 _CIRCLED_NUMS = ("①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩")
-
-
-def _draw_gear_icon(
-    dl: imgui.ImDrawList,
-    cx: float,
-    cy: float,
-    size: float,
-    col: int,
-) -> None:
-    """Draw a crisp 8-tooth vector settings gear icon."""
-    import math
-    r_inner = size * 0.21
-    r_ring = size * 0.36
-    r_tip = size * 0.50
-    t = max(1.4, size * 0.11)
-    dl.add_circle(ImVec2(cx, cy), r_ring, col, 20, t)
-    dl.add_circle(ImVec2(cx, cy), r_inner, col, 16, max(1.2, t * 0.78))
-    for k in range(8):
-        ang = k * (math.pi / 4.0)
-        ca, sa = math.cos(ang), math.sin(ang)
-        dl.add_line(
-            ImVec2(cx + ca * (r_ring + t * 0.2), cy + sa * (r_ring + t * 0.2)),
-            ImVec2(cx + ca * r_tip, cy + sa * r_tip),
-            col,
-            max(1.8, t * 1.15),
-        )
-
-
-def _draw_pin_icon(
-    dl: imgui.ImDrawList,
-    cx: float,
-    cy: float,
-    size: float,
-    col: int,
-    pinned: bool,
-) -> None:
-    """Draw a crisp vector pushpin icon (upright filled when pinned, tilted 45° when unpinned)."""
-    r = size * 0.44
-    t = max(1.4, size * 0.09)
-    if pinned:
-        # Upright solid pushpin pointing straight down
-        dl.add_rect_filled(ImVec2(cx - r * 0.55, cy - r * 0.92), ImVec2(cx + r * 0.55, cy - r * 0.52), col, 1.5)
-        dl.add_quad_filled(
-            ImVec2(cx - r * 0.36, cy - r * 0.52),
-            ImVec2(cx + r * 0.36, cy - r * 0.52),
-            ImVec2(cx + r * 0.72, cy + r * 0.14),
-            ImVec2(cx - r * 0.72, cy + r * 0.14),
-            col,
-        )
-        dl.add_line(ImVec2(cx, cy + r * 0.12), ImVec2(cx, cy + r * 0.96), col, t * 1.15)
-    else:
-        # Tilted 45° pushpin (top-right head -> bottom-left needle)
-        import math
-        c, s = math.cos(math.pi / 4.0), math.sin(math.pi / 4.0)
-
-        def rot(dx: float, dy: float) -> ImVec2:
-            return ImVec2(cx + dx * c - dy * s, cy + dx * s + dy * c)
-
-        dl.add_line(rot(-r * 0.52, -r * 0.85), rot(r * 0.52, -r * 0.85), col, t * 1.15)
-        dl.add_line(rot(-r * 0.34, -r * 0.85), rot(-r * 0.56, r * 0.12), col, t)
-        dl.add_line(rot(r * 0.34, -r * 0.85), rot(r * 0.56, r * 0.12), col, t)
-        dl.add_line(rot(-r * 0.74, r * 0.14), rot(r * 0.74, r * 0.14), col, t * 1.15)
-        dl.add_line(rot(0.0, r * 0.14), rot(0.0, r * 0.96), col, t * 1.15)
 
 
 def resolve_style_color(hex_str: str, fallback: ImVec4) -> ImVec4:
@@ -106,71 +47,6 @@ def resolve_style_color(hex_str: str, fallback: ImVec4) -> ImVec4:
     return fallback
 
 
-def _calc_w(text: str) -> float:
-    return float(imgui.calc_text_size(text, False).x)
-
-
-def _trim_exact(text: str, max_w: float) -> str:
-    if max_w <= 8.0 or _calc_w(text) <= max_w:
-        return text
-    lo, hi = 1, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if _calc_w(text[:mid] + "…") <= max_w:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo] + "…"
-
-
-def _wrap_body_lines(raw_lines: list[str], max_w: float, max_lines: int, *, wrap: bool) -> list[str]:
-    """Wrap or truncate body lines within ``max_w`` pixels up to ``max_lines`` visual lines.
-
-    Must be called while the target body font/size is active.
-    """
-    if not raw_lines:
-        return [""]
-    if not wrap or max_w <= 24.0:
-        out = [_trim_exact(ln, max_w) for ln in raw_lines[:max_lines]]
-        if len(raw_lines) > max_lines and out and not out[-1].endswith("…"):
-            out[-1] = _trim_exact(out[-1] + " …", max_w)
-        return out or [""]
-
-    out: list[str] = []
-    for r_idx, raw_ln in enumerate(raw_lines):
-        if len(out) >= max_lines:
-            break
-        if not raw_ln:
-            out.append("")
-            continue
-        rem = raw_ln
-        while rem and len(out) < max_lines:
-            has_more_after = (r_idx < len(raw_lines) - 1)
-            is_last_slot = (len(out) == max_lines - 1)
-            if _calc_w(rem) <= max_w:
-                if is_last_slot and has_more_after:
-                    out.append(_trim_exact(rem + " …", max_w))
-                else:
-                    out.append(rem)
-                rem = ""
-                break
-            if is_last_slot:
-                out.append(_trim_exact(rem, max_w))
-                rem = ""
-                break
-            # Find longest prefix that fits in max_w
-            lo, hi = 1, len(rem)
-            while lo < hi:
-                mid = (lo + hi + 1) // 2
-                if _calc_w(rem[:mid]) <= max_w:
-                    lo = mid
-                else:
-                    hi = mid - 1
-            out.append(rem[:lo])
-            rem = rem[lo:]
-    return out or [""]
-
-
 def render_clip_tooltip(
     item: ClipSearchResult,
     *,
@@ -179,43 +55,28 @@ def render_clip_tooltip(
     style: ClipboardStyleConfig,
     thumb_tex_id: int = 0,
 ) -> None:
-    """Render a wrapped, readable hover tooltip for a clipboard item (text or image)."""
+    """Render a wrapped hover tooltip for text or a larger preview thumbnail for images."""
     if item.source == "group_dir":
         return
     is_image = item.kind == "image" and item.source == "history"
-    full = item.full_text or ""
-    if not is_image and not full.strip():
-        return
-
-    vp = imgui.get_main_viewport()
-    wrap_w = max(340.0, min(560.0, vp.work_size.x * 0.40))
-    limit = int(style.tooltip_max_chars)
-    eff_limit = 20000 if limit <= 0 else max(100, limit)
-    truncated = len(full) > eff_limit
-    shown = full[:eff_limit] if truncated else full
-
-    imgui.begin_tooltip()
-    try:
-        if is_image and thumb_tex_id > 0:
-            iw = max(1, int(getattr(item.payload, "image_w", 0) or 1))
-            ih = max(1, int(getattr(item.payload, "image_h", 0) or 1))
-            scale = min(320.0 / iw, 220.0 / ih, 1.0)
+    if is_image and thumb_tex_id > 0:
+        iw = max(1, int(getattr(item.payload, "image_w", 0) or 1))
+        ih = max(1, int(getattr(item.payload, "image_h", 0) or 1))
+        scale = min(320.0 / iw, 220.0 / ih, 1.0)
+        imgui.begin_tooltip()
+        try:
             imgui.image(imgui.ImTextureRef(thumb_tex_id), ImVec2(iw * scale, ih * scale))
             imgui.text_colored(theme.text_muted, f"{iw}×{ih} · {item.source_label or '图片'}")
-        else:
-            imgui.push_text_wrap_pos(wrap_w)
-            try:
-                imgui.text_unformatted(shown)
-            finally:
-                imgui.pop_text_wrap_pos()
-            if truncated:
-                imgui.separator()
-                imgui.text_colored(
-                    theme.text_muted,
-                    f"…… 共 {len(full)} 字，已显示前 {eff_limit} 字（剩余 {len(full) - eff_limit} 字）",
-                )
-    finally:
-        imgui.end_tooltip()
+        finally:
+            imgui.end_tooltip()
+        return
+
+    full = item.full_text or ""
+    if not full.strip():
+        return
+    vp = imgui.get_main_viewport()
+    wrap_w = max(340.0, min(560.0, vp.work_size.x * 0.40))
+    wrapped_tooltip(full, max_width=wrap_w, max_chars=int(style.tooltip_max_chars), theme=theme)
 
 
 def draw_clip_card(
@@ -305,7 +166,7 @@ def draw_clip_card(
 
     with fonts.use_ui(body_sz):
         body_lh = imgui.get_text_line_height()
-        vis_lines = _wrap_body_lines(src_lines, max_tw, max_lines, wrap=bool(style.body_wrap))
+        vis_lines = wrap_lines_to_width(src_lines, max_tw, max_lines, wrap=bool(style.body_wrap))
     with fonts.use_ui(meta_sz):
         meta_lh = imgui.get_text_line_height()
 
@@ -809,7 +670,7 @@ class ClipboardOverlayView:
                 return
             set_hov = imgui.is_item_hovered()
             set_col = u32(theme.text if set_hov else theme.text_muted)
-            _draw_gear_icon(
+            draw_gear_icon(
                 imgui.get_window_draw_list(),
                 set_pos.x + set_w * 0.5,
                 set_pos.y + in_h * 0.5,
@@ -831,7 +692,7 @@ class ClipboardOverlayView:
                 if imgui.button("##clip_pin", ImVec2(pin_w, in_h)):
                     self.pinned_open = True
                 pin_col = u32(theme.text if imgui.is_item_hovered() else theme.text_muted)
-            _draw_pin_icon(
+            draw_pin_icon(
                 imgui.get_window_draw_list(),
                 pin_pos.x + pin_w * 0.5,
                 pin_pos.y + in_h * 0.5,

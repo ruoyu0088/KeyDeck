@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
-import subprocess
-import sys
 from pathlib import Path
 
 APP_ID = "KeyDeck.DesktopApp"
@@ -47,14 +45,6 @@ def main() -> None:
         enable_ime_thread=not args.no_ime,
     )
     app.run(force_theme=args.theme)
-    if getattr(app, "restart_requested", False):
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-        subprocess.Popen(
-            [sys.executable, *sys.argv],
-            cwd=str(Path(__file__).resolve().parent),
-            creationflags=flags,
-            close_fds=True,
-        )
 
 
 if __name__ == "__main__":

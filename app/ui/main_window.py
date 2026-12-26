@@ -6,7 +6,6 @@ import ctypes
 import ctypes.wintypes as wt
 import shutil
 import time
-from ctypes import byref, sizeof
 from pathlib import Path
 
 from imgui_bundle import ImVec2, imgui
@@ -25,6 +24,10 @@ from imgui_kit import (
     Toolbar,
     ToolbarButton,
     default_settings_path,
+    force_focus_window,
+    get_active_monitor_work_rect,
+    set_toolwindow_style,
+    set_window_ime_enabled,
 )
 from imgui_kit.win32 import get_window_rect, is_window_maximized
 
@@ -48,8 +51,6 @@ from ..core.toml_config import (
     save_profile_toml,
 )
 from ..clipboard.engine import ClipboardEngine
-from ..launcher.commander.matcher import MIN_SCORE
-from ..launcher.pinyin_match import fuzzy_pinyin_score
 from ..launcher.provider import LauncherEngine
 from .clipboard_view import ClipboardOverlayView
 from .launcher_view import LauncherOverlayView
@@ -64,42 +65,13 @@ from .tab_tester import MainKeyboardTesterTab
 from .toml_editor_panel import TomlEditorPanel
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
-_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_imm32 = ctypes.WinDLL("imm32", use_last_error=True)
-_IACE_DEFAULT = 0x0010
-_GWL_EXSTYLE = -20
-_WS_EX_TOPMOST = 0x00000008
-_WS_EX_TOOLWINDOW = 0x00000080
-_WS_EX_APPWINDOW = 0x00040000
 _HWND_TOPMOST = -1
 _HWND_NOTOPMOST = -2
-_SWP_NOSIZE = 0x0001
-_SWP_NOMOVE = 0x0002
-_SWP_NOACTIVATE = 0x0010
 _SWP_FRAMECHANGED = 0x0020
 _SWP_SHOWWINDOW = 0x0040
 _SW_SHOW = 5
 _SW_RESTORE = 9
-_MONITOR_DEFAULTTONEAREST = 2
 
-
-class _MONINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wt.DWORD),
-        ("rcMonitor", wt.RECT),
-        ("rcWork", wt.RECT),
-        ("dwFlags", wt.DWORD),
-    ]
-
-
-_u32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
-_u32.MonitorFromPoint.argtypes = [wt.POINT, wt.DWORD]
-_u32.MonitorFromPoint.restype = wt.HMONITOR
-_u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONINFO)]
-_u32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
-_u32.GetWindowLongW.restype = ctypes.c_long
-_u32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_long]
-_u32.SetWindowLongW.restype = ctypes.c_long
 _u32.SetWindowPos.argtypes = [
     wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT
 ]
@@ -108,129 +80,9 @@ _u32.IsIconic.argtypes = [wt.HWND]
 _u32.IsIconic.restype = wt.BOOL
 _u32.GetForegroundWindow.restype = wt.HWND
 _u32.SetForegroundWindow.argtypes = [wt.HWND]
-_u32.SetActiveWindow.argtypes = [wt.HWND]
-_u32.SetFocus.argtypes = [wt.HWND]
-_u32.BringWindowToTop.argtypes = [wt.HWND]
-_u32.SwitchToThisWindow.argtypes = [wt.HWND, wt.BOOL]
-_u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
-_u32.GetWindowThreadProcessId.restype = wt.DWORD
-_u32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
-_k32.GetCurrentThreadId.restype = wt.DWORD
-_imm32.ImmAssociateContextEx.argtypes = [wt.HWND, wt.HANDLE, wt.DWORD]
-_imm32.ImmAssociateContextEx.restype = wt.BOOL
-
-
-def _set_window_ime_enabled(hwnd: int, enabled: bool) -> None:
-    """Enable or disable IME on *hwnd* via ImmAssociateContextEx.
-
-    Detaching IME (flags=0) forces direct English WM_CHAR delivery for Launcher
-    without corrupting TSF state or affecting other windows' IME state.
-    Re-attaching (IACE_DEFAULT) restores normal Chinese/Japanese IME for full UI.
-    """
-    if not hwnd:
-        return
-    try:
-        _imm32.ImmAssociateContextEx(hwnd, 0, _IACE_DEFAULT if enabled else 0)
-    except Exception:
-        pass
-
-
-def _active_monitor_work_rect() -> tuple[int, int, int, int]:
-    pt = wt.POINT()
-    _u32.GetCursorPos(byref(pt))
-    hmon = _u32.MonitorFromPoint(pt, _MONITOR_DEFAULTTONEAREST)
-    if hmon:
-        mi = _MONINFO()
-        mi.cbSize = sizeof(_MONINFO)
-        if _u32.GetMonitorInfoW(hmon, byref(mi)):
-            r = mi.rcWork
-            return r.left, r.top, r.right - r.left, r.bottom - r.top
-    return 0, 0, 1920, 1080
-
-
-def _apply_toolwindow_style(hwnd: int, *, topmost: bool) -> None:
-    """Keep KeyDeck's window as a WS_EX_TOOLWINDOW so Astur / tiling WMs ignore it."""
-    if not hwnd:
-        return
-    ex = int(_u32.GetWindowLongW(hwnd, _GWL_EXSTYLE))
-    new_ex = (ex | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW
-    if topmost:
-        new_ex |= _WS_EX_TOPMOST
-    else:
-        new_ex &= ~_WS_EX_TOPMOST
-    if new_ex != ex:
-        _u32.SetWindowLongW(hwnd, _GWL_EXSTYLE, new_ex)
-    _u32.SetWindowPos(
-        hwnd,
-        _HWND_TOPMOST if topmost else _HWND_NOTOPMOST,
-        0,
-        0,
-        0,
-        0,
-        _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_FRAMECHANGED,
-    )
-
-
-def _force_focus_window(hwnd: int) -> None:
-    """Reliably bring the window to foreground and assign keyboard focus."""
-    if not hwnd:
-        return
-    fg = int(_u32.GetForegroundWindow() or 0)
-    cur_tid = int(_k32.GetCurrentThreadId())
-    fg_tid = int(_u32.GetWindowThreadProcessId(fg, None)) if fg else 0
-    attached = False
-    if fg_tid and fg_tid != cur_tid:
-        attached = bool(_u32.AttachThreadInput(fg_tid, cur_tid, True))
-    try:
-        _u32.BringWindowToTop(hwnd)
-        _u32.SetForegroundWindow(hwnd)
-        _u32.SetActiveWindow(hwnd)
-        _u32.SetFocus(hwnd)
-    finally:
-        if attached:
-            _u32.AttachThreadInput(fg_tid, cur_tid, False)
-    if int(_u32.GetForegroundWindow() or 0) != hwnd:
-        try:
-            _u32.SwitchToThisWindow(hwnd, True)
-            _u32.SetForegroundWindow(hwnd)
-            _u32.SetFocus(hwnd)
-        except Exception:
-            pass
 
 APP_ID = "KeyDeck.DesktopApp"
 APP_TITLE = "KeyDeck · 键盘助手"
-
-
-class _PinyinCommandPalette(CommandPalette):
-    """CommandPalette subclass supporting Chinese full-pinyin, initials, and fuzzy-pinyin filtering."""
-
-    def filter_commands(self, query: str) -> list[CommandItem]:
-        q = query.strip().lower()
-        if not q:
-            return list(self.commands)
-        tokens = q.split()
-        scored: list[tuple[int, int, CommandItem]] = []
-        for idx, cmd in enumerate(self.commands):
-            cat = cmd.category() if callable(cmd.category) else str(cmd.category)
-            title = cmd.title() if callable(cmd.title) else str(cmd.title)
-            hay = f"{cat} {title} {cmd.keywords} {cmd.shortcut}"
-            hay_low = hay.lower()
-            total = 0
-            matched = True
-            for tok in tokens:
-                if tok in hay_low:
-                    total += 100
-                else:
-                    sc = fuzzy_pinyin_score(tok, hay)
-                    if sc >= MIN_SCORE:
-                        total += sc
-                    else:
-                        matched = False
-                        break
-            if matched:
-                scored.append((total, -idx, cmd))
-        scored.sort(key=lambda x: (-x[0], -x[1]))
-        return [x[2] for x in scored]
 
 
 class KeyboardStudioApp(DesktopApp):
@@ -256,9 +108,9 @@ class KeyboardStudioApp(DesktopApp):
         self._startup_frame = 0
         self._overlay_mode: str = "full"  # "full" | "launcher" | "clipboard"
         self._saved_full_rect: tuple[int, int, int, int] = (120, 90, 1360, 790)
+        self._full_min_size: tuple[int, int] = (940, 620)
         self._launcher_opened_ts: float = 0.0
         self._launcher_prev_hwnd: int = 0
-        self.restart_requested: bool = False
 
         icon_png = Path(__file__).resolve().parents[2] / "assets" / "keyboard.png"
         super().__init__(
@@ -454,7 +306,7 @@ class KeyboardStudioApp(DesktopApp):
             ],
         )
 
-        self.palette = _PinyinCommandPalette(
+        self.palette = CommandPalette(
             "##studio_palette",
             [
                 CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
@@ -730,12 +582,12 @@ class KeyboardStudioApp(DesktopApp):
     def on_post_init(self) -> None:
         self._launcher_focus_retry_until: float = 0.0
         if self._hwnd and not self._hidden:
-            _apply_toolwindow_style(self._hwnd, topmost=False)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=False)
             if self._start_in_tray:
                 self._tray_deferred_done = True
                 self.hide_to_tray()
             else:
-                ml, mt, mw, mh = _active_monitor_work_rect()
+                ml, mt, mw, mh = get_active_monitor_work_rect()
                 w, h = self.default_size
                 x = ml + max(0, (mw - w) // 2)
                 y = mt + max(0, (mh - h) // 2)
@@ -750,7 +602,7 @@ class KeyboardStudioApp(DesktopApp):
                     _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
                 )
                 _u32.ShowWindow(self._hwnd, _SW_SHOW)
-                _force_focus_window(self._hwnd)
+                force_focus_window(self._hwnd)
 
     @property
     def _launcher_mode(self) -> bool:
@@ -770,7 +622,7 @@ class KeyboardStudioApp(DesktopApp):
         if self._overlay_mode == "full" and self._hwnd and not self._hidden and not self.is_in_tray:
             if not is_window_maximized(self._hwnd):
                 r = get_window_rect(self._hwnd)
-                if r is not None and r[2] >= self.min_size[0]:
+                if r is not None and r[2] >= self._full_min_size[0]:
                     self._saved_full_rect = r
 
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
@@ -790,21 +642,15 @@ class KeyboardStudioApp(DesktopApp):
         self._overlay_mode = "launcher"
         self._launcher_opened_ts = time.perf_counter()
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
-        try:
-            io = imgui.get_io()
-            io.clear_input_keys()
-            io.clear_events_queue()
-        except Exception:
-            pass
+        self.clear_input_state()
 
         if self._hwnd and not self._hidden:
-            if getattr(self, "_native_frameless", None) is not None:
-                self._native_frameless.min_size = (560, 360)
+            self.set_min_size(560, 360)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            _set_window_ime_enabled(self._hwnd, False)
-            _apply_toolwindow_style(self._hwnd, topmost=True)
-            ml, mt, mw, mh = _active_monitor_work_rect()
+            set_window_ime_enabled(self._hwnd, False)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            ml, mt, mw, mh = get_active_monitor_work_rect()
             lw, lh = 760, 500
             lx = ml + (mw - lw) // 2
             ly = mt + max(36, int(mh * 0.16))
@@ -819,7 +665,7 @@ class KeyboardStudioApp(DesktopApp):
                 _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
             )
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            _force_focus_window(self._hwnd)
+            force_focus_window(self._hwnd)
 
     def open_clipboard_mode(self, target_win: WindowInfo | None) -> None:
         # Toggle off if Clipboard sidebar is already visible
@@ -838,21 +684,15 @@ class KeyboardStudioApp(DesktopApp):
         self._overlay_mode = "clipboard"
         self._launcher_opened_ts = time.perf_counter()
         self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
-        try:
-            io = imgui.get_io()
-            io.clear_input_keys()
-            io.clear_events_queue()
-        except Exception:
-            pass
+        self.clear_input_state()
 
         if self._hwnd and not self._hidden:
-            if getattr(self, "_native_frameless", None) is not None:
-                self._native_frameless.min_size = (300, 320)
+            self.set_min_size(300, 320)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            _set_window_ime_enabled(self._hwnd, False)
-            _apply_toolwindow_style(self._hwnd, topmost=True)
-            ml, mt, mw, mh = _active_monitor_work_rect()
+            set_window_ime_enabled(self._hwnd, False)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            ml, mt, mw, mh = get_active_monitor_work_rect()
             cfg = self.clipboard.config
             cw = max(320, min(cfg.width, mw - 24))
             ch = max(360, min(mh, int(mh * cfg.height_percent / 100.0)))
@@ -869,23 +709,22 @@ class KeyboardStudioApp(DesktopApp):
                 _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
             )
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            _force_focus_window(self._hwnd)
+            force_focus_window(self._hwnd)
 
     def exit_launcher_to_full(self, *, select_tab: str | None = None) -> None:
         self._overlay_mode = "full"
         if select_tab:
             self.tabs.select(select_tab)
         if self._hwnd and not self._hidden:
-            if getattr(self, "_native_frameless", None) is not None:
-                self._native_frameless.min_size = (int(self.min_size[0]), int(self.min_size[1]))
+            self.set_min_size(*self._full_min_size)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            _set_window_ime_enabled(self._hwnd, True)
-            _apply_toolwindow_style(self._hwnd, topmost=False)
-            ml, mt, mw, mh = _active_monitor_work_rect()
+            set_window_ime_enabled(self._hwnd, True)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=False)
+            ml, mt, mw, mh = get_active_monitor_work_rect()
             _, _, sw, sh = self._saved_full_rect
-            w = max(self.min_size[0], min(sw, mw))
-            h = max(self.min_size[1], min(sh, mh))
+            w = max(self._full_min_size[0], min(sw, mw))
+            h = max(self._full_min_size[1], min(sh, mh))
             x = ml + max(0, (mw - w) // 2)
             y = mt + max(0, (mh - h) // 2)
             self._saved_full_rect = (x, y, w, h)
@@ -900,7 +739,7 @@ class KeyboardStudioApp(DesktopApp):
                 _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
             )
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            _force_focus_window(self._hwnd)
+            force_focus_window(self._hwnd)
 
     def restore_from_tray(self) -> None:
         self.exit_launcher_to_full()
@@ -917,7 +756,7 @@ class KeyboardStudioApp(DesktopApp):
         if target_hwnd:
             self._launcher_prev_hwnd = target_hwnd
             try:
-                _force_focus_window(target_hwnd)
+                force_focus_window(target_hwnd)
             except Exception:
                 try:
                     _u32.SetForegroundWindow(wt.HWND(target_hwnd))
@@ -926,12 +765,7 @@ class KeyboardStudioApp(DesktopApp):
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
         self._overlay_mode = "full"
-        try:
-            io = imgui.get_io()
-            io.clear_input_keys()
-            io.clear_events_queue()
-        except Exception:
-            pass
+        self.clear_input_state()
         self.hide_to_tray()
         if restore_prev_focus and self._launcher_prev_hwnd:
             try:
@@ -1012,10 +846,6 @@ class KeyboardStudioApp(DesktopApp):
             ("-", None),
         ]
 
-    def request_restart(self) -> None:
-        self.restart_requested = True
-        self.request_exit()
-
     def on_pre_new_frame(self) -> None:
         self._startup_frame += 1
         if self._want_listener and not self.engine.running and self._startup_frame >= 2:
@@ -1057,7 +887,7 @@ class KeyboardStudioApp(DesktopApp):
         ):
             fg_hwnd = int(_u32.GetForegroundWindow() or 0)
             if fg_hwnd != self._hwnd:
-                _force_focus_window(self._hwnd)
+                force_focus_window(self._hwnd)
 
         # Auto-hide Launcher / Clipboard overlay when user clicks another window
         allow_blur = (

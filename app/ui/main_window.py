@@ -848,6 +848,21 @@ class KeyboardStudioApp(DesktopApp):
             ("-", None),
         ]
 
+    def request_exit(self, *, force: bool = False) -> None:
+        """Confirm before exiting when the main window is visible (prevents accidental X clicks)."""
+        if force or getattr(self, "restart_requested", False) or self.is_in_tray or self._hidden:
+            super().request_exit()
+            return
+        self.msg_dialog.confirm(
+            "确认退出 KeyDeck",
+            "确定要彻底关闭 KeyDeck 吗？\n\n"
+            "关闭后全局快捷键、防抖、启动器与剪贴板监听都会停止。\n"
+            "（如果只是想收起窗口，按 Esc 可直接隐藏到系统托盘）",
+            danger=True,
+            confirm_label="确认退出",
+            on_confirm=lambda: self.request_exit(force=True),
+        )
+
     def on_pre_new_frame(self) -> None:
         self._startup_frame += 1
         if self._want_listener and not self.engine.running and self._startup_frame >= 2:

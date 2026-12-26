@@ -943,7 +943,14 @@ class LauncherSettingsTab:
         if imgui.button("浏览...", ImVec2(bw, 0.0)):
             dlgs = current_dialogs()
             if dlgs is not None:
-                dlgs.open_file("选择程序或文件", callback=self._on_fav_file_picked)
+                cur_p = self._f_cmd.split(";")[0].strip().strip('"')
+                init_p = cur_p if cur_p and Path(cur_p).exists() else ""
+                if init_p and Path(init_p).is_file():
+                    init_p = str(Path(init_p).parent)
+                if hasattr(dlgs, "open_path"):
+                    dlgs.open_path("选择程序、文件或文件夹", initial_path=init_p, callback=self._on_fav_file_picked)
+                else:
+                    dlgs.open_file("选择程序或文件", initial_path=init_p, callback=self._on_fav_file_picked)
 
         imgui.spacing()
         imgui.text("说明（副标题）:")
@@ -975,7 +982,7 @@ class LauncherSettingsTab:
             return
         p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
         if p:
-            self._f_cmd = f'"{p}"' if " " in p else p
+            self._f_cmd = p
 
     def _confirm_fav_modal(self) -> None:
         if not self._f_name.strip() or not self._f_cmd.strip():

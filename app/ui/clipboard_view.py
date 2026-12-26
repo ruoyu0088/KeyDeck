@@ -469,11 +469,13 @@ class ClipboardOverlayView:
         clipboard: ClipboardEngine,
         on_open_full_ui: Callable[[], None],
         on_dismiss: Callable[[bool], None],  # arg: restore_prev_focus
+        on_focus_target: Callable[[], None] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.clipboard = clipboard
         self.on_open_full_ui = on_open_full_ui
         self.on_dismiss = on_dismiss
+        self.on_focus_target = on_focus_target
         self.toast = toast
 
         self.query: str = ""
@@ -949,10 +951,12 @@ class ClipboardOverlayView:
                 self.multi_selected.clear()
                 if not self.pinned_open:
                     self.on_dismiss(True)
+                elif self.on_focus_target is not None:
+                    self.on_focus_target()
                 self.clipboard.paste_items(
                     chosen,
                     plain_only=plain_only,
-                    send_ctrl_v=not self.pinned_open,
+                    send_ctrl_v=True,
                     on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
                 )
                 return
@@ -968,9 +972,11 @@ class ClipboardOverlayView:
     def _paste_single(self, item: ClipSearchResult, *, plain_only: bool) -> None:
         if not self.pinned_open:
             self.on_dismiss(True)
+        elif self.on_focus_target is not None:
+            self.on_focus_target()
         self.clipboard.paste_items(
             [item],
             plain_only=plain_only,
-            send_ctrl_v=not self.pinned_open,
+            send_ctrl_v=True,
             on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
         )

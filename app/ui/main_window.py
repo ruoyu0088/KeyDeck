@@ -308,6 +308,7 @@ class KeyboardStudioApp(DesktopApp):
             clipboard=self.clipboard,
             on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="clipboard"),
             on_dismiss=self.dismiss_launcher,
+            on_focus_target=self.focus_clipboard_target,
             toast=self._toast_proxy,
         )
 
@@ -903,6 +904,25 @@ class KeyboardStudioApp(DesktopApp):
 
     def restore_from_tray(self) -> None:
         self.exit_launcher_to_full()
+
+    def focus_clipboard_target(self) -> None:
+        """Focus the most recent external window while keeping a pinned Clipboard sidebar visible."""
+        target_hwnd = 0
+        for w in self.engine.recent_windows:
+            if w.hwnd and w.pid != self.engine.own_pid and _u32.IsWindow(wt.HWND(w.hwnd)):
+                target_hwnd = w.hwnd
+                break
+        if not target_hwnd and self._launcher_prev_hwnd and _u32.IsWindow(wt.HWND(self._launcher_prev_hwnd)):
+            target_hwnd = self._launcher_prev_hwnd
+        if target_hwnd:
+            self._launcher_prev_hwnd = target_hwnd
+            try:
+                _force_focus_window(target_hwnd)
+            except Exception:
+                try:
+                    _u32.SetForegroundWindow(wt.HWND(target_hwnd))
+                except Exception:
+                    pass
 
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
         self._overlay_mode = "full"

@@ -259,15 +259,24 @@ def draw_clip_card(
     body_col = resolve_style_color(style.body_color, theme.text)
     meta_col = resolve_style_color(style.meta_color, theme.text_muted)
 
-    # 1. Background & visual distinction between Group Clips vs History
-    if multi_pos >= 0:
-        bg = with_alpha(theme.amber, 0.22 if theme.is_dark else 0.14)
+    # 1. Background & orthogonal focus/multi-select indicators:
+    #    - Multi-selected: amber tint + ①②③ badge on left
+    #    - Current focus: accent border (1.5px) + left accent bar (+ accent tint when not multi-selected)
+    if multi_pos >= 0 and selected:
+        bg = with_alpha(theme.amber, 0.24 if theme.is_dark else 0.16)
         dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-        dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(theme.amber), 2.0)
+        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.90)), 6.0, 1.5)
+        dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(theme.accent), 2.0)
+        if scroll_to_me:
+            imgui.set_scroll_here_y(0.5)
+    elif multi_pos >= 0:
+        bg = with_alpha(theme.amber, 0.20 if theme.is_dark else 0.13)
+        dl.add_rect_filled(p0, p1, u32(bg), 6.0)
+        dl.add_rect(p0, p1, u32(with_alpha(theme.amber, 0.35)), 6.0, 1.0)
     elif selected:
         bg = with_alpha(theme.accent, 0.22 if theme.is_dark else 0.14)
         dl.add_rect_filled(p0, p1, u32(bg), 6.0)
-        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.55)), 6.0, 1.0)
+        dl.add_rect(p0, p1, u32(with_alpha(theme.accent, 0.70)), 6.0, 1.5)
         dl.add_rect_filled(ImVec2(p0.x, p0.y + 4.0), ImVec2(p0.x + 3.5, p1.y - 4.0), u32(theme.accent), 2.0)
         if scroll_to_me:
             imgui.set_scroll_here_y(0.5)

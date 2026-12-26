@@ -1078,11 +1078,24 @@ class KeyboardStudioApp(DesktopApp):
         self.topbar_toolbar.render()
 
     def render_body(self) -> None:
+        io = imgui.get_io()
+        no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+
+        # Ctrl+K opens CommandPalette even when CodeEditor or another input is focused
+        if (
+            no_popup
+            and io.key_ctrl
+            and not io.key_alt
+            and not io.key_shift
+            and imgui.is_key_pressed(imgui.Key.k, False)
+        ):
+            self.palette.open()
+
         # Esc hides to system tray ONLY when no modal/popup, text input, or capture is active
         if (
             imgui.is_key_pressed(imgui.Key.escape, False)
-            and not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
-            and not imgui.get_io().want_text_input
+            and no_popup
+            and not io.want_text_input
             and self.engine.capture_mode == "none"
         ):
             self.hide_to_tray()

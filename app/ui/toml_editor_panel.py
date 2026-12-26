@@ -42,22 +42,25 @@ def _local_placeholder(rel: str) -> str:
 
 def _describe_keydeck_toml(store: ConfigStore, rel: str, p: Path) -> TomlFileEntry:
     if rel in _KNOWN_META:
-        sec, tag, desc = _KNOWN_META[rel]
+        sec, _role, desc = _KNOWN_META[rel]
     elif rel.startswith("commander/"):
-        sec, tag, desc = "窗口命令", "菜单", "Commander 扩展窗口菜单规则"
+        sec, desc = "窗口命令", "Commander 扩展窗口菜单规则"
     else:
-        sec, tag, desc = "遥控器方案", "方案", "遥控器按键映射方案"
+        sec, desc = "遥控器方案", "遥控器按键映射方案"
 
     kind = store.source_kind(rel)
     if kind == "override":
-        short_tag = "合并"
-        full_desc = f"[已合并：configs + configs.local] {desc}"
+        short_tag = "+本地"
+        full_desc = f"[默认 + 本地合并] {desc}"
     elif kind == "local_only":
-        short_tag = "本地"
-        full_desc = f"[仅本地] {desc}"
+        short_tag = "仅本地"
+        full_desc = f"[仅本地 configs.local] {desc}"
+    elif kind == "direct":
+        short_tag = "仓库"
+        full_desc = f"[仓库直编 configs] {desc}"
     else:
-        short_tag = tag
-        full_desc = f"[{store.source_label(rel)}] {desc}"
+        short_tag = "默认"
+        full_desc = f"[仅仓库默认 configs] {desc}"
 
     return TomlFileEntry(path=p, rel_name=rel, section=sec, short_tag=short_tag, desc=full_desc)
 

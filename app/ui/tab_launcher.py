@@ -382,25 +382,43 @@ class LauncherSettingsTab:
                     self.on_open_font_modal()
 
             # Row 2
-            ch_bl, nv_bl = imgui.checkbox("点击外部自动隐藏", cfg.auto_hide_on_blur)
+            imgui.align_text_to_frame_padding()
+            imgui.text("宽:")
+            imgui.same_line()
+            ch_w, nw = int_stepper("##l_win_w", cfg.width, step=20, min_val=480, max_val=1400, width=124.0)
+            if ch_w:
+                cfg.width = nw
+                self.launcher.save_config()
+
+            imgui.same_line(0.0, 10.0)
+            imgui.align_text_to_frame_padding()
+            imgui.text("高:")
+            imgui.same_line()
+            ch_h, nh = int_stepper("##l_win_h", cfg.height, step=20, min_val=320, max_val=1000, width=124.0)
+            if ch_h:
+                cfg.height = nh
+                self.launcher.save_config()
+
+            imgui.same_line(0.0, 14.0)
+            ch_bl, nv_bl = imgui.checkbox("失焦隐藏", cfg.auto_hide_on_blur)
             if ch_bl:
                 cfg.auto_hide_on_blur = nv_bl
                 self.launcher.save_config()
 
-            imgui.same_line(0.0, 16.0)
+            imgui.same_line(0.0, 12.0)
             ch_mx, nv_mx = imgui.checkbox(
-                f"无前导时混搜当前窗口命令（输入 {cfg.commander_prefix}+空格 仅搜窗口命令）",
+                f"无前导混搜窗口命令({cfg.commander_prefix}+空格)",
                 cfg.mix_commander_without_prefix,
             )
             if ch_mx:
                 cfg.mix_commander_without_prefix = nv_mx
                 self.launcher.save_config()
 
-            imgui.same_line(0.0, 16.0)
+            imgui.same_line(0.0, 14.0)
             status = (
                 "扫描中..."
                 if self.launcher.scanner.scanning
-                else f"已索引 {self.launcher.scanner.count} 个程序 · {len(self.launcher.favorites)} 启动项 · {len(self.launcher.win_settings)} 系统设置"
+                else f"{self.launcher.scanner.count} 程序 · {len(self.launcher.favorites)} 启动项 · {len(self.launcher.win_settings)} 设置"
             )
             imgui.text_colored(theme.text_muted, status)
         finally:

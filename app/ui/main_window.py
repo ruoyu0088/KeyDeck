@@ -645,13 +645,15 @@ class KeyboardStudioApp(DesktopApp):
         self.clear_input_state()
 
         if self._hwnd and not self._hidden:
-            self.set_min_size(560, 360)
+            self.set_min_size(480, 320)
             if _u32.IsIconic(self._hwnd):
                 _u32.ShowWindow(self._hwnd, _SW_RESTORE)
             set_window_ime_enabled(self._hwnd, False)
             set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
             ml, mt, mw, mh = get_active_monitor_work_rect()
-            lw, lh = 760, 500
+            lcfg = self.launcher.config
+            lw = max(480, min(int(lcfg.width), mw - 32))
+            lh = max(320, min(int(lcfg.height), mh - 48))
             lx = ml + (mw - lw) // 2
             ly = mt + max(36, int(mh * 0.16))
             self._in_tray = False

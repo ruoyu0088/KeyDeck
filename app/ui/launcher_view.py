@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 
 from imgui_bundle import ImVec2, imgui
-from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, trim_label, u32, with_alpha
+from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, draw_gear_icon, trim_label, u32, with_alpha
 
 from ..core.keymap import WindowInfo
 from ..launcher.provider import LauncherEngine, LauncherResult
@@ -127,8 +127,8 @@ class LauncherOverlayView:
         sub_sz = max(10.5, base_sz - 3.0)
         pill_sz = max(10.5, base_sz - 3.5)
 
-        # ---- 1. Search Input Row (clean full-width input + subtle F1 settings button) ----
-        btn_w = max(72.0, base_sz * 4.5)
+        # ---- 1. Search Input Row (clean full-width input + gear settings icon button) ----
+        btn_w = 38.0
         in_w = max(200.0, imgui.get_content_region_avail().x - btn_w - 8.0)
 
         # One-shot focus: never call set_keyboard_focus_here() repeatedly (which resets cursor blink)
@@ -179,12 +179,21 @@ class LauncherOverlayView:
                 return
 
         imgui.same_line(0.0, 8.0)
-        with fonts.use_ui(max(11.5, base_sz - 2.0)):
-            if imgui.button("设置 F1##kd_full_ui", ImVec2(btn_w, in_h)):
-                self.on_open_full_ui()
-                return
-            if imgui.is_item_hovered():
-                imgui.set_tooltip("按 F1 切换到 KeyDeck 完整设置界面")
+        set_pos = imgui.get_cursor_screen_pos()
+        if imgui.button("##kd_full_ui", ImVec2(btn_w, in_h)):
+            self.on_open_full_ui()
+            return
+        set_hov = imgui.is_item_hovered()
+        set_col = u32(theme.text if set_hov else theme.text_muted)
+        draw_gear_icon(
+            imgui.get_window_draw_list(),
+            set_pos.x + btn_w * 0.5,
+            set_pos.y + in_h * 0.5,
+            min(btn_w, in_h) * 0.56,
+            set_col,
+        )
+        if set_hov:
+            imgui.set_tooltip("打开 KeyDeck 启动器设置与完整界面 (F1)")
 
         imgui.spacing()
 

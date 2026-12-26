@@ -10,6 +10,8 @@ favorites_prefix = "f"
 mix_commander_without_prefix = true
 auto_hide_on_blur = true
 max_results = 30
+width = 760
+height = 500
 extensions = [".exe", ".lnk", ".bat", ".cmd"]
 exclude_keywords = ["uninstall", "unins000", "setup", "installer", "update", "updater", "helper", "crash"]
 

@@ -156,10 +156,10 @@ class LauncherOverlayView:
             self._execute_item(items[self.selected_idx])
             return
 
-        # Dynamic font scale (integer px to avoid fractional FreeType glyph-height jitter)
+        # Use native base_sz for input_sz (avoid non-native base_sz+2 dynamic ImFontBaked glyph size mismatch)
         cfg_sz = int(getattr(self.launcher.config, "font_size", 0) or 0)
         base_sz = int(cfg_sz) if cfg_sz >= 12 else int(round(fonts.ui_size))
-        input_sz = float(max(14, base_sz + 2))
+        input_sz = float(max(12, base_sz))
         title_sz = float(max(12, base_sz))
         sub_sz = float(max(11, base_sz - 3))
         pill_sz = float(max(11, base_sz - 3))

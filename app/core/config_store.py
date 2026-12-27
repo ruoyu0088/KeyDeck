@@ -40,6 +40,12 @@ class ConfigStore(LayeredConfigStore):
         p = Path(configs_dir).resolve()
         return cls(p, p)
 
+    def handlers_search_dirs(self) -> list[Path]:
+        """Return search directories for custom Python handler scripts (local override first)."""
+        if self.is_direct_repo_mode:
+            return [self.repo_dir]
+        return [self.user_dir, self.repo_dir]
+
 
 __all__ = [
     "ENV_CONFIG_DIR",

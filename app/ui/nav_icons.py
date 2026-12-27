@@ -93,7 +93,7 @@ def _draw_nav_icon(dl: imgui.ImDrawList, key: str, cx: float, cy: float, col: in
 
 def make_nav_icon_fn(key: str) -> IconDrawFn:
     """Return an ``imgui_kit.IconDrawFn`` drawing KeyDeck's vector icon for *key*."""
-    return lambda dl, cx, cy, _size, col, _k=key: _draw_nav_icon(dl, _k, cx, cy, col)
+    return lambda dl, cx, cy, col, _k=key: _draw_nav_icon(dl, _k, cx, cy, col)
 
 
 def nav_tab_meta(key: str) -> tuple[str, str]:

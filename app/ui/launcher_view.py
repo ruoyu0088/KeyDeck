@@ -35,6 +35,7 @@ class LauncherOverlayView:
         self.query: str = ""
         self.category: str = "all"
         self.selected_idx: int = 0
+        self._input_ver: int = 0
         self._want_focus: bool = False
         self._focus_after_frames: int = 0
         self._scroll_to_selected: bool = False
@@ -49,6 +50,7 @@ class LauncherOverlayView:
         self.query = ""
         self.category = "all"
         self.selected_idx = 0
+        self._input_ver += 1
         self._want_focus = True
         self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
@@ -134,7 +136,9 @@ class LauncherOverlayView:
             if self.query:
                 self.query = ""
                 self.selected_idx = 0
+                self._input_ver += 1  # discard ImGui InputText revert-on-Esc buffer
                 self._want_focus = True
+                self._focus_after_frames = 0
             else:
                 self.on_dismiss(True)
                 return
@@ -188,7 +192,7 @@ class LauncherOverlayView:
             imgui.set_next_item_width(in_w)
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
             ch, nv = imgui.input_text_with_hint(
-                "##kd_launcher_q",
+                f"##kd_launcher_q_{self._input_ver}",
                 f"搜索窗口、程序、收藏、设置、算式…  (前导: {cfg.windows_prefix} / {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )

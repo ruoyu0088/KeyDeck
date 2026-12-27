@@ -869,6 +869,14 @@ class KeyboardStudioApp(DesktopApp):
             return
         log_event("UI", "RESUME_OVERLAY", mode=mode)
         self._save_full_rect_if_visible()
+        if mode == "launcher":
+            self.launcher_view._input_ver += 1
+            self.launcher_view._want_focus = True
+            self.launcher_view._focus_after_frames = 1
+        elif mode == "clipboard":
+            self.clipboard_view._input_ver += 1
+            self.clipboard_view._want_focus = True
+            self.clipboard_view._focus_after_frames = 1
         self._apply_overlay_window(mode)
 
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:

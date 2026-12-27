@@ -165,6 +165,20 @@ class KeyboardStudioApp(DesktopApp):
         if initial_theme:
             self.request_theme(initial_theme)
 
+        # Dedicated native-size large ImFont for Launcher search input (avoids ImGui 1.93
+        # dynamic-scale glyph size mismatch when pushing a non-native size onto ui_font)
+        self._launcher_input_font = None
+        self._launcher_input_font_size: float = float(round(self.fonts.ui_size) + 3.0)
+        _orig_load_fonts = self.fonts.load_fonts
+
+        def _load_fonts_with_large() -> None:
+            _orig_load_fonts()
+            large_sz = float(max(14.0, min(36.0, round(self.fonts.ui_size) + 3.0)))
+            self._launcher_input_font = self.fonts._build_font_chain(self.fonts.ui_path, large_sz)
+            self._launcher_input_font_size = large_sz
+
+        self.fonts.load_fonts = _load_fonts_with_large  # type: ignore[method-assign]
+
         self.profile: RemapperProfile = self._load_initial_profile()
         self.engine = KeyboardEngine(
             self.profile,
@@ -184,6 +198,7 @@ class KeyboardStudioApp(DesktopApp):
             launcher=self.launcher,
             on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="launcher", remember_return=True),
             on_dismiss=self.dismiss_launcher,
+            get_input_font=lambda: (self._launcher_input_font, self._launcher_input_font_size),
             toast=self._toast_proxy,
         )
         self.clipboard = ClipboardEngine(

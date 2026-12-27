@@ -29,6 +29,8 @@ _CJK_PUNCT = r"，。！？；：（）【】《》、．“”‘’"
 _CJK_SPACE_RE = re.compile(rf"(?<=[{_CJK_CLASS}])\s+(?=[{_CJK_CLASS}])")
 _CJK_PUNCT_LEFT_RE = re.compile(rf"\s+(?=[{_CJK_PUNCT}])")
 _CJK_PUNCT_RIGHT_RE = re.compile(rf"(?<=[{_CJK_PUNCT}])\s+(?=[{_CJK_CLASS}{_CJK_PUNCT}])")
+_BULLET_START_RE = re.compile(r"^(?:[•·▪▫◦●○◆◇►▸\-*—–]|\d+[.、)）]|[（(]\d+[)）])\s*")
+_TERM_PUNCT = set("。！？：；!?")
 
 _RAPIDOCR_CACHE_LOCK = threading.Lock()
 _RAPIDOCR_ENGINE_CACHE: dict[tuple[str, str, str, str, bool], object] = {}
@@ -245,6 +247,113 @@ def _get_rapidocr_engine(m: OcrModelConfig):
     return engine
 
 
+def _join_segments(prev: str, curr: str, *, gap_px: float = 0.0, line_h: float = 16.0) -> str:
+    """Join two adjacent text spans on the same line or across a soft wrap."""
+    if not prev:
+        return curr
+    if not curr:
+        return prev
+    a = prev[-1]
+    b = curr[0]
+    a_ascii = a.isascii() and (a.isalnum() or a in "_./)")
+    b_ascii = b.isascii() and (b.isalnum() or b in "_(/")
+    if a_ascii and b_ascii:
+        return f"{prev} {curr}"
+    # Preserve space when there is a clear visual gap between mixed CJK/ASCII spans
+    if gap_px > line_h * 0.45 and (a.isascii() != b.isascii()):
+        return f"{prev} {curr}"
+    return f"{prev}{curr}"
+
+
+def reconstruct_ocr_paragraphs(boxes, txts) -> str:
+    """Reconstruct natural visual lines and soft-wrapped paragraphs from OCR bounding boxes."""
+    spans: list[tuple[float, float, float, float, str]] = []
+    for quad, txt in zip(boxes, txts):
+        s = str(txt).strip()
+        if not s:
+            continue
+        q = np.asarray(quad, dtype=np.float32).reshape(-1, 2)
+        x1 = float(np.min(q[:, 0]))
+        y1 = float(np.min(q[:, 1]))
+        x2 = float(np.max(q[:, 0]))
+        y2 = float(np.max(q[:, 1]))
+        spans.append((x1, y1, x2, y2, s))
+
+    if not spans:
+        return ""
+
+    # 1. Cluster spans on the same horizontal visual line
+    spans.sort(key=lambda sp: ((sp[1] + sp[3]) * 0.5, sp[0]))
+    raw_lines: list[list[tuple[float, float, float, float, str]]] = []
+    for sp in spans:
+        x1, y1, x2, y2, _ = sp
+        yc = (y1 + y2) * 0.5
+        h = max(1.0, y2 - y1)
+        placed = False
+        for grp in raw_lines:
+            gy1 = min(g[1] for g in grp)
+            gy2 = max(g[3] for g in grp)
+            gyc = (gy1 + gy2) * 0.5
+            gh = max(1.0, gy2 - gy1)
+            overlap = min(y2, gy2) - max(y1, gy1)
+            if abs(yc - gyc) <= 0.55 * min(h, gh) or overlap >= 0.45 * min(h, gh):
+                grp.append(sp)
+                placed = True
+                break
+        if not placed:
+            raw_lines.append([sp])
+
+    # Sort visual lines top-to-bottom and merge same-line spans left-to-right
+    lines: list[tuple[float, float, float, float, str]] = []
+    for grp in raw_lines:
+        grp.sort(key=lambda g: g[0])
+        lx1 = grp[0][0]
+        lx2 = max(g[2] for g in grp)
+        ly1 = min(g[1] for g in grp)
+        ly2 = max(g[3] for g in grp)
+        lh = max(1.0, ly2 - ly1)
+        merged = grp[0][4]
+        prev_x2 = grp[0][2]
+        for g in grp[1:]:
+            gap = g[0] - prev_x2
+            merged = _join_segments(merged, g[4], gap_px=gap, line_h=lh)
+            prev_x2 = max(prev_x2, g[2])
+        lines.append((lx1, ly1, lx2, ly2, merged))
+
+    lines.sort(key=lambda ln: ln[1])
+    if len(lines) == 1:
+        return lines[0][4]
+
+    # 2. Merge soft-wrapped visual lines into logical paragraphs
+    heights = sorted(max(1.0, ln[3] - ln[1]) for ln in lines)
+    med_h = heights[len(heights) // 2]
+    max_x2 = max(ln[2] for ln in lines)
+
+    paragraphs: list[str] = [lines[0][4]]
+    prev = lines[0]
+    for curr in lines[1:]:
+        px1, py1, px2, py2, ptxt = prev
+        cx1, cy1, cx2, cy2, ctxt = curr
+        lh = max(med_h, py2 - py1, cy2 - cy1)
+        v_gap = cy1 - py2
+        right_slack = max_x2 - px2
+
+        starts_bullet = bool(_BULLET_START_RE.match(ctxt))
+        ends_strong = bool(ptxt) and (ptxt[-1] in _TERM_PUNCT)
+        indented = (cx1 - px1) > 1.5 * med_h
+        big_vgap = v_gap > 0.75 * lh
+        prev_short = right_slack > 3.2 * med_h
+        ends_para = ends_strong and right_slack > 1.6 * med_h
+
+        if big_vgap or starts_bullet or indented or prev_short or ends_para:
+            paragraphs.append(ctxt)
+        else:
+            paragraphs[-1] = _join_segments(paragraphs[-1], ctxt, gap_px=0.0, line_h=lh)
+        prev = curr
+
+    return "\n".join(paragraphs)
+
+
 def _ocr_rapidocr_ppocrv5(img: Image.Image, m: OcrModelConfig) -> tuple[bool, str]:
     engine = _get_rapidocr_engine(m)
     rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
@@ -258,9 +367,13 @@ def _ocr_rapidocr_ppocrv5(img: Image.Image, m: OcrModelConfig) -> tuple[bool, st
         box_thresh=float(m.box_thresh),
         unclip_ratio=float(m.unclip_ratio),
     )
+    boxes = getattr(res, "boxes", None)
     txts = getattr(res, "txts", None) or []
-    lines = [str(t).strip() for t in txts if str(t).strip()]
-    text = "\n".join(lines)
+    if boxes is not None and len(boxes) == len(txts) and len(txts) > 0:
+        text = reconstruct_ocr_paragraphs(boxes, txts)
+    else:
+        lines = [str(t).strip() for t in txts if str(t).strip()]
+        text = "\n".join(lines)
     if not text:
         return False, "未识别到文字"
     return True, text

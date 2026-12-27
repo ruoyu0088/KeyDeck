@@ -37,6 +37,7 @@ from app.screenshot.ocr import (
     clean_ocr_text,
     ocr_pil_image,
     ocr_pil_image_detailed,
+    reconstruct_ocr_paragraphs,
 )
 
 
@@ -185,6 +186,37 @@ class TestScreenshotModules(unittest.TestCase):
             clean_ocr_text("你 好 世 界 Hello World ， 测 试 。 \n第 二 行 ？ "),
             "你好世界 Hello World，测试。\n第二行？",
         )
+
+    def test_reconstruct_ocr_paragraphs(self) -> None:
+        def _box(x1: float, y1: float, x2: float, y2: float):
+            return [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]
+
+        # Simulate inline code spans splitting one visual line + soft-wrapped Chinese bullet paragraph
+        boxes = [
+            _box(10, 10, 260, 28),   # Heading (short, ends with ：)
+            _box(10, 36, 130, 54),   # Bullet 1 part 1 (same Y)
+            _box(134, 36, 320, 54),  # Bullet 1 part 2 (inline code)
+            _box(324, 36, 520, 54),  # Bullet 1 part 3 (reaches right margin, ends with （左)
+            _box(24, 60, 410, 78),   # Soft-wrap continuation of Bullet 1
+            _box(10, 86, 120, 104),  # Bullet 2 part 1
+            _box(126, 86, 480, 104), # Bullet 2 part 2
+        ]
+        txts = [
+            "已改为两段式O键OCR流程并提交：",
+            "·第一次按O(或点",
+            "OCR (O))：在",
+            "screenshot_view.py中弹出结果（左",
+            "侧显示原图，右侧显示识别文本）。",
+            "·第二次按O：",
+            "复制到剪贴板并关闭窗口。",
+        ]
+        out = reconstruct_ocr_paragraphs(boxes, txts)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[0], "已改为两段式O键OCR流程并提交：")
+        self.assertIn("screenshot_view.py", lines[1])
+        self.assertIn("（左侧显示原图，右侧显示识别文本）。", lines[1])
+        self.assertEqual(lines[2], "·第二次按O：复制到剪贴板并关闭窗口。")
 
     def test_annotation_rasterizer_and_history(self) -> None:
         base = Image.new("RGB", (300, 200), (240, 240, 240))

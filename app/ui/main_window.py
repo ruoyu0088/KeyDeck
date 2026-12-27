@@ -363,37 +363,38 @@ class KeyboardStudioApp(DesktopApp):
             ],
         )
 
+        self._base_palette_commands: list[CommandItem] = [
+            CommandItem("tab_remote", "切换到「遥控器」标签页 · Switch to Remote Tab", lambda: self.tabs.select("remote"), category="标签页 / Tabs", shortcut="F1", keywords="tab remote g20s keymap"),
+            CommandItem("tab_tester", "切换到「防抖」标签页 · Switch to Debouncer & Tester Tab", lambda: self.tabs.select("tester"), category="标签页 / Tabs", shortcut="F2", keywords="tab tester debounce chatter"),
+            CommandItem("tab_enhancer", "切换到「增强」标签页 · Switch to Enhancer & Hotkeys Tab", lambda: self.tabs.select("enhancer"), category="标签页 / Tabs", shortcut="F3", keywords="tab enhancer macro hotkey f13"),
+            CommandItem("tab_hotstrings", "切换到「短语」标签页 · Switch to Hotstrings Tab", lambda: self.tabs.select("hotstrings"), category="标签页 / Tabs", shortcut="F4", keywords="tab hotstrings snippet text expand"),
+            CommandItem("tab_ime", "切换到「输入法」标签页 · Switch to IME Indicator Tab", lambda: self.tabs.select("ime"), category="标签页 / Tabs", shortcut="F5", keywords="tab ime input method badge"),
+            CommandItem("tab_launcher", "切换到「启动器」标签页 · Switch to Launcher Settings Tab", lambda: self.tabs.select("launcher"), category="标签页 / Tabs", shortcut="F6", keywords="tab launcher search favorites"),
+            CommandItem("tab_clipboard", "切换到「剪贴板」标签页 · Switch to Clipboard Settings Tab", lambda: self.tabs.select("clipboard"), category="标签页 / Tabs", shortcut="F7", keywords="tab clipboard ditto history"),
+            CommandItem("tab_screenshot", "切换到「截图」标签页 · Switch to Screenshot & OCR Settings Tab", lambda: self.tabs.select("screenshot"), category="标签页 / Tabs", shortcut="F8", keywords="tab screenshot ocr capture"),
+            CommandItem("tab_toml", "切换到「TOML」标签页 · Switch to TOML Config Editor Tab", lambda: self.tabs.select("toml"), category="标签页 / Tabs", shortcut="F9", keywords="tab toml config editor"),
+            CommandItem("tab_devices", "切换到「设备」标签页 · Switch to Devices & Monitor Tab", lambda: self.tabs.select("devices"), category="标签页 / Tabs", shortcut="F10", keywords="tab devices hid rawinput"),
+            CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
+            CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
+            CommandItem("open_screenshot", "屏幕截图工作区 · Screenshot Studio", self.open_screenshot_mode, category="截图 / Screenshot", keywords="capture snip ocr"),
+            CommandItem("open_debug_log", "打开运行调试日志 · Open keydeck.log", self._open_debug_log_file, category="调试 / Debug", keywords="log debug keydeck"),
+            CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
+            CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
+            CommandItem("reset_local", "重置为主键盘模式 · Reset to Local Keyboard", self._reset_local, category="遥控器 / Remote", keywords="local main"),
+            CommandItem("toggle_remap", "切换遥控器映射开关 · Toggle Remote Remapper", self._toggle_remapper, category="遥控器 / Remote", keywords="remap"),
+            CommandItem("toggle_deb", "切换主键盘双击拦截 · Toggle Key Debouncer", self._toggle_debouncer, category="主键盘 / Keyboard", keywords="chatter debounce"),
+            CommandItem("toggle_j", "切换 j 键双角色宏层 · Toggle j-Key Macro Layer", self._toggle_j_macro, category="主键盘 / Keyboard", keywords="macro layer"),
+            CommandItem("toggle_ime", "显示 / 隐藏输入法指示器 · Toggle IME Indicator", self._toggle_ime_manual_hidden, category="输入法 / IME", keywords="badge"),
+            CommandItem("reset_tester", "重置主键盘按键统计 · Reset Key Stats", self.engine.debouncer.reset, category="主键盘 / Keyboard", keywords="clear tester"),
+            CommandItem("edit_all_toml", "打开全部 TOML 编辑器 · Open All TOML Editor", self._open_all_toml_editor, category="配置 / Config", keywords="settings"),
+            CommandItem("view_toml", "查看当前方案 TOML 源码 · View Profile TOML", self.tab_devices.open_toml_viewer, category="配置 / Config", keywords="source"),
+            CommandItem("toggle_log", "展开 / 折叠运行日志 · Toggle Console Log", self.split.toggle_collapsed, category="视图 / View", keywords="console"),
+            CommandItem("quit_app", "退出程序 · Quit KeyDeck", self.request_exit, category="窗口 / Window", keywords="exit close"),
+        ]
         self.palette = CommandPalette(
             "##studio_palette",
-            [
-                CommandItem("tab_remote", "切换到「遥控器」标签页 · Switch to Remote Tab", lambda: self.tabs.select("remote"), category="标签页 / Tabs", shortcut="F1", keywords="tab remote g20s keymap"),
-                CommandItem("tab_tester", "切换到「防抖」标签页 · Switch to Debouncer & Tester Tab", lambda: self.tabs.select("tester"), category="标签页 / Tabs", shortcut="F2", keywords="tab tester debounce chatter"),
-                CommandItem("tab_enhancer", "切换到「增强」标签页 · Switch to Enhancer & Hotkeys Tab", lambda: self.tabs.select("enhancer"), category="标签页 / Tabs", shortcut="F3", keywords="tab enhancer macro hotkey f13"),
-                CommandItem("tab_hotstrings", "切换到「短语」标签页 · Switch to Hotstrings Tab", lambda: self.tabs.select("hotstrings"), category="标签页 / Tabs", shortcut="F4", keywords="tab hotstrings snippet text expand"),
-                CommandItem("tab_ime", "切换到「输入法」标签页 · Switch to IME Indicator Tab", lambda: self.tabs.select("ime"), category="标签页 / Tabs", shortcut="F5", keywords="tab ime input method badge"),
-                CommandItem("tab_launcher", "切换到「启动器」标签页 · Switch to Launcher Settings Tab", lambda: self.tabs.select("launcher"), category="标签页 / Tabs", shortcut="F6", keywords="tab launcher search favorites"),
-                CommandItem("tab_clipboard", "切换到「剪贴板」标签页 · Switch to Clipboard Settings Tab", lambda: self.tabs.select("clipboard"), category="标签页 / Tabs", shortcut="F7", keywords="tab clipboard ditto history"),
-                CommandItem("tab_screenshot", "切换到「截图」标签页 · Switch to Screenshot & OCR Settings Tab", lambda: self.tabs.select("screenshot"), category="标签页 / Tabs", shortcut="F8", keywords="tab screenshot ocr capture"),
-                CommandItem("tab_toml", "切换到「TOML」标签页 · Switch to TOML Config Editor Tab", lambda: self.tabs.select("toml"), category="标签页 / Tabs", shortcut="F9", keywords="tab toml config editor"),
-                CommandItem("tab_devices", "切换到「设备」标签页 · Switch to Devices & Monitor Tab", lambda: self.tabs.select("devices"), category="标签页 / Tabs", shortcut="F10", keywords="tab devices hid rawinput"),
-                CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
-                CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
-                CommandItem("open_screenshot", "屏幕截图工作区 · Screenshot Studio", self.open_screenshot_mode, category="截图 / Screenshot", keywords="capture snip ocr"),
-                CommandItem("open_debug_log", "打开运行调试日志 · Open keydeck.log", self._open_debug_log_file, category="调试 / Debug", keywords="log debug keydeck"),
-                CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
-                CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
-                CommandItem("reset_local", "重置为主键盘模式 · Reset to Local Keyboard", self._reset_local, category="遥控器 / Remote", keywords="local main"),
-                CommandItem("toggle_remap", "切换遥控器映射开关 · Toggle Remote Remapper", self._toggle_remapper, category="遥控器 / Remote", keywords="remap"),
-                CommandItem("toggle_deb", "切换主键盘双击拦截 · Toggle Key Debouncer", self._toggle_debouncer, category="主键盘 / Keyboard", keywords="chatter debounce"),
-                CommandItem("toggle_j", "切换 j 键双角色宏层 · Toggle j-Key Macro Layer", self._toggle_j_macro, category="主键盘 / Keyboard", keywords="macro layer"),
-                CommandItem("toggle_ime", "显示 / 隐藏输入法指示器 · Toggle IME Indicator", self._toggle_ime_manual_hidden, category="输入法 / IME", keywords="badge"),
-                CommandItem("reset_tester", "重置主键盘按键统计 · Reset Key Stats", self.engine.debouncer.reset, category="主键盘 / Keyboard", keywords="clear tester"),
-                CommandItem("edit_all_toml", "打开全部 TOML 编辑器 · Open All TOML Editor", self._open_all_toml_editor, category="配置 / Config", keywords="settings"),
-                CommandItem("view_toml", "查看当前方案 TOML 源码 · View Profile TOML", self.tab_devices.open_toml_viewer, category="配置 / Config", keywords="source"),
-                CommandItem("toggle_log", "展开 / 折叠运行日志 · Toggle Console Log", self.split.toggle_collapsed, category="视图 / View", keywords="console"),
-                CommandItem("quit_app", "退出程序 · Quit KeyDeck", self.request_exit, category="窗口 / Window", keywords="exit close"),
-            ],
-            width=600.0,
+            self._build_palette_commands(),
+            width=640.0,
         )
 
     # ---------------- Profile & settings management ----------------
@@ -601,6 +602,25 @@ class KeyboardStudioApp(DesktopApp):
             self._save_and_apply_profile(f"已将 {token} 设为遥控器")
         else:
             self.toast(f"{token} 已在遥控器匹配列表中", "info")
+
+    def _build_palette_commands(self) -> list[CommandItem]:
+        """Combine static bilingual commands with dynamic per-file TOML edit commands."""
+        items = list(self._base_palette_commands)
+        self.toml_panel.refresh_file_list()
+        for entry in self.toml_panel._files:
+            tag_part = f"（{entry.short_tag}）" if entry.short_tag else ""
+            title = f"编辑 {entry.rel_name}{tag_part} · Edit {entry.rel_name}"
+            kw = f"toml config edit {entry.rel_name} {entry.section} {entry.short_tag} {entry.desc}"
+            items.append(
+                CommandItem(
+                    id=f"edit_toml:{entry.rel_name}",
+                    title=title,
+                    action=lambda p=entry.path: self._open_all_toml_editor(p),
+                    category="TOML / Config",
+                    keywords=kw,
+                )
+            )
+        return items
 
     def _open_all_toml_editor(self, path: Path | None = None) -> None:
         self.toml_panel.refresh_file_list()
@@ -1231,6 +1251,7 @@ class KeyboardStudioApp(DesktopApp):
             and not io.key_shift
             and imgui.is_key_pressed(imgui.Key.k, False)
         ):
+            self.palette.set_commands(self._build_palette_commands())
             self.palette.open()
 
         # F1..F10 switch main settings tabs quickly

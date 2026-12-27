@@ -1167,22 +1167,49 @@ class ScreenshotStudioView:
                     elif picked_smart is not None:
                         self._add_custom_region(picked_smart, kind="smart", multi=use_multi)
 
-            # Draw dim mask & selected regions
+            # Draw dim mask & selected regions (live spotlight effect matching exported image)
             sel_rects = self._selected_rects()
             if sel_rects:
-                if len(sel_rects) == 1 or cfg.multi_select_mode == "bbox":
-                    ux1 = min(r[0] for r in sel_rects)
-                    uy1 = min(r[1] for r in sel_rects)
-                    ux2 = max(r[2] for r in sel_rects)
-                    uy2 = max(r[3] for r in sel_rects)
-                    sp0, sp1 = _to_screen((ux1, uy1, ux2, uy2))
+                if len(sel_rects) == 1:
+                    sp0, sp1 = _to_screen(sel_rects[0])
                     mask = u32(ImVec4(0.0, 0.0, 0.0, 0.48))
                     dl.add_rect_filled(img_p0, ImVec2(img_p1.x, sp0.y), mask)
                     dl.add_rect_filled(ImVec2(img_p0.x, sp1.y), img_p1, mask)
                     dl.add_rect_filled(ImVec2(img_p0.x, sp0.y), ImVec2(sp0.x, sp1.y), mask)
                     dl.add_rect_filled(ImVec2(sp1.x, sp0.y), ImVec2(img_p1.x, sp1.y), mask)
+                elif cfg.multi_select_mode == "bbox":
+                    ux1 = min(r[0] for r in sel_rects)
+                    uy1 = min(r[1] for r in sel_rects)
+                    ux2 = max(r[2] for r in sel_rects)
+                    uy2 = max(r[3] for r in sel_rects)
+                    bp0, bp1 = _to_screen((ux1, uy1, ux2, uy2))
+                    # Dim outside the bounding box
+                    out_mask = u32(ImVec4(0.0, 0.0, 0.0, 0.52))
+                    dl.add_rect_filled(img_p0, ImVec2(img_p1.x, bp0.y), out_mask)
+                    dl.add_rect_filled(ImVec2(img_p0.x, bp1.y), img_p1, out_mask)
+                    dl.add_rect_filled(ImVec2(img_p0.x, bp0.y), ImVec2(bp0.x, bp1.y), out_mask)
+                    dl.add_rect_filled(ImVec2(bp1.x, bp0.y), ImVec2(img_p1.x, bp1.y), out_mask)
+                    # Dim unselected gaps INSIDE the bounding box using exact bbox_mask_opacity
+                    in_alpha = max(0.0, min(1.0, float(cfg.bbox_mask_opacity) / 100.0))
+                    if in_alpha > 0.0:
+                        dl.add_rect_filled(bp0, bp1, u32(ImVec4(14 / 255.0, 16 / 255.0, 22 / 255.0, in_alpha)))
+                    # Punch out every selected rect at 100% original brightness
+                    if tex_id > 0:
+                        for r in sel_rects:
+                            rp0, rp1 = _to_screen(r)
+                            uv0 = ImVec2(r[0] / max(1.0, img_w), r[1] / max(1.0, img_h))
+                            uv1 = ImVec2(r[2] / max(1.0, img_w), r[3] / max(1.0, img_h))
+                            dl.add_image(imgui.ImTextureRef(tex_id), rp0, rp1, uv0, uv1)
+                    # Subtle outer bounding-box frame so the final export bounds are clear
+                    dl.add_rect(bp0, bp1, u32(with_alpha(theme.teal, 0.75)), 0.0, 1.4)
                 else:
-                    dl.add_rect_filled(img_p0, img_p1, u32(ImVec4(0.0, 0.0, 0.0, 0.35)))
+                    dl.add_rect_filled(img_p0, img_p1, u32(ImVec4(0.0, 0.0, 0.0, 0.42)))
+                    if tex_id > 0:
+                        for r in sel_rects:
+                            rp0, rp1 = _to_screen(r)
+                            uv0 = ImVec2(r[0] / max(1.0, img_w), r[1] / max(1.0, img_h))
+                            uv1 = ImVec2(r[2] / max(1.0, img_w), r[3] / max(1.0, img_h))
+                            dl.add_image(imgui.ImTextureRef(tex_id), rp0, rp1, uv0, uv1)
 
                 for idx_r, r in enumerate(sel_rects, start=1):
                     sp0, sp1 = _to_screen(r)

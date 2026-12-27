@@ -366,6 +366,16 @@ class KeyboardStudioApp(DesktopApp):
         self.palette = CommandPalette(
             "##studio_palette",
             [
+                CommandItem("tab_remote", "切换到「遥控器」标签页 · Switch to Remote Tab", lambda: self.tabs.select("remote"), category="标签页 / Tabs", shortcut="F1", keywords="tab remote g20s keymap"),
+                CommandItem("tab_tester", "切换到「防抖」标签页 · Switch to Debouncer & Tester Tab", lambda: self.tabs.select("tester"), category="标签页 / Tabs", shortcut="F2", keywords="tab tester debounce chatter"),
+                CommandItem("tab_enhancer", "切换到「增强」标签页 · Switch to Enhancer & Hotkeys Tab", lambda: self.tabs.select("enhancer"), category="标签页 / Tabs", shortcut="F3", keywords="tab enhancer macro hotkey f13"),
+                CommandItem("tab_hotstrings", "切换到「短语」标签页 · Switch to Hotstrings Tab", lambda: self.tabs.select("hotstrings"), category="标签页 / Tabs", shortcut="F4", keywords="tab hotstrings snippet text expand"),
+                CommandItem("tab_ime", "切换到「输入法」标签页 · Switch to IME Indicator Tab", lambda: self.tabs.select("ime"), category="标签页 / Tabs", shortcut="F5", keywords="tab ime input method badge"),
+                CommandItem("tab_launcher", "切换到「启动器」标签页 · Switch to Launcher Settings Tab", lambda: self.tabs.select("launcher"), category="标签页 / Tabs", shortcut="F6", keywords="tab launcher search favorites"),
+                CommandItem("tab_clipboard", "切换到「剪贴板」标签页 · Switch to Clipboard Settings Tab", lambda: self.tabs.select("clipboard"), category="标签页 / Tabs", shortcut="F7", keywords="tab clipboard ditto history"),
+                CommandItem("tab_screenshot", "切换到「截图」标签页 · Switch to Screenshot & OCR Settings Tab", lambda: self.tabs.select("screenshot"), category="标签页 / Tabs", shortcut="F8", keywords="tab screenshot ocr capture"),
+                CommandItem("tab_toml", "切换到「TOML」标签页 · Switch to TOML Config Editor Tab", lambda: self.tabs.select("toml"), category="标签页 / Tabs", shortcut="F9", keywords="tab toml config editor"),
+                CommandItem("tab_devices", "切换到「设备」标签页 · Switch to Devices & Monitor Tab", lambda: self.tabs.select("devices"), category="标签页 / Tabs", shortcut="F10", keywords="tab devices hid rawinput"),
                 CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
                 CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
                 CommandItem("open_screenshot", "屏幕截图工作区 · Screenshot Studio", self.open_screenshot_mode, category="截图 / Screenshot", keywords="capture snip ocr"),

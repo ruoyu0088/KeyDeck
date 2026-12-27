@@ -420,6 +420,26 @@ class TestScreenshotModules(unittest.TestCase):
                 imgui.button = orig_button  # type: ignore[assignment]
             self.assertEqual(ocr_called[0], 2)
 
+            # Exercise OCR result preview stage (first O -> show result, second O -> copy & close)
+            dismiss_count = [0]
+            view.on_dismiss = lambda: dismiss_count.__setitem__(0, dismiss_count[0] + 1)
+            view._ensure_ocr_texture = lambda: 1  # type: ignore[method-assign]
+            view._ocr_img = img
+            view._ocr_result_open = True
+            view._ocr_busy = True
+            _run_frame()
+            view._ocr_busy = False
+            view._ocr_model = "paddleocr_v5_mobile"
+            view._ocr_text = "测试 OCR 预览结果"
+            _run_frame()
+            # Pressing O a second time copies text & dismisses Screenshot Studio
+            io.add_key_event(imgui.Key.o, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.o, False)
+            _run_frame()
+            self.assertFalse(view._ocr_result_open)
+            self.assertEqual(dismiss_count[0], 1)
+
             # Exercise Stage 2: Pure-Vector Annotation Editor in headless ImGui
             view._ensure_edit_texture = lambda: 1  # type: ignore[method-assign]
             view._enter_edit_stage()

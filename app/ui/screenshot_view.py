@@ -112,6 +112,13 @@ class ScreenshotStudioView:
         self._down_hover_node: RegionNode | None = None
         self._down_hover_smart_rect: Rect | None = None
         self._ocr_busy: bool = False
+        self._ocr_result_open: bool = False
+        self._ocr_text: str = ""
+        self._ocr_model: str = ""
+        self._ocr_err: str = ""
+        self._ocr_img: Image.Image | None = None
+        self._ocr_tex: GLTexture | None = None
+        self._ocr_tex_dirty: bool = False
 
         # Stage & Vector Annotation Editor state ("select" | "edit")
         self._stage: str = "select"
@@ -163,6 +170,12 @@ class ScreenshotStudioView:
         self._hover_level = 0
         self._dragging_new = False
         self._ocr_busy = False
+        self._ocr_result_open = False
+        self._ocr_text = ""
+        self._ocr_model = ""
+        self._ocr_err = ""
+        self._ocr_img = None
+        self._ocr_tex_dirty = False
         if self._pick_mode == "cv" and not is_opencv_available():
             self._pick_mode = "uia"
         log_event(
@@ -174,7 +187,7 @@ class ScreenshotStudioView:
         )
 
     def destroy(self) -> None:
-        for attr in ("_tex", "_edit_tex"):
+        for attr in ("_tex", "_edit_tex", "_ocr_tex"):
             tex = getattr(self, attr, None)
             if tex is not None:
                 try:
@@ -382,28 +395,203 @@ class ScreenshotStudioView:
         self.on_dismiss()
         threading.Thread(target=_worker, daemon=True, name="shot-save").start()
 
-    def _action_ocr(self) -> None:
+    def _ensure_ocr_texture(self) -> int:
+        if self._ocr_img is None:
+            return 0
+        if self._ocr_tex is None:
+            self._ocr_tex = GLTexture(nearest=False)
+            self._ocr_tex_dirty = True
+        if self._ocr_tex_dirty:
+            self._ocr_tex.update_from_pil(self._ocr_img)
+            self._ocr_tex_dirty = False
+        return self._ocr_tex.tex_id
+
+    def _action_copy_ocr_and_close(self) -> None:
+        txt = self._ocr_text.strip()
+        if not txt:
+            return
+        copy_text(txt)
+        preview = txt.replace("\n", " ")[:40]
+        tag = f" [{self._ocr_model}]" if self._ocr_model else ""
+        log_event("SHOT", "OCR_COPY_CLOSE", model=self._ocr_model, chars=len(txt))
+        self.toast(f"OCR{tag} 已复制 ({len(txt)} 字): {preview}", "ok")
+        self._ocr_result_open = False
+        self.on_dismiss()
+
+    def _action_ocr(self, *, force_rerun: bool = False) -> None:
         if self.session is None or self._ocr_busy:
             return
+        # Second press of O while OCR result is displayed -> copy & close immediately
+        if not force_rerun and self._ocr_result_open and self._ocr_text.strip():
+            self._action_copy_ocr_and_close()
+            return
+
         cfg = self.get_config()
-        img = self._current_export_image()
+        img = self._ocr_img if (force_rerun and self._ocr_img is not None) else self._current_export_image()
+        self._ocr_img = img
+        self._ocr_tex_dirty = True
         self._ocr_busy = True
+        self._ocr_result_open = True
+        self._ocr_text = ""
+        self._ocr_model = ""
+        self._ocr_err = ""
 
         def _worker() -> None:
             ok, text_or_err, used_model = ocr_pil_image_detailed(img, cfg=cfg)
-            self._ocr_busy = False
+            self._ocr_model = used_model
             if ok:
-                copy_text(text_or_err)
-                preview = text_or_err.replace("\n", " ")[:40]
+                self._ocr_text = text_or_err
+                self._ocr_err = ""
                 log_event("SHOT", "OCR_OK", model=used_model, chars=len(text_or_err))
-                tag = f" [{used_model}]" if used_model else ""
-                self.toast(f"OCR{tag} 已复制 ({len(text_or_err)} 字): {preview}", "ok")
             else:
+                self._ocr_text = ""
+                self._ocr_err = text_or_err
                 log_event("SHOT", "OCR_FAIL", level="warn", model=used_model, detail=text_or_err)
-                self.toast(text_or_err, "warn")
+            self._ocr_busy = False
 
-        self.on_dismiss()
         threading.Thread(target=_worker, daemon=True, name="shot-ocr").start()
+
+    def _render_ocr_result_stage(self, theme: ThemePalette) -> None:
+        io = imgui.get_io()
+        no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+
+        # Second press of O copies OCR text & closes; Esc returns to selection/editor
+        if no_popup and not io.want_text_input:
+            if imgui.is_key_pressed(imgui.Key.escape, False):
+                self._ocr_result_open = False
+                return
+            elif (
+                not self._ocr_busy
+                and self._ocr_text.strip()
+                and (
+                    (imgui.is_key_pressed(imgui.Key.o, False) and not io.key_ctrl and not io.key_alt)
+                    or imgui.is_key_pressed(imgui.Key.enter, False)
+                    or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+                )
+            ):
+                self._action_copy_ocr_and_close()
+                return
+
+        # ---- Top Header ----
+        if imgui.small_button("← 返回选区##ocr_back"):
+            self._ocr_result_open = False
+            return
+        imgui.same_line(0.0, 12.0)
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.accent, "OCR 识别结果")
+        imgui.same_line(0.0, 12.0)
+        if self._ocr_busy:
+            imgui.text_colored(theme.amber, "正在识别中，请稍候...")
+        elif self._ocr_err:
+            imgui.text_colored(theme.amber, f"识别失败: {self._ocr_err}")
+        else:
+            tag = f"模型: {self._ocr_model} · " if self._ocr_model else ""
+            imgui.text_colored(theme.teal, f"{tag}共 {len(self._ocr_text)} 字 · 再按一次 O 复制并关闭")
+
+        imgui.separator()
+
+        # ---- Body: Left cropped image preview + Right editable OCR text ----
+        footer_h = imgui.get_frame_height() + 18.0
+        avail = imgui.get_content_region_avail()
+        body_h = max(180.0, avail.y - footer_h)
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(240.0, avail.x * 0.42)
+        right_w = max(260.0, avail.x - left_w - gap)
+
+        imgui.begin_child(
+            "##shot_ocr_img_pane",
+            ImVec2(left_w, body_h),
+            imgui.ChildFlags_.borders,
+            imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+        )
+        try:
+            if self._ocr_img is not None:
+                tex_id = self._ensure_ocr_texture()
+                ca = imgui.get_content_region_avail()
+                iw, ih = float(self._ocr_img.width), float(self._ocr_img.height)
+                sc = min(2.0, min(max(0.05, ca.x / max(1.0, iw)), max(0.05, ca.y / max(1.0, ih))))
+                dw, dh = iw * sc, ih * sc
+                ox = max(0.0, (ca.x - dw) * 0.5)
+                oy = max(0.0, (ca.y - dh) * 0.5)
+                imgui.set_cursor_pos(ImVec2(ox, oy))
+                p0 = imgui.get_cursor_screen_pos()
+                p1 = ImVec2(p0.x + dw, p0.y + dh)
+                dl = imgui.get_window_draw_list()
+                if tex_id > 0:
+                    dl.add_image(imgui.ImTextureRef(tex_id), p0, p1)
+                dl.add_rect(p0, p1, u32(with_alpha(theme.text, 0.25)), 0.0, 1.0)
+                imgui.dummy(ImVec2(dw, dh))
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        imgui.begin_child("##shot_ocr_txt_pane", ImVec2(right_w, body_h), imgui.ChildFlags_.borders)
+        try:
+            if self._ocr_busy:
+                imgui.spacing()
+                imgui.text_colored(theme.text_muted, "正在调用离线 OCR 模型识别文字，请稍候...")
+            elif self._ocr_err:
+                imgui.spacing()
+                imgui.text_colored(theme.amber, self._ocr_err)
+            else:
+                ta = imgui.get_content_region_avail()
+                _, self._ocr_text = imgui.input_text_multiline(
+                    "##shot_ocr_edit",
+                    self._ocr_text,
+                    ImVec2(max(100.0, ta.x), max(100.0, ta.y)),
+                )
+        finally:
+            imgui.end_child()
+
+        # ---- Bottom Action Bar ----
+        imgui.spacing()
+        summary = "可直接在右侧微调文字 · 再按一次 O 复制到剪贴板并关闭 · Esc 返回选区"
+        lbl_rerun = "重新识别"
+        lbl_copy = "复制文字并关闭 (O)"
+        lbl_cancel = "取消"
+        st = imgui.get_style()
+        pad_x2 = st.frame_padding.x * 2.0
+        sp_x = st.item_spacing.x
+        btn_area_w = (
+            imgui.calc_text_size(lbl_rerun).x + pad_x2
+            + imgui.calc_text_size(lbl_copy).x + pad_x2
+            + imgui.calc_text_size(lbl_cancel).x + pad_x2
+            + sp_x * 2.0
+        )
+        win_w = imgui.get_window_width()
+        win_pad = st.window_padding.x
+        bx = max(win_pad, win_w - win_pad - btn_area_w)
+        max_sum_w = max(80.0, bx - win_pad - 12.0)
+
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.text_muted, trim_label(summary, max_sum_w))
+
+        imgui.same_line()
+        imgui.set_cursor_pos_x(bx)
+
+        imgui.begin_disabled(self._ocr_busy)
+        do_rerun = imgui.button(f"{lbl_rerun}##ocr_rerun")
+        imgui.end_disabled()
+        if do_rerun:
+            self._action_ocr(force_rerun=True)
+            return
+
+        imgui.same_line()
+        imgui.begin_disabled(self._ocr_busy or not self._ocr_text.strip())
+        with accent_button(theme):
+            do_copy = imgui.button(f"{lbl_copy}##ocr_copy_close")
+        imgui.end_disabled()
+        if do_copy:
+            self._action_copy_ocr_and_close()
+            return
+
+        imgui.same_line()
+        with danger_button(theme):
+            if imgui.button(f"{lbl_cancel}##ocr_cancel"):
+                self._ocr_result_open = False
+                self.on_dismiss()
+                return
 
     def _draw_magnifier(
         self,
@@ -511,6 +699,10 @@ class ScreenshotStudioView:
             imgui.text_colored(theme.text_muted, "暂无截屏数据，请按截图热键重新抓屏。")
             if imgui.button("关闭"):
                 self.on_dismiss()
+            return
+
+        if self._ocr_result_open:
+            self._render_ocr_result_stage(theme)
             return
 
         if self._stage == "edit" and self._edit_base_img is not None:

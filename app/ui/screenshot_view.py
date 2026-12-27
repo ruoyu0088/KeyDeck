@@ -778,10 +778,11 @@ class ScreenshotStudioView:
                 return
         imgui.same_line()
         imgui.begin_disabled(self._ocr_busy)
-        if imgui.button(f"{lbl_ocr}##sh_ocr"):
+        do_ocr = imgui.button(f"{lbl_ocr}##sh_ocr")
+        imgui.end_disabled()
+        if do_ocr:
             self._action_ocr()
             return
-        imgui.end_disabled()
         imgui.same_line()
         with danger_button(theme):
             if imgui.button(f"{lbl_cancel}##sh_cancel"):

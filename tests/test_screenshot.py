@@ -21,7 +21,7 @@ from app.screenshot.config import (
     save_screenshot_config,
     save_screenshot_config_delta,
 )
-from app.screenshot.ocr import clean_ocr_text
+from app.screenshot.ocr import clean_ocr_text, ocr_pil_image
 
 
 class TestScreenshotModules(unittest.TestCase):
@@ -97,6 +97,25 @@ class TestScreenshotModules(unittest.TestCase):
 
     def test_clean_ocr_text(self) -> None:
         self.assertEqual(clean_ocr_text("你 好 世 界 Hello World\n第 二 行"), "你好世界 Hello World\n第二行")
+
+    def test_live_windows_ocr(self) -> None:
+        from PIL import ImageFont
+
+        font_path = Path("C:/Windows/Fonts/msyh.ttc")
+        img = Image.new("RGB", (600, 180), "white")
+        draw = ImageDraw.Draw(img)
+        if font_path.exists():
+            fnt = ImageFont.truetype(str(font_path), 40)
+            draw.text((24, 30), "Hello KeyDeck 2026", fill="black", font=fnt)
+            draw.text((24, 100), "截图离线文字识别测试", fill="black", font=fnt)
+        else:
+            draw.text((24, 60), "KeyDeck 2026", fill="black")
+
+        ok, text = ocr_pil_image(img, language="auto")
+        self.assertTrue(ok, f"OCR failed: {text}")
+        self.assertIn("KeyDeck", text)
+        if font_path.exists():
+            self.assertIn("截图", text)
 
     def test_headless_imgui_render_all_states(self) -> None:
         """Exercise every render branch of ScreenshotStudioView & ScreenshotSettingsTab in headless ImGui."""
@@ -212,6 +231,33 @@ class TestScreenshotModules(unittest.TestCase):
                 io.add_key_event(key, False)
                 _run_frame()
                 self.assertEqual(view._pick_mode, expected)
+
+            # Verify OCR busy state & clicking OCR button does not break begin_disabled/end_disabled
+            ocr_called = [0]
+            view._action_ocr = lambda: ocr_called.__setitem__(0, ocr_called[0] + 1)  # type: ignore[method-assign]
+            view._ocr_busy = True
+            _run_frame()
+            view._ocr_busy = False
+            io.add_key_event(imgui.Key.o, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.o, False)
+            _run_frame()
+            self.assertEqual(ocr_called[0], 1)
+
+            # Simulate actual click on OCR button (force imgui.button to return True for ##sh_ocr)
+            orig_button = imgui.button
+
+            def _fake_ocr_click(label: str, *args, **kwargs) -> bool:
+                if "##sh_ocr" in label:
+                    return True
+                return orig_button(label, *args, **kwargs)
+
+            imgui.button = _fake_ocr_click  # type: ignore[assignment]
+            try:
+                _run_frame()
+            finally:
+                imgui.button = orig_button  # type: ignore[assignment]
+            self.assertEqual(ocr_called[0], 2)
 
             cfg.image_format = "jpg"
             _run_frame()

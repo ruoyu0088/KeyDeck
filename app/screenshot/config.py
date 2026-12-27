@@ -47,7 +47,7 @@ def default_ocr_models() -> dict[str, OcrModelConfig]:
             backend="rapidocr_ppocrv5",
             variant="mobile",
             model_dir="",
-            use_gpu=False,
+            use_gpu=True,
             use_cls=False,
             text_score=0.5,
             box_thresh=0.5,

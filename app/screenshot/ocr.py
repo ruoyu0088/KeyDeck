@@ -35,6 +35,47 @@ _TERM_PUNCT = set("。！？：；!?")
 _RAPIDOCR_CACHE_LOCK = threading.Lock()
 _RAPIDOCR_ENGINE_CACHE: dict[tuple[str, str, str, str, bool], object] = {}
 _HAS_RAPIDOCR_DEPS: bool | None = None
+_CUDA_DLLS_PRELOADED = False
+_DLL_DIR_HANDLES: list[object] = []
+
+
+def _ensure_cuda_dlls_preloaded() -> None:
+    """Register NVIDIA CUDA/cuDNN wheel DLL directories and call ort.preload_dlls() once."""
+    global _CUDA_DLLS_PRELOADED
+    if _CUDA_DLLS_PRELOADED:
+        return
+    _CUDA_DLLS_PRELOADED = True
+    try:
+        import site
+        import onnxruntime as ort
+
+        extra_dirs: list[str] = []
+        for sp in site.getsitepackages():
+            nv_root = os.path.join(sp, "nvidia")
+            if not os.path.isdir(nv_root):
+                continue
+            for sub in os.listdir(nv_root):
+                for rel in (("bin", "x86_64"), ("bin",)):
+                    cand = os.path.join(nv_root, sub, *rel)
+                    if os.path.isdir(cand) and cand not in extra_dirs:
+                        extra_dirs.append(cand)
+
+        if extra_dirs:
+            cur_path = os.environ.get("PATH", "")
+            to_prepend = [d for d in extra_dirs if d.lower() not in cur_path.lower()]
+            if to_prepend:
+                os.environ["PATH"] = os.pathsep.join(to_prepend) + os.pathsep + cur_path
+            if hasattr(os, "add_dll_directory"):
+                for d in extra_dirs:
+                    try:
+                        _DLL_DIR_HANDLES.append(os.add_dll_directory(d))
+                    except OSError:
+                        pass
+
+        if hasattr(ort, "preload_dlls"):
+            ort.preload_dlls(cuda=True, cudnn=True, msvc=True)
+    except Exception:
+        pass
 
 _PS_OCR_SCRIPT = r"""
 param([string]$ImgPath, [string]$LangTag)
@@ -210,6 +251,9 @@ def _get_rapidocr_engine(m: OcrModelConfig):
     det_path, cls_path, rec_path = _resolve_ppocrv5_files(mdir, m.variant)
     if not det_path or not rec_path:
         raise FileNotFoundError(f"PP-OCRv5 缺少 det/rec 模型文件: {mdir}")
+
+    if m.use_gpu:
+        _ensure_cuda_dlls_preloaded()
 
     import onnxruntime as ort
     from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR

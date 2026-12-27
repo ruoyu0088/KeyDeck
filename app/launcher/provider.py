@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import threading
 import time
@@ -252,6 +254,7 @@ class LauncherEngine:
 
         self.commander = CommandConfig(self.commander_path, config_store=self.config_store)
         self.open_windows: list[OpenWindowInfo] = []
+        self._which_cache: dict[str, str] = {}
         self.scanner = ProgramScanner()
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
 
@@ -637,6 +640,42 @@ class LauncherEngine:
                     )
                 )
 
+        # 6. Direct Windows PATH / Win+R executable fallback (e.g. notepad, mspaint, calc, wt, mstsc, cleanmgr)
+        if eff_cat in ("all", "app") and q and len(q) >= 2 and re.fullmatch(r"[A-Za-z0-9_.\-]+", q):
+            q_low = q.lower()
+            resolved = self._which_cache.get(q_low)
+            if resolved is None:
+                found = shutil.which(q)
+                if not found and "." not in q:
+                    found = shutil.which(f"{q}.exe") or shutil.which(f"{q}.msc")
+                resolved = str(found) if found else ""
+                if len(self._which_cache) > 256:
+                    self._which_cache.clear()
+                self._which_cache[q_low] = resolved
+            if resolved:
+                res_name_low = Path(resolved).name.lower()
+                already = any(
+                    (r.kind == "win_setting" and r.subtitle.strip().lower() == res_name_low)
+                    or (r.kind == "app" and Path(r.payload.path).name.lower() == res_name_low)
+                    for r in results
+                )
+                if not already:
+                    item_id = f"syscmd:{resolved.lower()}"
+                    results.append(
+                        LauncherResult(
+                            id=item_id,
+                            title=f"{Path(resolved).name} · 运行系统命令",
+                            subtitle=resolved,
+                            group_id="app",
+                            group_label="系统命令",
+                            icon_key="app",
+                            color_key="teal",
+                            kind="sys_cmd",
+                            score=115 + self._mru_bonus(item_id),
+                            payload=resolved,
+                        )
+                    )
+
         for r in results:
             r.use_count = self.mru.get(r.id, 0)
             if pinned_id and r.id == pinned_id:
@@ -710,6 +749,9 @@ class LauncherEngine:
             explicit_opener = getattr(item.payload, "opener", "")
         elif item.kind == "win_setting":
             raw_cmd = item.payload.command
+            explicit_opener = "system"
+        elif item.kind == "sys_cmd":
+            raw_cmd = str(item.payload)
             explicit_opener = "system"
         else:
             raw_cmd = item.payload.path

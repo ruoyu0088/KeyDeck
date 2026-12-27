@@ -154,3 +154,68 @@ keywords = "services daemon background 服务"
 name = "注册表编辑器 · Registry Editor"
 command = "regedit.exe"
 keywords = "registry regedit 注册表"
+
+[[items]]
+name = "记事本 · Notepad"
+command = "notepad.exe"
+keywords = "notepad text editor 记事本 文本"
+
+[[items]]
+name = "计算器 · Calculator"
+command = "calc.exe"
+keywords = "calc calculator math 计算器"
+
+[[items]]
+name = "画图 · Paint (mspaint)"
+command = "mspaint.exe"
+keywords = "paint mspaint draw image 画图 绘图"
+
+[[items]]
+name = "命令提示符 · Command Prompt (cmd)"
+command = "cmd.exe"
+keywords = "cmd command prompt terminal shell 命令提示符 命令行"
+
+[[items]]
+name = "PowerShell · Windows PowerShell"
+command = "powershell.exe"
+keywords = "powershell ps terminal shell 终端"
+
+[[items]]
+name = "Windows 终端 · Windows Terminal (wt)"
+command = "wt.exe"
+keywords = "wt terminal console windows terminal 终端"
+
+[[items]]
+name = "文件资源管理器 · File Explorer"
+command = "explorer.exe"
+keywords = "explorer file folder 资源管理器 文件"
+
+[[items]]
+name = "远程桌面连接 · Remote Desktop (mstsc)"
+command = "mstsc.exe"
+keywords = "mstsc rdp remote desktop 远程桌面"
+
+[[items]]
+name = "系统截图工具 · Snipping Tool"
+command = "snippingtool.exe"
+keywords = "snipping tool screenshot 截图工具"
+
+[[items]]
+name = "系统信息 · System Information (msinfo32)"
+command = "msinfo32.exe"
+keywords = "msinfo32 system info hardware 系统信息"
+
+[[items]]
+name = "字符映射表 · Character Map (charmap)"
+command = "charmap.exe"
+keywords = "charmap symbol unicode 字符映射表"
+
+[[items]]
+name = "放大镜 · Magnifier"
+command = "magnify.exe"
+keywords = "magnify zoom 放大镜"
+
+[[items]]
+name = "屏幕键盘 · On-Screen Keyboard (osk)"
+command = "osk.exe"
+keywords = "osk keyboard 屏幕键盘 虚拟键盘"

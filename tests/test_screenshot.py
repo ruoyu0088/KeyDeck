@@ -173,6 +173,15 @@ class TestScreenshotModules(unittest.TestCase):
         sh = compose_selected_regions(img, [r1, r2], mode="stitch_h", gap_px=10)
         self.assertEqual(sh.size, (230, 50))
 
+        # 4 equal 80x60 rects -> pack should form a balanced 2x2 grid (~170x130), neither too wide nor too tall
+        r4 = [(0, 0, 80, 60), (90, 0, 170, 60), (0, 70, 80, 130), (90, 70, 170, 130)]
+        pk = compose_selected_regions(img, r4, mode="pack", gap_px=10)
+        sv4 = compose_selected_regions(img, r4, mode="stitch_v", gap_px=10)
+        sh4 = compose_selected_regions(img, r4, mode="stitch_h", gap_px=10)
+        self.assertLess(pk.width, sh4.width)
+        self.assertLess(pk.height, sv4.height)
+        self.assertEqual(pk.size, (170, 130))
+
         with tempfile.TemporaryDirectory() as td:
             cfg = ScreenshotConfig(save_dir=td, filename_template="shot_{date}.png", image_format="png")
             p1 = save_screenshot_image(bbox, cfg)
@@ -347,6 +356,7 @@ class TestScreenshotModules(unittest.TestCase):
             view.load_session(session)
             # Bypass GL texture upload in headless mode (no OpenGL context)
             view._ensure_texture = lambda: 1  # type: ignore[method-assign]
+            view._ensure_preview_texture = lambda rects, c: (1, 200, 140) if len(rects) >= 2 else (0, 0, 0)  # type: ignore[method-assign]
 
             tab = ScreenshotSettingsTab(
                 get_config=lambda: cfg,
@@ -372,11 +382,19 @@ class TestScreenshotModules(unittest.TestCase):
             # 2. Single UIA selection (4-quad dim mask)
             view._toggle_select("w0", multi=False)
             _run_frame()
-            # 3. Multi-select in bbox and stitch_v modes (numbered badges)
+            # 3. Multi-select in bbox, stitch_v, and pack modes (numbered badges + live preview panel)
             view._toggle_select("w1", multi=True)
             _run_frame()
             cfg.multi_select_mode = "stitch_v"
             _run_frame()
+            cfg.multi_select_mode = "pack"
+            _run_frame()
+            # 'P' hotkey cycles merge mode (pack -> bbox)
+            io.add_key_event(imgui.Key.p, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.p, False)
+            _run_frame()
+            self.assertEqual(cfg.multi_select_mode, "bbox")
             # 4. Active manual drag + pixel magnifier
             view._dragging_new = True
             view._drag_start_px = (100, 100)

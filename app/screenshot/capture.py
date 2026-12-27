@@ -631,6 +631,85 @@ def capture_screenshot_session(
     )
 
 
+def _pack_crops_balanced(crops: list[Image.Image], gap: int) -> Image.Image:
+    """Pack multiple crops into a compact, aspect-ratio-balanced 2D rectangle.
+
+    Uses Shelf Best-Fit Decreasing Height across multiple candidate widths and picks
+    the layout minimizing bounding area while penalizing overly wide/tall aspect ratios.
+    """
+    import math
+
+    # Sort tallest-first for tight shelf packing (stable on ties)
+    ordered = sorted(crops, key=lambda c: (-c.height, -c.width))
+    max_w = max(c.width for c in ordered)
+    sum_w = sum(c.width for c in ordered) + gap * (len(ordered) - 1)
+    total_area = sum((c.width + gap) * (c.height + gap) for c in ordered)
+    ideal_w = max(max_w, int(round(math.sqrt(total_area * 1.25))))
+
+    # Candidate target widths: ideal landscape-balanced, square, slightly narrower/wider, plus exact sums
+    cand_set: set[int] = {max_w, sum_w, ideal_w}
+    for mult in (0.70, 0.85, 1.0, 1.15, 1.35, 1.60, 1.90):
+        cw = int(round(ideal_w * mult))
+        if max_w <= cw <= sum_w:
+            cand_set.add(cw)
+    # Also include exact prefix sums of widths so clean 2/3-column grids are always tested
+    acc = 0
+    for c in ordered:
+        acc = (acc + gap + c.width) if acc else c.width
+        if max_w <= acc <= sum_w:
+            cand_set.add(acc)
+
+    def _layout_for_width(target_w: int) -> tuple[int, int, list[tuple[int, int, Image.Image]]]:
+        # Each shelf: [y, shelf_h, used_w]
+        shelves: list[list[int]] = []
+        placements: list[tuple[int, int, Image.Image]] = []
+        for c in ordered:
+            cw, ch = c.width, c.height
+            placed = False
+            # Best-fit shelf where item fits horizontally (prefer tightest height match)
+            best_si = -1
+            best_waste = 10**9
+            for si, sh in enumerate(shelves):
+                need_w = (sh[2] + gap + cw) if sh[2] > 0 else cw
+                if need_w <= target_w and ch <= sh[1]:
+                    waste = sh[1] - ch
+                    if waste < best_waste:
+                        best_waste = waste
+                        best_si = si
+            if best_si >= 0:
+                sh = shelves[best_si]
+                px = (sh[2] + gap) if sh[2] > 0 else 0
+                py = sh[0]
+                sh[2] = px + cw
+                placements.append((px, py, c))
+                placed = True
+            if not placed:
+                py = (shelves[-1][0] + shelves[-1][1] + gap) if shelves else 0
+                shelves.append([py, ch, cw])
+                placements.append((0, py, c))
+        out_w = max((px + c.width for px, _py, c in placements), default=1)
+        out_h = max((py + c.height for _px, py, c in placements), default=1)
+        return out_w, out_h, placements
+
+    best_score = float("inf")
+    best_out: tuple[int, int, list[tuple[int, int, Image.Image]]] | None = None
+    for tw in sorted(cand_set):
+        ow, oh, pl = _layout_for_width(tw)
+        aspect = max(ow / max(1, oh), oh / max(1, ow))
+        # Penalize extreme wide/tall strips while keeping total area compact
+        score = (ow * oh) * (1.0 + 0.45 * max(0.0, aspect - 1.35))
+        if score < best_score:
+            best_score = score
+            best_out = (ow, oh, pl)
+
+    assert best_out is not None
+    out_w, out_h, placements = best_out
+    canvas = Image.new("RGB", (out_w, out_h), (24, 24, 28))
+    for px, py, c in placements:
+        canvas.paste(c, (px, py))
+    return canvas
+
+
 def compose_selected_regions(
     img: Image.Image,
     rects: list[Rect],
@@ -638,7 +717,7 @@ def compose_selected_regions(
     mode: str = "bbox",
     gap_px: int = 8,
 ) -> Image.Image:
-    """Compose one or more selected rects into the final cropped/stitched PIL.Image."""
+    """Compose one or more selected rects into the final cropped/stitched/packed PIL.Image."""
     w, h = img.size
     clean: list[Rect] = []
     for x1, y1, x2, y2 in rects:
@@ -660,6 +739,8 @@ def compose_selected_regions(
 
     crops = [img.crop(r) for r in clean]
     gap = max(0, int(gap_px))
+    if mode == "pack":
+        return _pack_crops_balanced(crops, gap)
     if mode == "stitch_h":
         total_w = sum(c.width for c in crops) + gap * (len(crops) - 1)
         total_h = max(c.height for c in crops)

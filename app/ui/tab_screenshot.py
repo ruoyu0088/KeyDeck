@@ -23,6 +23,7 @@ _MERGE_MODES: tuple[tuple[str, str], ...] = (
     ("bbox", "外接矩形（合并为一个完整区域）"),
     ("stitch_v", "纵向拼图（多个区域垂直拼接）"),
     ("stitch_h", "横向拼图（多个区域水平拼接）"),
+    ("pack", "智能紧凑排布（二维均衡装箱，不过宽也不过高）"),
 )
 
 _OCR_LANGS: tuple[tuple[str, str], ...] = (

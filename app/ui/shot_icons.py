@@ -167,6 +167,24 @@ def draw_shot_icon(dl: imgui.ImDrawList, kind: str, cx: float, cy: float, col: i
         dl.add_line(ImVec2(cx - 5.5, cy - 4.8), ImVec2(cx + 1.5, cy - 4.8), col, 1.6)
         dl.add_line(ImVec2(cx - 2.0, cy - 4.8), ImVec2(cx - 2.0, cy + 4.8), col, 1.6)
         dl.add_line(ImVec2(cx + 1.5, cy + 5.0), ImVec2(cx + 5.8, cy - 1.5), col, 1.6)
+    elif kind == "merge_bbox":
+        # Outer bounding box enclosing two inner rects
+        dl.add_rect(ImVec2(cx - 6.5, cy - 5.5), ImVec2(cx + 6.5, cy + 5.5), col, 1.5, 1.3)
+        dl.add_rect_filled(ImVec2(cx - 4.5, cy - 3.5), ImVec2(cx - 0.5, cy - 0.2), col, 0.8)
+        dl.add_rect_filled(ImVec2(cx + 0.5, cy + 0.2), ImVec2(cx + 4.5, cy + 3.5), col, 0.8)
+    elif kind == "merge_v":
+        # Vertical stack of two horizontal rects
+        dl.add_rect_filled(ImVec2(cx - 5.2, cy - 5.8), ImVec2(cx + 5.2, cy - 1.0), col, 1.0)
+        dl.add_rect_filled(ImVec2(cx - 5.2, cy + 1.0), ImVec2(cx + 5.2, cy + 5.8), col, 1.0)
+    elif kind == "merge_h":
+        # Horizontal row of two vertical rects
+        dl.add_rect_filled(ImVec2(cx - 5.8, cy - 5.0), ImVec2(cx - 1.0, cy + 5.0), col, 1.0)
+        dl.add_rect_filled(ImVec2(cx + 1.0, cy - 5.0), ImVec2(cx + 5.8, cy + 5.0), col, 1.0)
+    elif kind == "merge_pack":
+        # Balanced 2D bento/grid packing of 3 assorted rects
+        dl.add_rect_filled(ImVec2(cx - 6.0, cy - 5.5), ImVec2(cx - 0.6, cy + 5.5), col, 1.0)
+        dl.add_rect_filled(ImVec2(cx + 1.0, cy - 5.5), ImVec2(cx + 6.0, cy - 0.8), col, 1.0)
+        dl.add_rect_filled(ImVec2(cx + 1.0, cy + 0.8), ImVec2(cx + 6.0, cy + 5.5), col, 1.0)
 
 
 def shot_icon_button(

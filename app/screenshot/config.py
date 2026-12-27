@@ -125,7 +125,7 @@ def _parse_screenshot_dict(data: dict) -> ScreenshotConfig:
     if img_fmt not in ("png", "jpg"):
         img_fmt = "png"
     ms_mode = str(sec.get("multi_select_mode", "bbox")).strip().lower()
-    if ms_mode not in ("bbox", "stitch_v", "stitch_h"):
+    if ms_mode not in ("bbox", "stitch_v", "stitch_h", "pack"):
         ms_mode = "bbox"
     ocr_lang = str(sec.get("ocr_language", "auto")).strip() or "auto"
 

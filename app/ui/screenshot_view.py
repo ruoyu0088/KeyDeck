@@ -64,10 +64,11 @@ _EDIT_TOOLS: tuple[tuple[str, str, str, str], ...] = (
     ("text", "6", "文字", "文字标注 (6)"),
 )
 
-_MERGE_MODES: tuple[tuple[str, str], ...] = (
-    ("bbox", "外接矩形"),
-    ("stitch_v", "纵向拼图"),
-    ("stitch_h", "横向拼图"),
+_MERGE_MODES: tuple[tuple[str, str, str, str], ...] = (
+    ("bbox", "merge_bbox", "外接矩形", "外接矩形 (P 循环切换)\n取所有选区的最小外接矩形"),
+    ("stitch_v", "merge_v", "纵向拼图", "纵向拼图 (P 循环切换)\n将多个选区垂直拼接"),
+    ("stitch_h", "merge_h", "横向拼图", "横向拼图 (P 循环切换)\n将多个选区水平拼接"),
+    ("pack", "merge_pack", "紧凑排布", "智能紧凑排布 (P 循环切换)\n二维均衡装箱，不过宽也不过高"),
 )
 
 
@@ -120,6 +121,12 @@ class ScreenshotStudioView:
         self._ocr_img: Image.Image | None = None
         self._ocr_tex: GLTexture | None = None
         self._ocr_tex_dirty: bool = False
+
+        # Live multi-select composition preview cache
+        self._preview_key: tuple | None = None
+        self._preview_img: Image.Image | None = None
+        self._preview_tex: GLTexture | None = None
+        self._preview_tex_dirty: bool = False
 
         # Stage & Vector Annotation Editor state ("select" | "edit")
         self._stage: str = "select"
@@ -177,6 +184,9 @@ class ScreenshotStudioView:
         self._ocr_err = ""
         self._ocr_img = None
         self._ocr_tex_dirty = False
+        self._preview_key = None
+        self._preview_img = None
+        self._preview_tex_dirty = False
         if self._pick_mode == "cv" and not is_opencv_available():
             self._pick_mode = "uia"
         log_event(
@@ -188,7 +198,7 @@ class ScreenshotStudioView:
         )
 
     def destroy(self) -> None:
-        for attr in ("_tex", "_edit_tex", "_ocr_tex"):
+        for attr in ("_tex", "_edit_tex", "_ocr_tex", "_preview_tex"):
             tex = getattr(self, attr, None)
             if tex is not None:
                 try:
@@ -395,6 +405,28 @@ class ScreenshotStudioView:
 
         self.on_dismiss()
         threading.Thread(target=_worker, daemon=True, name="shot-save").start()
+
+    def _ensure_preview_texture(self, sel_rects: list[Rect], cfg: ScreenshotConfig) -> tuple[int, int, int]:
+        """Return ``(tex_id, width, height)`` for live multi-select composition preview."""
+        if self.session is None or len(sel_rects) < 2:
+            return 0, 0, 0
+        key = (tuple(sel_rects), cfg.multi_select_mode, int(cfg.stitch_gap_px))
+        if key != self._preview_key or self._preview_img is None:
+            self._preview_img = compose_selected_regions(
+                self.session.image,
+                sel_rects,
+                mode=cfg.multi_select_mode,
+                gap_px=cfg.stitch_gap_px,
+            )
+            self._preview_key = key
+            self._preview_tex_dirty = True
+        if self._preview_tex is None:
+            self._preview_tex = GLTexture(nearest=False)
+            self._preview_tex_dirty = True
+        if self._preview_tex_dirty and self._preview_img is not None:
+            self._preview_tex.update_from_pil(self._preview_img)
+            self._preview_tex_dirty = False
+        return self._preview_tex.tex_id, self._preview_img.width, self._preview_img.height
 
     def _ensure_ocr_texture(self) -> int:
         if self._ocr_img is None:
@@ -790,6 +822,12 @@ class ScreenshotStudioView:
                 elif imgui.is_key_pressed(imgui.Key.x, False):
                     self._selected_ids.clear()
                     log_event("SHOT_UI", "CLEAR_SEL")
+                elif imgui.is_key_pressed(imgui.Key.p, False):
+                    m_keys = [m[0] for m in _MERGE_MODES]
+                    cur_i = m_keys.index(cfg.multi_select_mode) if cfg.multi_select_mode in m_keys else 0
+                    cfg.multi_select_mode = m_keys[(cur_i + 1) % len(m_keys)]
+                    self.on_config_changed()
+                    log_event("SHOT_UI", "MERGE_MODE", mode=cfg.multi_select_mode)
 
         # ---- Top Vector-Icon Toolbar ----
         has_cv = is_opencv_available()
@@ -858,25 +896,34 @@ class ScreenshotStudioView:
 
         shot_toolbar_sep(theme)
 
-        imgui.align_text_to_frame_padding()
-        imgui.text_colored(theme.text_muted, "外扩:")
-        imgui.same_line(0.0, 4.0)
-        ch_pad, nv_pad = int_stepper("##sh_pad", cfg.smart_expand_px, step=1, min_val=0, max_val=16, width=108.0)
-        if ch_pad:
-            cfg.smart_expand_px = nv_pad
-            self.on_config_changed()
+        # 4 merge-mode vector icon buttons (replacing dropdown combo)
+        for idx_m, (mk, m_icon, _mlbl, m_tip) in enumerate(_MERGE_MODES):
+            if idx_m > 0:
+                imgui.same_line(0.0, 4.0)
+            if shot_icon_button(
+                f"##sh_mg_{mk}",
+                m_icon,
+                theme,
+                active=cfg.multi_select_mode == mk,
+                tooltip=m_tip,
+            ):
+                if cfg.multi_select_mode != mk:
+                    cfg.multi_select_mode = mk
+                    self.on_config_changed()
+                    log_event("SHOT_UI", "MERGE_MODE", mode=mk)
 
-        imgui.same_line(0.0, 10.0)
-        imgui.text_colored(theme.text_muted, "合成:")
-        imgui.same_line(0.0, 4.0)
-        mode_keys = [k for k, _ in _MERGE_MODES]
-        mode_lbls = [lbl for _, lbl in _MERGE_MODES]
-        m_idx = mode_keys.index(cfg.multi_select_mode) if cfg.multi_select_mode in mode_keys else 0
-        imgui.set_next_item_width(96.0)
-        ch_m, nm = imgui.combo("##sh_merge", m_idx, mode_lbls)
-        if ch_m:
-            cfg.multi_select_mode = mode_keys[nm]
-            self.on_config_changed()
+        # Border expand stepper is only relevant in OpenCV smart-select mode
+        if self._pick_mode == "cv":
+            shot_toolbar_sep(theme)
+            imgui.align_text_to_frame_padding()
+            imgui.text_colored(theme.text_muted, "外扩:")
+            imgui.same_line(0.0, 4.0)
+            ch_pad, nv_pad = int_stepper("##sh_pad", cfg.smart_expand_px, step=1, min_val=0, max_val=16, width=108.0)
+            if ch_pad:
+                cfg.smart_expand_px = nv_pad
+                self.on_config_changed()
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("仅在「2 智能选择」时生效：将识别到的卡片/面板向外扩展若干像素，避免裁掉边框或圆角")
 
         # Right-aligned Settings gear
         gear_w = 30.0
@@ -910,37 +957,77 @@ class ScreenshotStudioView:
         right_w = max(300.0, avail.x - left_w - gap)
 
         self._hover_tree_rect = None
-        imgui.begin_child("##shot_tree_pane", ImVec2(left_w, body_h), imgui.ChildFlags_.borders)
-        try:
-            imgui.set_next_item_width(-1.0)
-            _, self._tree_filter = imgui.input_text_with_hint("##sh_flt", "过滤窗口或控件...", self._tree_filter)
-            imgui.separator()
-            self._render_tree_node(self.session.root_node, self._tree_filter.strip().lower(), theme)
+        sel_rects_pre = self._selected_rects()
+        show_merge_preview = len(sel_rects_pre) >= 2
+        prev_h = min(230.0, max(150.0, body_h * 0.36)) if show_merge_preview else 0.0
+        tree_h = max(120.0, body_h - prev_h - (6.0 if show_merge_preview else 0.0))
 
-            if self._custom_nodes:
-                imgui.spacing()
+        imgui.begin_child("##shot_left_col", ImVec2(left_w, body_h), 0, imgui.WindowFlags_.no_scrollbar)
+        try:
+            imgui.begin_child("##shot_tree_pane", ImVec2(left_w, tree_h), imgui.ChildFlags_.borders)
+            try:
+                imgui.set_next_item_width(-1.0)
+                _, self._tree_filter = imgui.input_text_with_hint("##sh_flt", "过滤窗口或控件...", self._tree_filter)
                 imgui.separator()
-                imgui.text_colored(theme.teal, f"自定义 / 智能选区 ({len(self._custom_nodes)})")
-                for cnode in list(self._custom_nodes):
-                    sel = cnode.id in self._selected_ids
-                    ch, _ = imgui.checkbox(f"##cchk_{cnode.id}", sel)
-                    if ch:
-                        self._toggle_select(cnode.id, multi=True)
-                    imgui.same_line(0.0, 4.0)
-                    if imgui.selectable(f"{cnode.name}##csel_{cnode.id}", sel, 0, ImVec2(left_w - 76.0, 0.0))[0]:
-                        self._toggle_select(cnode.id, multi=bool(io.key_ctrl))
-                    if cnode.id == self._reveal_node_id:
-                        imgui.set_scroll_here_y(0.5)
-                        self._reveal_node_id = None
-                    if imgui.is_item_hovered():
-                        self._hover_tree_rect = cnode.rect
-                    imgui.same_line()
-                    if imgui.small_button(f"×##cdel_{cnode.id}"):
-                        self._custom_nodes.remove(cnode)
-                        if cnode.id in self._selected_ids:
-                            self._selected_ids.remove(cnode.id)
+                self._render_tree_node(self.session.root_node, self._tree_filter.strip().lower(), theme)
+
+                if self._custom_nodes:
+                    imgui.spacing()
+                    imgui.separator()
+                    imgui.text_colored(theme.teal, f"自定义 / 智能选区 ({len(self._custom_nodes)})")
+                    for cnode in list(self._custom_nodes):
+                        sel = cnode.id in self._selected_ids
+                        ch, _ = imgui.checkbox(f"##cchk_{cnode.id}", sel)
+                        if ch:
+                            self._toggle_select(cnode.id, multi=True)
+                        imgui.same_line(0.0, 4.0)
+                        if imgui.selectable(f"{cnode.name}##csel_{cnode.id}", sel, 0, ImVec2(left_w - 76.0, 0.0))[0]:
+                            self._toggle_select(cnode.id, multi=bool(io.key_ctrl))
+                        if cnode.id == self._reveal_node_id:
+                            imgui.set_scroll_here_y(0.5)
+                            self._reveal_node_id = None
+                        if imgui.is_item_hovered():
+                            self._hover_tree_rect = cnode.rect
+                        imgui.same_line()
+                        if imgui.small_button(f"×##cdel_{cnode.id}"):
+                            self._custom_nodes.remove(cnode)
+                            if cnode.id in self._selected_ids:
+                                self._selected_ids.remove(cnode.id)
+            finally:
+                self._expand_ids.clear()
+                imgui.end_child()
+
+            if show_merge_preview:
+                imgui.spacing()
+                imgui.begin_child(
+                    "##shot_merge_preview",
+                    ImVec2(left_w, prev_h),
+                    imgui.ChildFlags_.borders,
+                    imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+                )
+                try:
+                    ptex, pw, ph = self._ensure_preview_texture(sel_rects_pre, cfg)
+                    mode_lbl = next((m[2] for m in _MERGE_MODES if m[0] == cfg.multi_select_mode), cfg.multi_select_mode)
+                    imgui.text_colored(theme.teal, f"合成预览 · {mode_lbl} ({pw}×{ph})")
+                    imgui.separator()
+                    pa = imgui.get_content_region_avail()
+                    if pw > 0 and ph > 0 and pa.x > 10.0 and pa.y > 10.0:
+                        sc = min(1.0, min(pa.x / float(pw), pa.y / float(ph)))
+                        dw, dh = max(2.0, pw * sc), max(2.0, ph * sc)
+                        ox = max(0.0, (pa.x - dw) * 0.5)
+                        oy = max(0.0, (pa.y - dh) * 0.5)
+                        cur = imgui.get_cursor_pos()
+                        imgui.set_cursor_pos(ImVec2(cur.x + ox, cur.y + oy))
+                        p0 = imgui.get_cursor_screen_pos()
+                        p1 = ImVec2(p0.x + dw, p0.y + dh)
+                        pdl = imgui.get_window_draw_list()
+                        if ptex > 0:
+                            pdl.add_image(imgui.ImTextureRef(ptex), p0, p1)
+                        pdl.add_rect(p0, p1, u32(with_alpha(theme.teal, 0.55)), 2.0, 1.2)
+                        imgui.dummy(ImVec2(dw, dh))
+                finally:
+                    imgui.end_child()
         finally:
-            self._expand_ids.clear()
             imgui.end_child()
 
         imgui.same_line()

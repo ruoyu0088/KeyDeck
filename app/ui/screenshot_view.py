@@ -75,7 +75,7 @@ class ScreenshotStudioView:
         self._reveal_node_id: str | None = None
 
         # Canvas interaction state
-        self._pick_mode: str = "smart"  # "smart" (UIA + OpenCV) | "manual" (drag only)
+        self._pick_mode: str = "uia"  # "uia" (1) | "cv" (2) | "manual" (3)
         self._multi_mode: bool = False
         self._hover_level: int = 0
         self._last_hover_xy: tuple[int, int] = (-1, -1)
@@ -421,25 +421,42 @@ class ScreenshotStudioView:
             elif imgui.is_key_pressed(imgui.Key.o, False) and not io.key_ctrl:
                 self._action_ocr()
                 return
+            elif not io.key_ctrl and not io.key_alt:
+                if imgui.is_key_pressed(imgui.Key._1, False):
+                    self._pick_mode = "uia"
+                    self._hover_level = 0
+                    log_event("SHOT_UI", "MODE", mode="uia")
+                elif imgui.is_key_pressed(imgui.Key._2, False):
+                    self._pick_mode = "cv"
+                    self._hover_level = 0
+                    log_event("SHOT_UI", "MODE", mode="cv")
+                elif imgui.is_key_pressed(imgui.Key._3, False):
+                    self._pick_mode = "manual"
+                    self._hover_level = 0
+                    log_event("SHOT_UI", "MODE", mode="manual")
 
         # ---- Top Toolbar ----
         imgui.align_text_to_frame_padding()
         imgui.text_colored(theme.accent, "截图工作区")
-        imgui.same_line(0.0, 14.0)
+        imgui.same_line(0.0, 12.0)
 
-        if self._pick_mode == "smart":
-            with accent_button(theme):
-                imgui.small_button("智能点选 (UIA+图像)##sh_m_smart")
-        else:
-            if imgui.small_button("智能点选 (UIA+图像)##sh_m_smart"):
-                self._pick_mode = "smart"
-        imgui.same_line()
-        if self._pick_mode == "manual":
-            with accent_button(theme):
-                imgui.small_button("自由框选##sh_m_man")
-        else:
-            if imgui.small_button("自由框选##sh_m_man"):
-                self._pick_mode = "manual"
+        for m_key, m_lbl, m_tip in (
+            ("uia", "1 UIA选择", "快捷键 1：识别窗口与 UI Automation 控件树，滚轮切换父/子层级"),
+            ("cv", "2 智能选择", "快捷键 2：通过 OpenCV 识图自动吸附面板/卡片区域并外扩描边，滚轮切换内外轮廓"),
+            ("manual", "3 鼠标框选", "快捷键 3：纯手工拖拽框选，自动显示像素放大镜与取色器"),
+        ):
+            if m_key != "uia":
+                imgui.same_line()
+            if self._pick_mode == m_key:
+                with accent_button(theme):
+                    imgui.small_button(f"{m_lbl}##sh_m_{m_key}")
+            else:
+                if imgui.small_button(f"{m_lbl}##sh_m_{m_key}"):
+                    self._pick_mode = m_key
+                    self._hover_level = 0
+                    log_event("SHOT_UI", "MODE", mode=m_key)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(m_tip)
 
         imgui.same_line(0.0, 10.0)
         if self._multi_mode:
@@ -605,23 +622,26 @@ class ScreenshotStudioView:
                     copy_text(hx)
                     self.toast(f"已复制颜色 {hx}", "ok")
 
-                if self._pick_mode == "smart" and not self._dragging_new:
-                    uia_hits = self._find_uia_candidates_at(cur_px, cur_py)
-                    cv_hit = find_smart_region_at(
-                        cur_px,
-                        cur_py,
-                        self.session.cv_regions,
-                        self.session.width,
-                        self.session.height,
-                        expand_px=cfg.smart_expand_px,
-                        level_offset=self._hover_level,
-                    )
-                    if uia_hits and (self._hover_level < len(uia_hits)):
-                        hover_node = uia_hits[self._hover_level]
-                        hover_rect = hover_node.rect
-                    elif cv_hit is not None:
-                        hover_rect = cv_hit
-                        hover_is_smart = True
+                if not self._dragging_new:
+                    if self._pick_mode == "uia":
+                        uia_hits = self._find_uia_candidates_at(cur_px, cur_py)
+                        if uia_hits:
+                            idx_u = max(0, min(len(uia_hits) - 1, self._hover_level))
+                            hover_node = uia_hits[idx_u]
+                            hover_rect = hover_node.rect
+                    elif self._pick_mode == "cv":
+                        cv_hit = find_smart_region_at(
+                            cur_px,
+                            cur_py,
+                            self.session.cv_regions,
+                            self.session.width,
+                            self.session.height,
+                            expand_px=cfg.smart_expand_px,
+                            level_offset=self._hover_level,
+                        )
+                        if cv_hit is not None:
+                            hover_rect = cv_hit
+                            hover_is_smart = True
 
                 if imgui.is_mouse_clicked(0):
                     self._drag_start_px = (cur_px, cur_py)

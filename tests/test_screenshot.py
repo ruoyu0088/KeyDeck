@@ -205,6 +205,14 @@ class TestScreenshotModules(unittest.TestCase):
             _run_frame()
             self.assertEqual(view._selected_ids, ["w0_c1", "w1"])
 
+            # Switch through all 3 modes via keys 1 / 2 / 3
+            for key, expected in ((imgui.Key._2, "cv"), (imgui.Key._3, "manual"), (imgui.Key._1, "uia")):
+                io.add_key_event(key, True)
+                _run_frame()
+                io.add_key_event(key, False)
+                _run_frame()
+                self.assertEqual(view._pick_mode, expected)
+
             cfg.image_format = "jpg"
             _run_frame()
 

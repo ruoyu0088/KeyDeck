@@ -63,6 +63,7 @@ from ..screenshot.config import (
 )
 from .clipboard_view import ClipboardOverlayView
 from .launcher_view import LauncherOverlayView
+from .nav_icons import measure_icon_tabs, render_icon_tabs
 from .screenshot_view import ScreenshotStudioView
 from .tab_clipboard import ClipboardSettingsTab
 from .tab_devices import DevicesAndMonitorTab
@@ -1186,10 +1187,10 @@ class KeyboardStudioApp(DesktopApp):
         return "KeyDeck"
 
     def measure_topbar_left(self) -> float:
-        return self.tabs.measure_tabs("pills")
+        return measure_icon_tabs(self.tabs)
 
     def render_topbar_left(self) -> None:
-        self.tabs.render_tabs("pills")
+        render_icon_tabs(self.tabs, self.theme)
 
     def measure_topbar_extra(self) -> float:
         return self.topbar_toolbar.measure_width()

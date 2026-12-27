@@ -18,6 +18,7 @@ from imgui_kit import (
     draw_gear_icon,
     int_stepper,
     teal_button,
+    trim_label,
     u32,
     with_alpha,
 )
@@ -70,9 +71,12 @@ class ScreenshotStudioView:
         self._custom_seq: int = 0
         self._tree_filter: str = ""
         self._hover_tree_rect: Rect | None = None
+        self._expand_ids: set[str] = set()
+        self._reveal_node_id: str | None = None
 
         # Canvas interaction state
         self._pick_mode: str = "smart"  # "smart" (UIA + OpenCV) | "manual" (drag only)
+        self._multi_mode: bool = False
         self._hover_level: int = 0
         self._last_hover_xy: tuple[int, int] = (-1, -1)
         self._dragging_new: bool = False
@@ -88,6 +92,8 @@ class ScreenshotStudioView:
         self._custom_seq = 0
         self._tree_filter = ""
         self._hover_tree_rect = None
+        self._expand_ids = set()
+        self._reveal_node_id = None
         self._hover_level = 0
         self._dragging_new = False
         self._ocr_busy = False
@@ -136,7 +142,28 @@ class ScreenshotStudioView:
                 rects.append(n.rect)
         return rects
 
-    def _toggle_select(self, nid: str, *, multi: bool) -> None:
+    def _ancestor_ids(self, target_id: str) -> set[str]:
+        if self.session is None:
+            return set()
+        path: list[str] = []
+
+        def _find(n: RegionNode) -> bool:
+            if n.id == target_id:
+                return True
+            for c in n.children:
+                if _find(c):
+                    path.append(n.id)
+                    return True
+            return False
+
+        _find(self.session.root_node)
+        return set(path)
+
+    def _reveal_in_tree(self, nid: str) -> None:
+        self._expand_ids = self._ancestor_ids(nid)
+        self._reveal_node_id = nid
+
+    def _toggle_select(self, nid: str, *, multi: bool, reveal: bool = False) -> None:
         if multi:
             if nid in self._selected_ids:
                 self._selected_ids.remove(nid)
@@ -144,6 +171,8 @@ class ScreenshotStudioView:
                 self._selected_ids.append(nid)
         else:
             self._selected_ids = [nid]
+        if reveal:
+            self._reveal_in_tree(nid)
         log_event("SHOT_UI", "SELECT", nid=nid, multi=multi, total_sel=len(self._selected_ids))
 
     def _add_custom_region(self, rect: Rect, *, kind: str, multi: bool) -> None:
@@ -160,7 +189,7 @@ class ScreenshotStudioView:
         )
         self._custom_nodes.append(node)
         log_event("SHOT_UI", "ADD_REGION", id=node.id, kind=kind, rect=rect, size=f"{w}x{h}")
-        self._toggle_select(node.id, multi=multi)
+        self._toggle_select(node.id, multi=multi, reveal=True)
 
     def _find_uia_candidates_at(self, px: int, py: int) -> list[RegionNode]:
         """Return UIA/window nodes containing (px, py), sorted smallest area first (excluding full screen)."""
@@ -333,6 +362,9 @@ class ScreenshotStudioView:
             self._toggle_select(node.id, multi=True)
         imgui.same_line(0.0, 4.0)
 
+        if node.id in self._expand_ids:
+            imgui.set_next_item_open(True, imgui.Cond_.always)
+
         flags = (
             imgui.TreeNodeFlags_.span_avail_width
             | imgui.TreeNodeFlags_.open_on_arrow
@@ -342,6 +374,9 @@ class ScreenshotStudioView:
         rw = node.rect[2] - node.rect[0]
         rh = node.rect[3] - node.rect[1]
         opened = imgui.tree_node_ex(f"{node.name}##tn_{node.id}", flags)
+        if node.id == self._reveal_node_id:
+            imgui.set_scroll_here_y(0.5)
+            self._reveal_node_id = None
         if imgui.is_item_hovered():
             self._hover_tree_rect = node.rect
             imgui.set_tooltip(f"{node.name}\n类型: {node.control_type or node.kind}\n区域: {rw}×{rh} ({node.rect[0]},{node.rect[1]})")
@@ -403,6 +438,17 @@ class ScreenshotStudioView:
         else:
             if imgui.small_button("自由框选##sh_m_man"):
                 self._pick_mode = "manual"
+
+        imgui.same_line(0.0, 10.0)
+        if self._multi_mode:
+            with teal_button(theme):
+                if imgui.small_button("多选: 开##sh_multi"):
+                    self._multi_mode = False
+        else:
+            if imgui.small_button("多选: 关##sh_multi"):
+                self._multi_mode = True
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("开启后每次左键点击都会追加/切换多选（关闭时可用 Ctrl+左键 或 右键 多选）")
 
         imgui.same_line(0.0, 14.0)
         imgui.text("描边外扩:")
@@ -482,6 +528,9 @@ class ScreenshotStudioView:
                     imgui.same_line(0.0, 4.0)
                     if imgui.selectable(f"{cnode.name}##csel_{cnode.id}", sel, 0, ImVec2(left_w - 76.0, 0.0))[0]:
                         self._toggle_select(cnode.id, multi=bool(io.key_ctrl))
+                    if cnode.id == self._reveal_node_id:
+                        imgui.set_scroll_here_y(0.5)
+                        self._reveal_node_id = None
                     if imgui.is_item_hovered():
                         self._hover_tree_rect = cnode.rect
                     imgui.same_line()
@@ -490,6 +539,7 @@ class ScreenshotStudioView:
                         if cnode.id in self._selected_ids:
                             self._selected_ids.remove(cnode.id)
         finally:
+            self._expand_ids.clear()
             imgui.end_child()
 
         imgui.same_line()
@@ -575,6 +625,12 @@ class ScreenshotStudioView:
                     self._drag_start_px = (cur_px, cur_py)
                     self._drag_cur_px = (cur_px, cur_py)
                     self._dragging_new = True
+                elif imgui.is_mouse_clicked(1):
+                    # Right-click directly toggles multi-select on hovered UIA or OpenCV region
+                    if hover_node is not None:
+                        self._toggle_select(hover_node.id, multi=True, reveal=True)
+                    elif hover_is_smart and hover_rect is not None:
+                        self._add_custom_region(hover_rect, kind="smart", multi=True)
 
             if self._dragging_new:
                 self._drag_cur_px = (cur_px, cur_py)
@@ -582,6 +638,7 @@ class ScreenshotStudioView:
                 dy = abs(self._drag_cur_px[1] - self._drag_start_px[1])
                 if imgui.is_mouse_released(0):
                     self._dragging_new = False
+                    use_multi = self._multi_mode or bool(io.key_ctrl)
                     if dx >= 8 or dy >= 8:
                         # Completed manual box drag
                         r = (
@@ -590,11 +647,11 @@ class ScreenshotStudioView:
                             max(self._drag_start_px[0], self._drag_cur_px[0]),
                             max(self._drag_start_px[1], self._drag_cur_px[1]),
                         )
-                        self._add_custom_region(r, kind="manual", multi=bool(io.key_ctrl))
+                        self._add_custom_region(r, kind="manual", multi=use_multi)
                     elif hover_node is not None:
-                        self._toggle_select(hover_node.id, multi=bool(io.key_ctrl))
+                        self._toggle_select(hover_node.id, multi=use_multi, reveal=True)
                     elif hover_is_smart and hover_rect is not None:
-                        self._add_custom_region(hover_rect, kind="smart", multi=bool(io.key_ctrl))
+                        self._add_custom_region(hover_rect, kind="smart", multi=use_multi)
 
             # Draw dim mask & selected regions
             sel_rects = self._selected_rects()
@@ -648,40 +705,57 @@ class ScreenshotStudioView:
         finally:
             imgui.end_child()
 
-        # ---- Bottom Action Pipeline Bar ----
+        # ---- Bottom Action Pipeline Bar (dynamically measured so right buttons never clip) ----
         imgui.spacing()
         sel_rects = self._selected_rects()
         if not sel_rects:
-            summary = f"未选局部（将输出全屏 {self.session.width}×{self.session.height}）· 单击吸附 / Ctrl+单击多选 / 拖拽框选 / 滚轮切层级"
+            summary = f"未选局部（全屏 {self.session.width}×{self.session.height}）· 左键选 / 右键或Ctrl多选 / 拖拽框选 / 滚轮切层级"
         else:
             out_img = self._composed_image()
-            summary = f"已选 {len(sel_rects)} 个区域 · 输出尺寸 {out_img.width}×{out_img.height} px"
-        imgui.align_text_to_frame_padding()
-        imgui.text_colored(theme.text_muted, summary)
+            summary = f"已选 {len(sel_rects)} 区域 · 输出 {out_img.width}×{out_img.height} px · 右键或Ctrl继续多选"
 
-        # Right-aligned primary action buttons
-        btn_area_w = 430.0
-        bx = max(imgui.get_cursor_pos_x() + 12.0, imgui.get_window_width() - btn_area_w - 16.0)
+        lbl_copy = "复制图片 (Enter)"
+        lbl_save = "保存并复制路径 (Ctrl+S)"
+        lbl_ocr = "OCR (O)"
+        lbl_cancel = "取消"
+        st = imgui.get_style()
+        pad_x2 = st.frame_padding.x * 2.0
+        sp_x = st.item_spacing.x
+        btn_area_w = (
+            imgui.calc_text_size(lbl_copy).x + pad_x2
+            + imgui.calc_text_size(lbl_save).x + pad_x2
+            + imgui.calc_text_size(lbl_ocr).x + pad_x2
+            + imgui.calc_text_size(lbl_cancel).x + pad_x2
+            + sp_x * 3.0
+        )
+        win_w = imgui.get_window_width()
+        win_pad = st.window_padding.x
+        bx = max(win_pad, win_w - win_pad - btn_area_w)
+        max_sum_w = max(80.0, bx - win_pad - 12.0)
+
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.text_muted, trim_label(summary, max_sum_w))
+
         imgui.same_line()
         imgui.set_cursor_pos_x(bx)
 
         with accent_button(theme):
-            if imgui.button("复制图片 (Enter)##sh_copy"):
+            if imgui.button(f"{lbl_copy}##sh_copy"):
                 self._action_copy_image()
                 return
         imgui.same_line()
         with teal_button(theme):
-            if imgui.button("保存并复制路径 (Ctrl+S)##sh_save"):
+            if imgui.button(f"{lbl_save}##sh_save"):
                 self._action_save_image()
                 return
         imgui.same_line()
         imgui.begin_disabled(self._ocr_busy)
-        if imgui.button("OCR 复制文字 (O)##sh_ocr"):
+        if imgui.button(f"{lbl_ocr}##sh_ocr"):
             self._action_ocr()
             return
         imgui.end_disabled()
         imgui.same_line()
         with danger_button(theme):
-            if imgui.button("取消##sh_cancel"):
+            if imgui.button(f"{lbl_cancel}##sh_cancel"):
                 self.on_dismiss()
                 return

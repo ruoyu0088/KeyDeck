@@ -171,9 +171,28 @@ class TestScreenshotModules(unittest.TestCase):
             view._drag_cur_px = (240, 180)
             view._hover_tree_rect = (20, 20, 320, 260)
             _run_frame()
-            # 5. Settings tab in JPG mode
+            # 5. Settings tab in JPG mode + reveal in tree + compact icon tabs
             cfg.image_format = "jpg"
+            view._toggle_select("w0", multi=False, reveal=True)
             _run_frame()
+
+            from imgui_kit import TabControl, TabItem
+            from app.ui.nav_icons import measure_icon_tabs, render_icon_tabs
+
+            tc = TabControl(
+                "##t_nav",
+                [TabItem(k, k) for k in ("remote", "tester", "enhancer", "hotstrings", "ime", "launcher", "clipboard", "screenshot", "toml", "devices")],
+                active_key="screenshot",
+            )
+            io.delta_time = 1 / 60
+            imgui.new_frame()
+            imgui.begin("##test_nav")
+            w_nav = measure_icon_tabs(tc)
+            self.assertGreater(w_nav, 250.0)
+            self.assertLess(w_nav, 480.0)
+            render_icon_tabs(tc, DARK_THEME)
+            imgui.end()
+            imgui.end_frame()
         finally:
             imgui.destroy_context(ctx)
             Path("imgui.ini").unlink(missing_ok=True)

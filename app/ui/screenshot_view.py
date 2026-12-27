@@ -91,6 +91,13 @@ class ScreenshotStudioView:
         self._hover_level = 0
         self._dragging_new = False
         self._ocr_busy = False
+        log_event(
+            "SHOT_UI",
+            "SESSION_LOADED",
+            size=f"{session.width}x{session.height}",
+            nodes=len(session.iter_all_nodes()),
+            cv=len(session.cv_regions),
+        )
 
     def destroy(self) -> None:
         if self._tex is not None:
@@ -137,6 +144,7 @@ class ScreenshotStudioView:
                 self._selected_ids.append(nid)
         else:
             self._selected_ids = [nid]
+        log_event("SHOT_UI", "SELECT", nid=nid, multi=multi, total_sel=len(self._selected_ids))
 
     def _add_custom_region(self, rect: Rect, *, kind: str, multi: bool) -> None:
         self._custom_seq += 1
@@ -151,6 +159,7 @@ class ScreenshotStudioView:
             control_type=prefix,
         )
         self._custom_nodes.append(node)
+        log_event("SHOT_UI", "ADD_REGION", id=node.id, kind=kind, rect=rect, size=f"{w}x{h}")
         self._toggle_select(node.id, multi=multi)
 
     def _find_uia_candidates_at(self, px: int, py: int) -> list[RegionNode]:
@@ -285,7 +294,7 @@ class ScreenshotStudioView:
         p1 = ImVec2(mx + box_sz, my + box_sz)
         p_bot = ImVec2(mx + box_sz, my + box_sz + info_h)
 
-        dl.add_rect_filled(p0, p_bot, u32(theme.panel_bg), 6.0)
+        dl.add_rect_filled(p0, p_bot, u32(theme.popup_bg), 6.0)
         dl.add_image(imgui.ImTextureRef(tex_id), p0, p1, ImVec2(u0, v0), ImVec2(u1, v1))
         # Crosshair
         cx = mx + box_sz * 0.5

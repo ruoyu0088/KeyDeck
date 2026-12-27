@@ -537,6 +537,7 @@ def capture_screenshot_session(
     win_nodes: list[RegionNode] = []
     for idx, (hwnd, title, proc, rect) in enumerate(win_list):
         children: list[RegionNode] = []
+        t_w0 = time.perf_counter()
         # Walk UIA tree for the top 3 visible windows within timeout budget
         if cfg.enable_uia_tree and idx < 3 and time.perf_counter() < deadline:
             children = _collect_uia_children(
@@ -547,6 +548,15 @@ def capture_screenshot_session(
                 deadline=deadline,
                 id_prefix=f"w{idx}",
             )
+        log_event(
+            "SHOT",
+            "WIN_UIA",
+            idx=idx,
+            proc=proc,
+            rect=rect,
+            uia_children=len(children),
+            ms=round((time.perf_counter() - t_w0) * 1000.0, 1),
+        )
         short_title = title[:36] + ("…" if len(title) > 36 else "")
         win_nodes.append(
             RegionNode(

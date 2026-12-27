@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from PIL import Image
+
+from ..core.app_log import log_event
 
 _CJK_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff\u3040-\u30ff])\s+(?=[\u4e00-\u9fff\u3040-\u30ff])")
 
@@ -59,7 +62,13 @@ async def _ocr_async(img: Image.Image, language: str = "auto") -> tuple[bool, st
 
 def ocr_pil_image(img: Image.Image, *, language: str = "auto") -> tuple[bool, str]:
     """Synchronously run offline Windows OCR on a PIL Image."""
+    t0 = time.perf_counter()
+    log_event("SHOT_OCR", "START", size=f"{img.width}x{img.height}", lang=language)
     try:
-        return asyncio.run(_ocr_async(img, language=language))
+        ok, res = asyncio.run(_ocr_async(img, language=language))
+        dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        log_event("SHOT_OCR", "DONE", level="ok" if ok else "warn", ok=ok, chars=len(res), ms=dt_ms)
+        return ok, res
     except Exception as exc:
+        log_event("SHOT_OCR", "ERR", level="err", err=str(exc))
         return False, f"OCR 识别失败: {exc}"

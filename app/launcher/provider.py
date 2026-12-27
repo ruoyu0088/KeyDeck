@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shlex
@@ -15,12 +16,14 @@ from typing import Any, Callable
 
 from ..core.config_store import ConfigStore
 from ..core.keymap import WindowInfo
+from ..core.template_vars import expand_template_vars
 from .calculator import evaluate_expression
 from .commander.action_engine import execute_action
 from .commander.command_config import Command, CommandConfig
 from .commander.matcher import MIN_SCORE
 from .pinyin_match import fuzzy_pinyin_score
 from .config import (
+    FavoriteAction,
     FavoriteItem,
     LauncherConfig,
     LauncherGroup,
@@ -51,11 +54,27 @@ class LauncherResult:
     group_label: str
     icon_key: str
     color_key: str
-    kind: str  # "calc" | "commander" | "commander_reload" | "favorite" | "win_setting" | "app"
+    kind: str  # "calc" | "commander" | "commander_reload" | "favorite" | "win_setting" | "app" | "sys_cmd" | "window"
     score: int
     payload: Any
     is_topmost: bool = False
     use_count: int = 0
+
+
+@dataclass
+class LauncherAction:
+    """Single context action shown in a Launcher item's secondary action menu (Ctrl+Enter or /)."""
+
+    id: str
+    title: str
+    subtitle: str
+    icon_key: str
+    color_key: str
+    kind: str  # "run_args" | "run_admin" | "open_dir" | "open_terminal" | "copy_text" | "toggle_topmost" | "fav_action" | "close_window"
+    payload: Any = None
+    ask_args: bool = False
+    args_hint: str = ""
+    keywords: str = ""
 
 
 _DIRECT_EXEC_EXTS = {".exe", ".com", ".lnk", ".bat", ".cmd", ".ahk", ".msc", ".cpl", ".url"}
@@ -782,3 +801,457 @@ class LauncherEngine:
                 on_done(ok, msg)
 
         threading.Thread(target=_run, name="launcher-open-dir", daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Secondary Action Menu (Ctrl+Enter) & Direct Argument Input (/)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _resolve_item_target(item: LauncherResult) -> tuple[str, str]:
+        """Return ``(raw_command_or_path, containing_dir_if_exists)`` for *item*."""
+        raw = ""
+        if item.kind == "app":
+            raw = str(item.payload.path)
+        elif item.kind == "sys_cmd":
+            raw = str(item.payload)
+        elif item.kind == "win_setting":
+            raw = str(item.payload.command)
+        elif item.kind == "favorite":
+            raw = str(item.payload.command)
+        elif item.kind == "window":
+            raw = str(getattr(item.payload, "exe_path", "") or "")
+        elif item.kind == "calc":
+            raw = str(item.payload)
+
+        expanded = os.path.expandvars(raw).strip()
+        folder = ""
+        if expanded:
+            if os.path.isdir(expanded):
+                folder = expanded
+            elif os.path.isfile(expanded):
+                folder = str(Path(expanded).parent)
+            else:
+                # Try resolving bare executable name like "notepad.exe" via PATH
+                first_tok = expanded.split()[0].strip('"')
+                found = shutil.which(first_tok)
+                if found and os.path.isfile(found):
+                    folder = str(Path(found).parent)
+        return expanded, folder
+
+    @staticmethod
+    def _is_executable_target(raw: str) -> bool:
+        s = raw.strip().strip('"').lower()
+        if not s or s.startswith(("ms-settings:", "http://", "https://")):
+            return False
+        first = s.split()[0].strip('"')
+        ext = Path(first).suffix.lower()
+        return ext in (".exe", ".bat", ".cmd", ".com", ".lnk")
+
+    def supports_direct_args(self, item: LauncherResult) -> tuple[bool, str]:
+        """Return ``(True, placeholder_hint)`` if pressing ``/`` on *item* should open direct argument input."""
+        if item.kind == "sys_cmd":
+            return True, f"输入 {Path(str(item.payload)).name} 的命令行参数，回车运行…"
+        if item.kind == "app":
+            return True, f"输入 {item.title} 的启动参数，回车运行…"
+        if item.kind == "win_setting":
+            cmd = str(item.payload.command).strip()
+            if self._is_executable_target(cmd) and " " not in cmd:
+                return True, f"输入 {cmd} 的命令行参数，回车运行…"
+            return False, ""
+        if item.kind == "favorite":
+            fav: FavoriteItem = item.payload
+            if fav.ask_args:
+                return True, fav.args_hint or f"输入 {fav.name} 的参数，回车运行…"
+            expanded = os.path.expandvars(fav.command).strip()
+            if self._is_executable_target(expanded) and not os.path.isdir(expanded):
+                return True, fav.args_hint or f"输入 {fav.name} 的启动参数，回车运行…"
+            return False, ""
+        return False, ""
+
+    def get_item_actions(self, item: LauncherResult, *, query: str = "") -> list[LauncherAction]:
+        """Build the non-redundant secondary action list for *item* (no duplicate 'Run/Open')."""
+        actions: list[LauncherAction] = []
+        target, folder = self._resolve_item_target(item)
+
+        if item.kind == "calc":
+            val_str = str(item.payload)
+            try:
+                num = int(val_str) if val_str.lstrip("-").isdigit() else None
+            except ValueError:
+                num = None
+            if num is not None:
+                hx = hex(num)
+                bn = bin(num)
+                actions.append(
+                    LauncherAction(
+                        id="calc:hex",
+                        title=f"复制为十六进制 ({hx}) · Copy Hex",
+                        subtitle=hx,
+                        icon_key="copy",
+                        color_key="cyan",
+                        kind="copy_text",
+                        payload=hx,
+                        keywords="hex 16 十六进制 copy",
+                    )
+                )
+                actions.append(
+                    LauncherAction(
+                        id="calc:bin",
+                        title=f"复制为二进制 ({bn}) · Copy Binary",
+                        subtitle=bn,
+                        icon_key="copy",
+                        color_key="purple",
+                        kind="copy_text",
+                        payload=bn,
+                        keywords="bin 2 二进制 copy",
+                    )
+                )
+            full_eq = f"{query.strip()} = {val_str}" if query.strip() else val_str
+            actions.append(
+                LauncherAction(
+                    id="calc:expr",
+                    title="复制完整算式与结果 · Copy Expression & Result",
+                    subtitle=full_eq,
+                    icon_key="copy",
+                    color_key="accent",
+                    kind="copy_text",
+                    payload=full_eq,
+                    keywords="expr formula 算式 copy",
+                )
+            )
+            return actions
+
+        if item.kind == "window":
+            w: OpenWindowInfo = item.payload
+            if folder:
+                actions.append(
+                    LauncherAction(
+                        id="win:open_dir",
+                        title="打开进程所在目录 · Open Process Folder",
+                        subtitle=folder,
+                        icon_key="folder",
+                        color_key="amber",
+                        kind="open_dir",
+                        payload=folder,
+                        keywords="folder dir explorer 目录 路径",
+                    )
+                )
+            actions.append(
+                LauncherAction(
+                    id="win:close",
+                    title="关闭窗口 · Close Window",
+                    subtitle=f"向 {w.process or w.title} 发送关闭请求 (WM_CLOSE)",
+                    icon_key="clear",
+                    color_key="amber",
+                    kind="close_window",
+                    payload=w,
+                    keywords="close quit kill 关闭 退出",
+                )
+            )
+            actions.append(
+                LauncherAction(
+                    id="win:copy_title",
+                    title="复制窗口标题 · Copy Window Title",
+                    subtitle=w.title,
+                    icon_key="copy",
+                    color_key="accent",
+                    kind="copy_text",
+                    payload=w.title,
+                    keywords="copy title 标题 复制",
+                )
+            )
+            if target:
+                actions.append(
+                    LauncherAction(
+                        id="win:copy_path",
+                        title="复制进程路径 · Copy Process Path",
+                        subtitle=target,
+                        icon_key="copy",
+                        color_key="cyan",
+                        kind="copy_text",
+                        payload=target,
+                        keywords="copy path exe 路径 复制",
+                    )
+                )
+            return actions
+
+        # Custom TOML sub-actions for Favorites come FIRST
+        if item.kind == "favorite":
+            fav: FavoriteItem = item.payload
+            for idx_a, fa in enumerate(fav.actions):
+                actions.append(
+                    LauncherAction(
+                        id=f"fav_act:{idx_a}:{fa.name}",
+                        title=fa.name,
+                        subtitle=fa.subtitle or fa.command,
+                        icon_key="play" if not fa.ask_args else "console",
+                        color_key="teal" if fa.ask_args else "accent",
+                        kind="fav_action",
+                        payload=fa,
+                        ask_args=fa.ask_args,
+                        args_hint=fa.args_hint or f"输入「{fa.name}」的参数，回车执行…",
+                        keywords=f"{fa.keywords} {fa.command}",
+                    )
+                )
+
+        # Standard extended actions for app / sys_cmd / win_setting / favorite
+        is_exec = self._is_executable_target(target)
+        is_msc_or_cpl = Path(target.strip().strip('"').split()[0]).suffix.lower() in (".msc", ".cpl") if target else False
+
+        if item.kind in ("app", "sys_cmd", "win_setting", "favorite"):
+            if is_exec or is_msc_or_cpl:
+                actions.append(
+                    LauncherAction(
+                        id="act:admin",
+                        title="以管理员身份运行 · Run as Administrator",
+                        subtitle=f"UAC 提权运行: {target}",
+                        icon_key="tools",
+                        color_key="amber",
+                        kind="run_admin",
+                        payload=target,
+                        keywords="admin uac root elevate 管理员 提权",
+                    )
+                )
+            if folder:
+                actions.append(
+                    LauncherAction(
+                        id="act:open_dir",
+                        title="打开所在目录 · Open Containing Folder",
+                        subtitle=folder,
+                        icon_key="folder",
+                        color_key="amber",
+                        kind="open_dir",
+                        payload=folder,
+                        keywords="folder dir explorer dc 目录 文件夹",
+                    )
+                )
+                actions.append(
+                    LauncherAction(
+                        id="act:open_term",
+                        title="在终端中打开目录 · Open Folder in Terminal",
+                        subtitle=f"wt -d {folder}",
+                        icon_key="dev",
+                        color_key="teal",
+                        kind="open_terminal",
+                        payload=folder,
+                        keywords="terminal wt cmd powershell 终端 命令行",
+                    )
+                )
+            can_args, args_hint = self.supports_direct_args(item)
+            if can_args:
+                actions.append(
+                    LauncherAction(
+                        id="act:run_args",
+                        title="带参数运行… · Run with Arguments…",
+                        subtitle="输入命令行参数后直接运行 (也可在列表按 / 直达)",
+                        icon_key="console",
+                        color_key="cyan",
+                        kind="run_args",
+                        payload=target,
+                        ask_args=True,
+                        args_hint=args_hint,
+                        keywords="args arguments params 参数 命令行",
+                    )
+                )
+            if target:
+                actions.append(
+                    LauncherAction(
+                        id="act:copy",
+                        title="复制路径 / 命令 · Copy Path or Command",
+                        subtitle=target,
+                        icon_key="copy",
+                        color_key="purple",
+                        kind="copy_text",
+                        payload=target,
+                        keywords="copy path command 复制 路径 命令",
+                    )
+                )
+
+        if item.kind not in ("calc", "commander_reload", "window"):
+            pinned = self.is_topmost_for(query, item.id)
+            actions.append(
+                LauncherAction(
+                    id="act:topmost",
+                    title="取消当前搜索置顶 · Unpin from Query" if pinned else "设为当前搜索置顶 · Pin as Topmost",
+                    subtitle=f"关键词: 「{query.strip() or '全部'}」",
+                    icon_key="star",
+                    color_key="teal",
+                    kind="toggle_topmost",
+                    payload=query,
+                    keywords="pin topmost 置顶",
+                )
+            )
+        return actions
+
+    def filter_item_actions(self, actions: list[LauncherAction], filter_q: str) -> list[LauncherAction]:
+        fq = filter_q.strip()
+        if not fq:
+            return list(actions)
+        scored: list[tuple[int, int, LauncherAction]] = []
+        for idx, act in enumerate(actions):
+            sc = self._score_fields(fq, act.title, act.keywords, act.subtitle)
+            if sc >= MIN_SCORE:
+                scored.append((sc, -idx, act))
+        scored.sort(key=lambda t: (-t[0], -t[1]))
+        return [a for _, _, a in scored]
+
+    @staticmethod
+    def _launch_as_admin_sync(raw_cmd: str, args_text: str = "") -> tuple[bool, str]:
+        cmd = os.path.expandvars(raw_cmd).strip()
+        if not cmd:
+            return False, "命令为空"
+        exe = cmd
+        params = args_text.strip()
+        if not os.path.exists(cmd):
+            try:
+                parts = shlex.split(cmd, posix=False)
+                if parts:
+                    exe = parts[0].strip('"')
+                    rest = " ".join(parts[1:])
+                    params = f"{rest} {params}".strip() if rest else params
+            except ValueError:
+                pass
+        cwd = str(Path(exe).parent) if os.path.isfile(exe) else None
+        try:
+            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params or None, cwd, 1)
+            if rc > 32:
+                return True, f"已以管理员身份启动: {Path(exe).name}"
+            return False, f"管理员启动被取消或失败 (code={rc})"
+        except Exception as exc:
+            return False, f"管理员启动失败: {exc}"
+
+    def execute_with_args(
+        self,
+        item: LauncherResult,
+        args_text: str,
+        *,
+        on_done: Callable[[bool, str], None] | None = None,
+    ) -> None:
+        """Run *item* with command-line *args_text*."""
+        self.record_use(item.id)
+        target, folder = self._resolve_item_target(item)
+        extra = expand_template_vars(args_text.strip())
+        if item.kind == "favorite":
+            fav: FavoriteItem = item.payload
+            raw = fav.command
+            if "{args}" in raw:
+                final_cmd = expand_template_vars(
+                    raw.replace("{args}", extra).replace("{target}", target).replace("{dir}", folder).replace("{name}", fav.name)
+                )
+            else:
+                quoted = f'"{target}"' if (" " in target and not target.startswith('"')) else target
+                final_cmd = f"{quoted} {extra}".strip()
+            explicit_opener = fav.opener
+        else:
+            quoted = f'"{target}"' if (" " in target and not target.startswith('"')) else target
+            final_cmd = f"{quoted} {extra}".strip()
+            explicit_opener = "system"
+
+        openers_snap = list(self.config.openers)
+
+        def _run() -> None:
+            ok, msg = _launch_command_detached(final_cmd, openers=openers_snap, explicit_opener=explicit_opener)
+            self._log("ok" if ok else "err", "LAUNCH", msg)
+            if on_done is not None:
+                on_done(ok, msg)
+
+        threading.Thread(target=_run, name="launcher-exec-args", daemon=True).start()
+
+    def execute_item_action(
+        self,
+        item: LauncherResult,
+        action: LauncherAction,
+        *,
+        args_text: str = "",
+        query: str = "",
+        on_copy: Callable[[str], None] | None = None,
+        on_done: Callable[[bool, str], None] | None = None,
+    ) -> None:
+        """Execute a selected context *action* on *item*."""
+        if action.kind == "copy_text":
+            txt = str(action.payload or "")
+            if on_copy is not None:
+                on_copy(txt)
+            if on_done is not None:
+                on_done(True, f"已复制: {txt[:48]}")
+            return
+
+        if action.kind == "toggle_topmost":
+            pinned = self.toggle_topmost(query, item.id)
+            if on_done is not None:
+                on_done(True, f"已置顶「{item.title}」" if pinned else f"已取消「{item.title}」的置顶")
+            return
+
+        if action.kind == "open_dir":
+            self.open_folder_with_opener(str(action.payload), on_done=on_done)
+            return
+
+        if action.kind == "open_terminal":
+            folder = str(action.payload)
+            wt_bin = shutil.which("wt.exe") or shutil.which("wt")
+            cmd = f'"{wt_bin}" -d "{folder}"' if wt_bin else f'cmd.exe /k cd /d "{folder}"'
+
+            def _run_term() -> None:
+                ok, msg = _launch_command_detached(cmd, explicit_opener="system")
+                self._log("ok" if ok else "err", "LAUNCH", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_run_term, name="launcher-term", daemon=True).start()
+            return
+
+        if action.kind == "close_window":
+            w: OpenWindowInfo = action.payload
+            WM_CLOSE = 0x0010
+            ok = bool(ctypes.windll.user32.PostMessageW(w.hwnd, WM_CLOSE, 0, 0))
+            if on_done is not None:
+                on_done(ok, f"已发送关闭请求: {w.title}" if ok else f"关闭窗口失败: {w.title}")
+            return
+
+        if action.kind == "run_admin":
+            raw = str(action.payload)
+
+            def _run_adm() -> None:
+                ok, msg = self._launch_as_admin_sync(raw, args_text=args_text)
+                self._log("ok" if ok else "err", "LAUNCH", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_run_adm, name="launcher-admin", daemon=True).start()
+            return
+
+        if action.kind == "run_args":
+            self.execute_with_args(item, args_text, on_done=on_done)
+            return
+
+        if action.kind == "fav_action":
+            fa: FavoriteAction = action.payload
+            target, folder = self._resolve_item_target(item)
+            extra = expand_template_vars(args_text.strip())
+            cmd_tpl = fa.command
+            final_cmd = expand_template_vars(
+                cmd_tpl.replace("{target}", target)
+                .replace("{dir}", folder)
+                .replace("{name}", item.title)
+                .replace("{args}", extra)
+            )
+            if fa.admin:
+                def _run_fa_adm() -> None:
+                    ok, msg = self._launch_as_admin_sync(final_cmd)
+                    self._log("ok" if ok else "err", "LAUNCH", msg)
+                    if on_done is not None:
+                        on_done(ok, msg)
+
+                threading.Thread(target=_run_fa_adm, name="launcher-fav-admin", daemon=True).start()
+                return
+            openers_snap = list(self.config.openers)
+
+            def _run_fa() -> None:
+                ok, msg = _launch_command_detached(
+                    final_cmd, openers=openers_snap, explicit_opener=fa.opener
+                )
+                self._log("ok" if ok else "err", "LAUNCH", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_run_fa, name="launcher-fav-act", daemon=True).start()
+            return

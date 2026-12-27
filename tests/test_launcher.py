@@ -296,6 +296,102 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
             # Explicit "system" bypasses openers
             self.assertIsNone(resolve_opener_argv(str(tdir), openers, explicit_opener="system"))
 
+    def test_favorite_actions_and_drilldown_ui(self) -> None:
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME, FontManager
+        from app.launcher.config import FavoriteAction, FavoriteItem, LauncherGroup, load_favorites, save_favorites
+        from app.launcher.provider import LauncherResult
+        from app.ui.launcher_view import LauncherOverlayView
+
+        # 1. FavoriteAction TOML round-trip
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "favorites.toml"
+            fav = FavoriteItem(
+                name="MyProject",
+                command=td,
+                group="dev",
+                actions=[
+                    FavoriteAction("用 VS Code 打开", 'code "{target}"', keywords="vscode"),
+                    FavoriteAction("带参数运行", 'python "{target}\\run.py" {args}', ask_args=True, args_hint="--debug"),
+                ],
+            )
+            save_favorites([LauncherGroup("dev", "开发", "dev", "cyan")], [fav], p)
+            _grps, loaded = load_favorites(p)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(len(loaded[0].actions), 2)
+            self.assertTrue(loaded[0].actions[1].ask_args)
+            self.assertEqual(loaded[0].actions[1].args_hint, "--debug")
+
+            # 2. Context actions ordering: custom favorite actions FIRST, no redundant Run/Open
+            eng = LauncherEngine(REPO_CONFIGS)
+            fav_res = LauncherResult("fav:0", fav.name, fav.command, "dev", "开发", "dev", "cyan", "favorite", 100, fav)
+            acts = eng.get_item_actions(fav_res)
+            self.assertEqual(acts[0].title, "用 VS Code 打开")
+            self.assertEqual(acts[1].title, "带参数运行")
+            self.assertFalse(any(a.title.startswith("运行") or a.title == "打开" for a in acts))
+
+            # 3. Direct args supported for sys_cmd / executable win_setting
+            sys_res = LauncherResult("syscmd:ping", "ping.exe", r"C:\Windows\System32\ping.exe", "app", "系统命令", "app", "teal", "sys_cmd", 115, r"C:\Windows\System32\ping.exe")
+            self.assertTrue(eng.supports_direct_args(sys_res)[0])
+            sys_acts = eng.get_item_actions(sys_res)
+            self.assertTrue(any(a.kind == "run_admin" for a in sys_acts))
+            self.assertTrue(any(a.kind == "open_dir" for a in sys_acts))
+
+            # 4. Headless ImGui drill-down (/ -> direct args, Esc -> list, Ctrl+Enter -> actions)
+            ctx = imgui.create_context()
+            io = imgui.get_io()
+            io.display_size = (900, 700)
+            io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+            try:
+                fonts = FontManager()
+                fonts.register_ui_variant("launcher_input", delta_px=3.0)
+                fonts.load_fonts()
+                view = LauncherOverlayView(
+                    launcher=eng,
+                    on_open_full_ui=lambda: None,
+                    on_dismiss=lambda _r: None,
+                    toast=lambda _m, _t: None,
+                )
+                view.query = "notepad"
+
+                def _frame() -> None:
+                    io.delta_time = 1 / 60
+                    imgui.new_frame()
+                    imgui.set_next_window_size(ImVec2(760, 560))
+                    imgui.begin("##test_ld")
+                    view.render(DARK_THEME, fonts)
+                    imgui.end()
+                    imgui.end_frame()
+
+                _frame()
+                # Press '/' on notepad.exe -> directly enters 'args' mode!
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+                self.assertEqual(view._drill_mode, "args")
+
+                # Press Esc -> returns to 'list' preserving query 'notepad'
+                io.add_key_event(imgui.Key.escape, True)
+                _frame()
+                io.add_key_event(imgui.Key.escape, False)
+                _frame()
+                self.assertEqual(view._drill_mode, "list")
+                self.assertEqual(view.query, "notepad")
+
+                # Press Ctrl+Enter -> enters 'actions' menu!
+                io.add_key_event(imgui.Key.mod_ctrl, True)
+                io.add_key_event(imgui.Key.enter, True)
+                _frame()
+                io.add_key_event(imgui.Key.enter, False)
+                io.add_key_event(imgui.Key.mod_ctrl, False)
+                _frame()
+                self.assertEqual(view._drill_mode, "actions")
+                self.assertTrue(len(view._drill_actions) >= 3)
+            finally:
+                imgui.destroy_context(ctx)
+                Path("imgui.ini").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

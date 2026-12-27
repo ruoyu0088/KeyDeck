@@ -37,6 +37,20 @@ class LauncherGroup:
 
 
 @dataclass
+class FavoriteAction:
+    """Custom sub-action under a FavoriteItem (``[[items.actions]]`` in favorites.toml)."""
+
+    name: str
+    command: str
+    subtitle: str = ""
+    keywords: str = ""
+    ask_args: bool = False
+    args_hint: str = ""
+    admin: bool = False
+    opener: str = ""
+
+
+@dataclass
 class FavoriteItem:
     name: str
     command: str
@@ -45,6 +59,9 @@ class FavoriteItem:
     keywords: str = ""
     enabled: bool = True
     opener: str = ""  # "" = auto by type, "system" = force OS default, or OpenerRule.id
+    ask_args: bool = False  # True -> pressing '/' enters direct argument input for this favorite
+    args_hint: str = ""
+    actions: list[FavoriteAction] = field(default_factory=list)
     source: str = field(default="local", compare=False)  # "repo" | "local" (not serialized)
 
 
@@ -360,6 +377,23 @@ def _parse_favorites_dict(data: dict, *, default_source: str = "repo") -> tuple[
     items: list[FavoriteItem] = []
     for it in data.get("items", []):
         if isinstance(it, dict) and str(it.get("name", "")).strip():
+            raw_actions = it.get("actions", [])
+            parsed_actions: list[FavoriteAction] = []
+            if isinstance(raw_actions, list):
+                for act in raw_actions:
+                    if isinstance(act, dict) and str(act.get("name", "")).strip() and str(act.get("command", "")).strip():
+                        parsed_actions.append(
+                            FavoriteAction(
+                                name=str(act["name"]).strip(),
+                                command=str(act["command"]).strip(),
+                                subtitle=str(act.get("subtitle", "")).strip(),
+                                keywords=str(act.get("keywords", "")).strip(),
+                                ask_args=bool(act.get("ask_args", False)),
+                                args_hint=str(act.get("args_hint", "")).strip(),
+                                admin=bool(act.get("admin", False)),
+                                opener=str(act.get("opener", "")).strip(),
+                            )
+                        )
             items.append(
                 FavoriteItem(
                     name=str(it["name"]).strip(),
@@ -369,6 +403,9 @@ def _parse_favorites_dict(data: dict, *, default_source: str = "repo") -> tuple[
                     keywords=str(it.get("keywords", "")).strip(),
                     enabled=bool(it.get("enabled", True)),
                     opener=str(it.get("opener", "")).strip(),
+                    ask_args=bool(it.get("ask_args", False)),
+                    args_hint=str(it.get("args_hint", "")).strip(),
+                    actions=parsed_actions,
                     source=str(it.get("_source", default_source)),
                 )
             )
@@ -486,7 +523,30 @@ def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path:
         ])
         if it.opener:
             lines.append(f"opener = {_toml_val(it.opener)}")
+        if it.ask_args:
+            lines.append("ask_args = true")
+        if it.args_hint:
+            lines.append(f"args_hint = {_toml_val(it.args_hint)}")
         lines.append(f"enabled = {_toml_val(bool(it.enabled))}")
+        for act in it.actions:
+            lines.extend([
+                "",
+                "  [[items.actions]]",
+                f"  name = {_toml_val(act.name)}",
+                f"  command = {_toml_val(act.command)}",
+            ])
+            if act.subtitle:
+                lines.append(f"  subtitle = {_toml_val(act.subtitle)}")
+            if act.keywords:
+                lines.append(f"  keywords = {_toml_val(act.keywords)}")
+            if act.ask_args:
+                lines.append("  ask_args = true")
+            if act.args_hint:
+                lines.append(f"  args_hint = {_toml_val(act.args_hint)}")
+            if act.admin:
+                lines.append("  admin = true")
+            if act.opener:
+                lines.append(f"  opener = {_toml_val(act.opener)}")
     lines.append("")
     text = "\n".join(lines)
     tomllib.loads(text)

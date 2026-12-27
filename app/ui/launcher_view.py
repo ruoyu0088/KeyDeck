@@ -11,7 +11,7 @@ from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, draw_
 
 from ..core.app_log import log_event
 from ..core.keymap import WindowInfo
-from ..launcher.provider import LauncherEngine, LauncherResult
+from ..launcher.provider import LauncherAction, LauncherEngine, LauncherResult
 from .app_icon_cache import AppIconCache
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
 
@@ -42,6 +42,18 @@ class LauncherOverlayView:
         self.target_win: WindowInfo | None = None
         self.icon_cache = AppIconCache()
 
+        # Drill-down state: "list" | "actions" (Ctrl+Enter) | "args" (/ direct or from action)
+        self._drill_mode: str = "list"
+        self._drill_item: LauncherResult | None = None
+        self._drill_actions: list[LauncherAction] = []
+        self._drill_action_idx: int = 0
+        self._drill_filter: str = ""
+        self._drill_args: str = ""
+        self._drill_args_hint: str = ""
+        self._drill_args_action: LauncherAction | None = None
+        self._drill_return_mode: str = "list"
+        self._swallow_leading_slash: bool = False
+
     def destroy(self) -> None:
         self.icon_cache.destroy()
 
@@ -54,6 +66,16 @@ class LauncherOverlayView:
         self._want_focus = True
         self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
+        self._drill_mode = "list"
+        self._drill_item = None
+        self._drill_actions = []
+        self._drill_action_idx = 0
+        self._drill_filter = ""
+        self._drill_args = ""
+        self._drill_args_hint = ""
+        self._drill_args_action = None
+        self._drill_return_mode = "list"
+        self._swallow_leading_slash = False
         self.launcher.refresh_windows(exclude_pid=os.getpid())
         log_event(
             "LAUNCH",
@@ -74,8 +96,90 @@ class LauncherOverlayView:
             ("favorites", f"收藏 {cfg.favorites_prefix}"),
         ]
 
+    def _should_allow_slash_drill(self, item: LauncherResult) -> bool:
+        """Avoid hijacking '/' when typing arithmetic expressions or URLs/paths."""
+        if item.kind == "calc":
+            return False
+        q = self.query.strip()
+        if not q:
+            return True
+        if q[0].isdigit() or q[0] in ("(", "-", "+"):
+            return False
+        if "://" in q or ":/" in q or ":\\" in q:
+            return False
+        return True
+
+    def _enter_actions_menu(self, item: LauncherResult, *, from_slash: bool = False) -> None:
+        actions = self.launcher.get_item_actions(item, query=self.query)
+        if not actions:
+            self.toast("该项目没有更多扩展动作", "info")
+            return
+        self._drill_mode = "actions"
+        self._drill_item = item
+        self._drill_actions = actions
+        self._drill_action_idx = 0
+        self._drill_filter = ""
+        self._drill_args_action = None
+        self._input_ver += 1
+        self._want_focus = True
+        self._focus_after_frames = 0
+        self._swallow_leading_slash = from_slash
+        log_event("LAUNCH", "ENTER_ACTIONS", id=item.id, count=len(actions))
+
+    def _enter_args_mode(
+        self,
+        item: LauncherResult,
+        *,
+        hint: str,
+        action: LauncherAction | None = None,
+        return_mode: str = "list",
+        from_slash: bool = False,
+    ) -> None:
+        self._drill_mode = "args"
+        self._drill_item = item
+        self._drill_args = ""
+        self._drill_args_hint = hint or f"输入 {item.title} 的参数，回车运行…"
+        self._drill_args_action = action
+        self._drill_return_mode = return_mode
+        self._input_ver += 1
+        self._want_focus = True
+        self._focus_after_frames = 0
+        self._swallow_leading_slash = from_slash
+        log_event("LAUNCH", "ENTER_ARGS", id=item.id, action=action.id if action else "direct")
+
+    def _enter_slash_drill(self, item: LauncherResult) -> None:
+        can_args, hint = self.launcher.supports_direct_args(item)
+        if can_args:
+            self._enter_args_mode(item, hint=hint, action=None, return_mode="list", from_slash=True)
+        else:
+            self._enter_actions_menu(item, from_slash=True)
+
+    def _leave_drill(self) -> None:
+        if self._drill_mode == "args" and self._drill_return_mode == "actions" and self._drill_item is not None:
+            self._drill_mode = "actions"
+            self._drill_args = ""
+            self._drill_args_action = None
+            self._input_ver += 1
+            self._want_focus = True
+            self._focus_after_frames = 0
+            return
+        self._drill_mode = "list"
+        self._drill_item = None
+        self._drill_actions = []
+        self._drill_action_idx = 0
+        self._drill_filter = ""
+        self._drill_args = ""
+        self._drill_args_action = None
+        self._input_ver += 1
+        self._want_focus = True
+        self._focus_after_frames = 0
+
     def render(self, theme: ThemePalette, fonts: FontManager) -> None:
         self.icon_cache.poll_uploads()
+        if self._drill_mode in ("actions", "args") and self._drill_item is not None:
+            self._render_drill_view(theme, fonts)
+            return
+
         cats = self._category_tabs()
         cat_ids = [c[0] for c in cats]
         if self.category not in cat_ids:
@@ -109,6 +213,7 @@ class LauncherOverlayView:
             )
 
         # Keyboard shortcuts inside Launcher
+        io_top = imgui.get_io()
         if imgui.is_key_pressed(imgui.Key.f1, False):
             self.on_open_full_ui()
             return
@@ -119,19 +224,29 @@ class LauncherOverlayView:
             self.selected_idx = (self.selected_idx - 1) % len(items)
             self._scroll_to_selected = True
         elif imgui.is_key_pressed(imgui.Key.tab, False):
-            shift = imgui.get_io().key_shift
+            shift = io_top.key_shift
             cur = cat_ids.index(self.category)
             self.category = cat_ids[(cur - 1 if shift else cur + 1) % len(cat_ids)]
             self.selected_idx = 0
             self._want_focus = True
-        elif imgui.is_key_pressed(imgui.Key.t, False) and imgui.get_io().key_ctrl and items:
+        elif imgui.is_key_pressed(imgui.Key.t, False) and io_top.key_ctrl and items:
             self._toggle_topmost(items[self.selected_idx])
-        elif imgui.is_key_pressed(imgui.Key.c, False) and imgui.get_io().key_ctrl and items:
+        elif imgui.is_key_pressed(imgui.Key.c, False) and io_top.key_ctrl and items:
             if not self.query:  # don't hijack Ctrl+C when copying query text
                 sel = items[self.selected_idx]
                 txt = str(sel.payload) if sel.kind == "calc" else sel.subtitle
                 copy_text(txt)
                 self.toast(f"已复制: {txt[:48]}", "info")
+        elif (
+            items
+            and not io_top.key_ctrl
+            and not io_top.key_alt
+            and not io_top.key_shift
+            and (imgui.is_key_pressed(imgui.Key.slash, False) or imgui.is_key_pressed(imgui.Key.keypad_divide, False))
+            and self._should_allow_slash_drill(items[self.selected_idx])
+        ):
+            self._enter_slash_drill(items[self.selected_idx])
+            return
         elif imgui.is_key_pressed(imgui.Key.escape, False):
             if self.query:
                 self.query = ""
@@ -142,6 +257,13 @@ class LauncherOverlayView:
             else:
                 self.on_dismiss(True)
                 return
+        elif (
+            io_top.key_ctrl
+            and (imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False))
+            and items
+        ):
+            self._enter_actions_menu(items[self.selected_idx])
+            return
         elif (
             imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
         ) and items:
@@ -386,7 +508,7 @@ class LauncherOverlayView:
 
         # ---- 4. Footer ----
         with fonts.use_ui(sub_sz):
-            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 执行 · F1 设置 · Ctrl+T / 右键置顶 · Tab 切分类 · Esc 关闭")
+            imgui.text_colored(theme.text_muted, "↑↓ 选择 · Enter 运行 · / 输参数 · Ctrl+Enter 更多动作 · Tab 切分类 · Esc 关闭")
             cnt_txt = f"共 {len(items)} 项"
             cw = imgui.calc_text_size(cnt_txt).x
             rx = imgui.get_window_width() - imgui.get_style().window_padding.x - cw
@@ -479,3 +601,240 @@ class LauncherOverlayView:
                 self.toast(res_msg, "ok" if ok else "err"),
             ),
         )
+
+    def _execute_drill_action(self, item: LauncherResult, action: LauncherAction, *, args_text: str = "") -> None:
+        if action.ask_args and not args_text and self._drill_mode == "actions":
+            self._enter_args_mode(
+                item,
+                hint=action.args_hint or f"输入「{action.title}」的参数，回车执行…",
+                action=action,
+                return_mode="actions",
+            )
+            return
+        log_event("LAUNCH", "EXEC_ACTION", id=item.id, action=action.id, args=args_text)
+        keep_open = action.kind == "toggle_topmost"
+        if not keep_open:
+            self.on_dismiss(False)
+        self.launcher.execute_item_action(
+            item,
+            action,
+            args_text=args_text,
+            query=self.query,
+            on_copy=copy_text,
+            on_done=lambda ok, res_msg: (
+                log_event("LAUNCH", "ACTION_DONE", level="ok" if ok else "err", action=action.id, ok=ok, detail=res_msg),
+                self.toast(res_msg, "ok" if ok else "err"),
+            ),
+        )
+        if keep_open:
+            self._drill_actions = self.launcher.get_item_actions(item, query=self.query)
+
+    def _render_drill_view(self, theme: ThemePalette, fonts: FontManager) -> None:
+        """Render Level-2 Action Menu (Ctrl+Enter) or Level-3 Direct Argument Input (/)."""
+        item = self._drill_item
+        assert item is not None
+
+        cfg_sz = int(getattr(self.launcher.config, "font_size", 0) or 0)
+        base_sz = int(cfg_sz) if cfg_sz >= 12 else int(round(fonts.ui_size))
+        input_sz = float(max(12, base_sz))
+        title_sz = float(max(12, base_sz))
+        sub_sz = float(max(11, base_sz - 3))
+        pill_sz = float(max(11, base_sz - 3))
+
+        is_args = self._drill_mode == "args"
+        filtered_actions = (
+            []
+            if is_args
+            else self.launcher.filter_item_actions(self._drill_actions, self._drill_filter)
+        )
+        if filtered_actions:
+            self._drill_action_idx = max(0, min(self._drill_action_idx, len(filtered_actions) - 1))
+        else:
+            self._drill_action_idx = 0
+
+        # Keyboard handling in drill mode
+        io = imgui.get_io()
+        if imgui.is_key_pressed(imgui.Key.f1, False):
+            self.on_open_full_ui()
+            return
+        if imgui.is_key_pressed(imgui.Key.escape, False):
+            self._leave_drill()
+            return
+        cur_buf = self._drill_args if is_args else self._drill_filter
+        if not cur_buf and imgui.is_key_pressed(imgui.Key.backspace, False):
+            self._leave_drill()
+            return
+
+        if not is_args:
+            if imgui.is_key_pressed(imgui.Key.down_arrow, True) and filtered_actions:
+                self._drill_action_idx = (self._drill_action_idx + 1) % len(filtered_actions)
+                self._scroll_to_selected = True
+            elif imgui.is_key_pressed(imgui.Key.up_arrow, True) and filtered_actions:
+                self._drill_action_idx = (self._drill_action_idx - 1) % len(filtered_actions)
+                self._scroll_to_selected = True
+            elif (
+                imgui.is_key_pressed(imgui.Key.enter, False)
+                or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
+            ) and filtered_actions:
+                self._execute_drill_action(item, filtered_actions[self._drill_action_idx])
+                return
+        else:
+            if imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False):
+                if self._drill_args_action is not None:
+                    self._execute_drill_action(item, self._drill_args_action, args_text=self._drill_args)
+                else:
+                    args_val = self._drill_args
+                    self.on_dismiss(False)
+                    self.launcher.execute_with_args(
+                        item,
+                        args_val,
+                        on_done=lambda ok, res_msg: (
+                            log_event("LAUNCH", "ARGS_DONE", level="ok" if ok else "err", id=item.id, ok=ok, detail=res_msg),
+                            self.toast(res_msg, "ok" if ok else "err"),
+                        ),
+                    )
+                return
+
+        # ---- 1. Breadcrumb Header + Sub-Input ----
+        with fonts.use_ui(pill_sz):
+            if imgui.small_button("← 返回##kd_drill_back"):
+                self._leave_drill()
+                return
+            imgui.same_line(0.0, 8.0)
+            crumb = (
+                f"{item.title}  ›  {self._drill_args_action.title if self._drill_args_action else '带参数运行'}"
+                if is_args
+                else f"{item.title}  ›  更多动作"
+            )
+            imgui.align_text_to_frame_padding()
+            imgui.text_colored(theme.accent, trim_label(crumb, max(160.0, imgui.get_content_region_avail().x - 16.0)))
+
+        imgui.spacing()
+
+        do_focus = False
+        if self._want_focus:
+            if self._focus_after_frames > 0:
+                self._focus_after_frames -= 1
+            else:
+                do_focus = True
+                self._want_focus = False
+
+        font_ctx = fonts.use_ui_variant("launcher_input") if cfg_sz < 12 else fonts.use_ui(input_sz)
+        with font_ctx:
+            if do_focus:
+                imgui.set_keyboard_focus_here()
+            imgui.set_next_item_width(-1.0)
+            imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
+            if is_args:
+                ch, nv = imgui.input_text_with_hint(
+                    f"##kd_launcher_args_{self._input_ver}",
+                    self._drill_args_hint,
+                    self._drill_args,
+                )
+                if ch:
+                    if self._swallow_leading_slash and nv == "/":
+                        nv = ""
+                        self._swallow_leading_slash = False
+                        self._input_ver += 1
+                        self._want_focus = True
+                    else:
+                        self._swallow_leading_slash = False
+                    self._drill_args = nv
+            else:
+                ch, nv = imgui.input_text_with_hint(
+                    f"##kd_launcher_actf_{self._input_ver}",
+                    "搜索动作（支持中文拼音/英文）…",
+                    self._drill_filter,
+                )
+                if ch:
+                    if self._swallow_leading_slash and nv == "/":
+                        nv = ""
+                        self._swallow_leading_slash = False
+                        self._input_ver += 1
+                        self._want_focus = True
+                    else:
+                        self._swallow_leading_slash = False
+                    self._drill_filter = nv
+                    self._drill_action_idx = 0
+            imgui.pop_style_var()
+
+        imgui.spacing()
+        imgui.separator()
+
+        # ---- 2. Body: Action Cards or Argument Preview ----
+        footer_h = max(22.0, sub_sz + 10.0)
+        body_h = max(80.0, imgui.get_content_region_avail().y - footer_h - 6.0)
+        imgui.begin_child("##kd_drill_body", ImVec2(0.0, body_h), imgui.ChildFlags_.none)
+        try:
+            if is_args:
+                imgui.spacing()
+                with fonts.use_ui(title_sz):
+                    imgui.text_colored(theme.teal, "即将执行的命令：")
+                imgui.spacing()
+                preview_base = (
+                    self._drill_args_action.subtitle
+                    if self._drill_args_action is not None
+                    else (item.subtitle or item.title)
+                )
+                preview_cmd = f"{preview_base}  {self._drill_args}".strip()
+                with fonts.use_ui(sub_sz):
+                    imgui.text_wrapped(preview_cmd)
+                imgui.spacing()
+                with fonts.use_ui(sub_sz):
+                    imgui.text_colored(theme.text_muted, "支持动态变量：{date} / {time} / {clipboard} · 按 Enter 立即执行，按 Esc 返回。")
+            elif not filtered_actions:
+                imgui.spacing()
+                with fonts.use_ui(title_sz):
+                    imgui.text_colored(theme.text_muted, "  没有匹配的动作。")
+            else:
+                dl = imgui.get_window_draw_list()
+                row_h = max(46.0, base_sz * 2.95)
+                for idx, act in enumerate(filtered_actions):
+                    sel = idx == self._drill_action_idx
+                    p0 = imgui.get_cursor_screen_pos()
+                    row_w = imgui.get_content_region_avail().x
+                    p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+
+                    if sel:
+                        bg = with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)
+                        dl.add_rect_filled(p0, p1, u32(bg), 7.0)
+                        dl.add_rect_filled(
+                            ImVec2(p0.x, p0.y + 6.0),
+                            ImVec2(p0.x + 3.0, p1.y - 6.0),
+                            u32(theme.accent),
+                            2.0,
+                        )
+                        if self._scroll_to_selected:
+                            imgui.set_scroll_here_y(0.5)
+                            self._scroll_to_selected = False
+
+                    if imgui.invisible_button(f"##l_act_{idx}", ImVec2(row_w, row_h)):
+                        self._drill_action_idx = idx
+                        self._execute_drill_action(item, act)
+                        break
+
+                    if imgui.is_item_hovered() and not sel:
+                        dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 7.0)
+
+                    icon_sz = min(32.0, max(24.0, base_sz * 1.85))
+                    ix = p0.x + 12.0
+                    iy = p0.y + (row_h - icon_sz) * 0.5
+                    draw_launcher_icon(dl, ix, iy, icon_sz, act.icon_key, act.color_key, theme)
+
+                    tx = ix + icon_sz + 12.0
+                    max_tw = max(80.0, p1.x - tx - 14.0)
+                    with fonts.use_ui(title_sz):
+                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), trim_label(act.title, max_tw))
+                    with fonts.use_ui(sub_sz):
+                        dl.add_text(ImVec2(tx, p0.y + row_h * 0.55), u32(theme.text_muted), trim_label(act.subtitle, max_tw))
+        finally:
+            imgui.end_child()
+
+        # ---- 3. Footer ----
+        with fonts.use_ui(sub_sz):
+            hint_txt = (
+                "Enter 带参数运行 · Esc / Backspace 返回上一级"
+                if is_args
+                else f"↑↓ 选择动作 · Enter 执行 · Esc / Backspace 返回列表 · 共 {len(filtered_actions)} 个动作"
+            )
+            imgui.text_colored(theme.text_muted, hint_txt)

@@ -257,13 +257,13 @@ class TomlEditorPanel(_KitTomlEditorPanel):
         cur_rel = self._current_rel_name
         kind = store.source_kind(cur_rel) if cur_rel else "missing"
 
-        # Handle F1 / F2 / Ctrl+S even when CodeEditor is focused (as long as no modal is open)
+        # Handle Alt+1 / Alt+2 layer switch even when CodeEditor is focused
         io = imgui.get_io()
         no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
-        if no_popup and not io.key_ctrl and not io.key_alt and not io.key_shift:
-            if imgui.is_key_pressed(imgui.Key.f1, False):
+        if no_popup and io.key_alt and not io.key_ctrl and not io.key_shift:
+            if imgui.is_key_pressed(imgui.Key._1, False):
                 self._switch_layer("local")
-            elif imgui.is_key_pressed(imgui.Key.f2, False):
+            elif imgui.is_key_pressed(imgui.Key._2, False):
                 self._switch_layer("repo")
 
         # Top layer switcher & actions bar
@@ -276,24 +276,24 @@ class TomlEditorPanel(_KitTomlEditorPanel):
 
             if in_local:
                 with accent_button(th):
-                    imgui.small_button("本地增量 F1##kd_layer_local")
+                    imgui.small_button("本地增量 Alt+1##kd_layer_local")
             else:
-                if imgui.small_button("本地增量 F1##kd_layer_local"):
+                if imgui.small_button("本地增量 Alt+1##kd_layer_local"):
                     self._switch_layer("local")
             if imgui.is_item_hovered():
-                imgui.set_tooltip(f"快捷键 F1：切换到 configs.local/{cur_rel}")
+                imgui.set_tooltip(f"快捷键 Alt+1：切换到 configs.local/{cur_rel}")
 
             imgui.same_line()
             imgui.begin_disabled(not has_repo)
             if not in_local:
                 with accent_button(th):
-                    imgui.small_button("仓库默认 F2##kd_layer_repo")
+                    imgui.small_button("仓库默认 Alt+2##kd_layer_repo")
             else:
-                if imgui.small_button("仓库默认 F2##kd_layer_repo"):
+                if imgui.small_button("仓库默认 Alt+2##kd_layer_repo"):
                     self._switch_layer("repo")
             imgui.end_disabled()
             if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-                imgui.set_tooltip(f"快捷键 F2：切换到 configs/{cur_rel}")
+                imgui.set_tooltip(f"快捷键 Alt+2：切换到 configs/{cur_rel}")
 
             imgui.same_line(0.0, 12.0)
             if in_local:

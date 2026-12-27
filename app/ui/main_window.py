@@ -1212,6 +1212,35 @@ class KeyboardStudioApp(DesktopApp):
         ):
             self.palette.open()
 
+        # F1..F10 switch main settings tabs quickly
+        if (
+            no_popup
+            and not io.key_ctrl
+            and not io.key_alt
+            and not io.key_shift
+            and self.engine.capture_mode == "none"
+        ):
+            _f_keys = (
+                imgui.Key.f1,
+                imgui.Key.f2,
+                imgui.Key.f3,
+                imgui.Key.f4,
+                imgui.Key.f5,
+                imgui.Key.f6,
+                imgui.Key.f7,
+                imgui.Key.f8,
+                imgui.Key.f9,
+                imgui.Key.f10,
+                imgui.Key.f11,
+                imgui.Key.f12,
+            )
+            for idx, fk in enumerate(_f_keys):
+                if idx >= len(self.tabs.tabs):
+                    break
+                if imgui.is_key_pressed(fk, False):
+                    self.tabs.select(self.tabs.tabs[idx].key)
+                    break
+
         # Esc hides to system tray ONLY when no modal/popup, text input, or capture is active
         if (
             imgui.is_key_pressed(imgui.Key.escape, False)

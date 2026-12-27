@@ -21,6 +21,12 @@ from app.screenshot.config import (
     save_screenshot_config,
     save_screenshot_config_delta,
 )
+from app.screenshot.editor import (
+    ANNOTATION_COLORS,
+    Annotation,
+    AnnotationHistory,
+    render_annotations_pil,
+)
 from app.screenshot.ocr import clean_ocr_text, ocr_pil_image
 
 
@@ -150,6 +156,42 @@ class TestScreenshotModules(unittest.TestCase):
 
     def test_clean_ocr_text(self) -> None:
         self.assertEqual(clean_ocr_text("你 好 世 界 Hello World\n第 二 行"), "你好世界 Hello World\n第二行")
+
+    def test_annotation_rasterizer_and_history(self) -> None:
+        base = Image.new("RGB", (300, 200), (240, 240, 240))
+        # Paint a contrasting stripe so mosaic changes pixels visibly
+        d = ImageDraw.Draw(base)
+        for x in range(180, 260, 4):
+            d.line([(x, 20), (x, 80)], fill=(20, 40, 200), width=2)
+
+        hist = AnnotationHistory()
+        annos = [
+            Annotation(kind="rect", color=ANNOTATION_COLORS[0][1], thickness=4, rect=(10, 10, 90, 70)),
+            Annotation(kind="ellipse", color=ANNOTATION_COLORS[1][1], thickness=3, rect=(100, 10, 170, 70)),
+            Annotation(kind="arrow", color=ANNOTATION_COLORS[2][1], thickness=4, rect=(20, 140, 120, 100)),
+            Annotation(kind="pen", color=ANNOTATION_COLORS[3][1], thickness=4, points=[(130, 110), (160, 140), (200, 120)]),
+            Annotation(kind="mosaic", rect=(180, 20, 260, 80), mosaic_size=12),
+            Annotation(kind="text", color=ANNOTATION_COLORS[0][1], rect=(20, 155, 20, 155), text="测试批注", font_size=22),
+        ]
+        for a in annos:
+            hist.push(a)
+        self.assertEqual(len(hist.items), 6)
+        self.assertTrue(hist.can_undo())
+        self.assertFalse(hist.can_redo())
+
+        out = render_annotations_pil(base, hist.items)
+        self.assertEqual(out.size, base.size)
+        self.assertNotEqual(out.tobytes(), base.tobytes())
+        # Rect border pixel at (10, 10) should be red
+        self.assertEqual(out.getpixel((10, 10)), (239, 68, 68))
+
+        self.assertTrue(hist.undo())
+        self.assertEqual(len(hist.items), 5)
+        self.assertTrue(hist.can_redo())
+        self.assertTrue(hist.redo())
+        self.assertEqual(len(hist.items), 6)
+        hist.clear()
+        self.assertEqual(len(hist.items), 0)
 
     def test_live_windows_ocr(self) -> None:
         from PIL import ImageFont
@@ -311,6 +353,51 @@ class TestScreenshotModules(unittest.TestCase):
             finally:
                 imgui.button = orig_button  # type: ignore[assignment]
             self.assertEqual(ocr_called[0], 2)
+
+            # Exercise Stage 2: Annotation Editor in headless ImGui (all 6 tools + live preview + text + undo/redo)
+            view._ensure_edit_texture = lambda: 1  # type: ignore[method-assign]
+            view._enter_edit_stage()
+            self.assertEqual(view._stage, "edit")
+            _run_frame()
+
+            for key, tool_id in (
+                (imgui.Key._2, "ellipse"),
+                (imgui.Key._3, "arrow"),
+                (imgui.Key._4, "pen"),
+                (imgui.Key._5, "mosaic"),
+                (imgui.Key._6, "text"),
+                (imgui.Key._1, "rect"),
+            ):
+                io.add_key_event(key, True)
+                _run_frame()
+                io.add_key_event(key, False)
+                _run_frame()
+                self.assertEqual(view._edit_tool, tool_id)
+
+                # Render live drag preview for each drawing tool
+                if tool_id != "text":
+                    view._edit_drawing = True
+                    view._edit_start_px = (20, 20)
+                    view._edit_cur_px = (120, 90)
+                    view._edit_pen_pts = [(20, 20), (60, 50), (120, 90)]
+                    _run_frame()
+                    view._edit_drawing = False
+
+            # Render floating text input box & commit annotation
+            view._edit_tool = "text"
+            view._text_pos_px = (40, 40)
+            view._text_buf = "批注测试"
+            _run_frame()
+            view._commit_text_annotation()
+            self.assertEqual(len(view._history.items), 1)
+            _run_frame()
+
+            # Leave edit stage via Esc
+            io.add_key_event(imgui.Key.escape, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.escape, False)
+            _run_frame()
+            self.assertEqual(view._stage, "select")
 
             cfg.image_format = "jpg"
             _run_frame()

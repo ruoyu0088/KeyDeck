@@ -154,6 +154,8 @@ def render_icon_tabs(tabs: TabControl, theme: ThemePalette) -> None:
 
         if hovered:
             name, desc = _TAB_META.get(tab.key, (tab.key, ""))
-            imgui.set_tooltip(f"{name}\n{desc}" if desc else name)
+            fkey = f"F{idx + 1}" if idx < 12 else ""
+            title = f"{name} ({fkey})" if fkey else name
+            imgui.set_tooltip(f"{title}\n{desc}" if desc else title)
         if clicked:
             tabs.select(tab.key)

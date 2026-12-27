@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 import threading
 from pathlib import Path
 from typing import Callable
+
+from PIL import Image
 
 from imgui_bundle import ImVec2, ImVec4, imgui
 from imgui_kit import (
@@ -35,7 +38,22 @@ from ..screenshot.capture import (
     save_screenshot_image,
 )
 from ..screenshot.config import ScreenshotConfig
+from ..screenshot.editor import (
+    ANNOTATION_COLORS,
+    Annotation,
+    AnnotationHistory,
+    render_annotations_pil,
+)
 from ..screenshot.ocr import ocr_pil_image
+
+_EDIT_TOOLS: tuple[tuple[str, str, str], ...] = (
+    ("rect", "1 矩形", "快捷键 1：拖拽绘制矩形框"),
+    ("ellipse", "2 椭圆", "快捷键 2：拖拽绘制椭圆/圆框"),
+    ("arrow", "3 箭头", "快捷键 3：拖拽绘制指向箭头"),
+    ("pen", "4 画笔", "快捷键 4：自由涂鸦画笔"),
+    ("mosaic", "5 马赛克", "快捷键 5：拖拽对敏感区域打马赛克"),
+    ("text", "6 文字", "快捷键 6：点击画布放置文字标注"),
+)
 
 _MERGE_MODES: tuple[tuple[str, str], ...] = (
     ("bbox", "外接矩形"),
@@ -87,9 +105,38 @@ class ScreenshotStudioView:
         self._down_hover_smart_rect: Rect | None = None
         self._ocr_busy: bool = False
 
+        # Stage & Annotation Editor state ("select" | "edit")
+        self._stage: str = "select"
+        self._edit_base_img: Image.Image | None = None
+        self._edit_rendered_img: Image.Image | None = None
+        self._edit_tex: GLTexture | None = None
+        self._edit_tex_dirty: bool = False
+        self._history = AnnotationHistory()
+        self._edit_tool: str = "rect"
+        self._edit_color_idx: int = 0
+        self._edit_thickness: int = 4
+        self._edit_font_size: int = 24
+        self._edit_mosaic_size: int = 12
+        self._edit_drawing: bool = False
+        self._edit_start_px: tuple[int, int] = (0, 0)
+        self._edit_cur_px: tuple[int, int] = (0, 0)
+        self._edit_pen_pts: list[tuple[int, int]] = []
+        self._text_pos_px: tuple[int, int] | None = None
+        self._text_buf: str = ""
+        self._text_focus_next: bool = False
+
     def load_session(self, session: CaptureSession) -> None:
         self.session = session
         self._tex_dirty = True
+        self._stage = "select"
+        self._edit_base_img = None
+        self._edit_rendered_img = None
+        self._edit_tex_dirty = False
+        self._history.clear()
+        self._edit_drawing = False
+        self._edit_pen_pts = []
+        self._text_pos_px = None
+        self._text_buf = ""
         self._selected_ids = []
         self._custom_nodes = []
         self._custom_seq = 0
@@ -111,12 +158,14 @@ class ScreenshotStudioView:
         )
 
     def destroy(self) -> None:
-        if self._tex is not None:
-            try:
-                self._tex.destroy()
-            except Exception:
-                pass
-            self._tex = None
+        for attr in ("_tex", "_edit_tex"):
+            tex = getattr(self, attr, None)
+            if tex is not None:
+                try:
+                    tex.destroy()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
 
     def _ensure_texture(self) -> int:
         if self.session is None:
@@ -221,10 +270,60 @@ class ScreenshotStudioView:
             gap_px=cfg.stitch_gap_px,
         )
 
+    def _get_edit_rendered_image(self) -> Image.Image:
+        assert self._edit_base_img is not None
+        if self._edit_rendered_img is None or self._edit_tex_dirty:
+            self._edit_rendered_img = render_annotations_pil(self._edit_base_img, self._history.items)
+        return self._edit_rendered_img
+
+    def _ensure_edit_texture(self) -> int:
+        if self._edit_base_img is None:
+            return 0
+        if self._edit_tex is None:
+            self._edit_tex = GLTexture(nearest=False)
+            self._edit_tex_dirty = True
+        if self._edit_tex_dirty or self._edit_rendered_img is None:
+            rendered = render_annotations_pil(self._edit_base_img, self._history.items)
+            self._edit_rendered_img = rendered
+            self._edit_tex.update_from_pil(rendered)
+            self._edit_tex_dirty = False
+        return self._edit_tex.tex_id
+
+    def _enter_edit_stage(self) -> None:
+        if self.session is None:
+            return
+        self._edit_base_img = self._composed_image()
+        self._edit_rendered_img = None
+        self._edit_tex_dirty = True
+        self._history.clear()
+        self._edit_drawing = False
+        self._edit_pen_pts = []
+        self._text_pos_px = None
+        self._text_buf = ""
+        self._stage = "edit"
+        log_event(
+            "SHOT_UI",
+            "ENTER_EDIT",
+            size=f"{self._edit_base_img.width}x{self._edit_base_img.height}",
+        )
+
+    def _leave_edit_stage(self) -> None:
+        self._stage = "select"
+        self._edit_drawing = False
+        self._edit_pen_pts = []
+        self._text_pos_px = None
+        self._text_buf = ""
+        log_event("SHOT_UI", "LEAVE_EDIT")
+
+    def _current_export_image(self) -> Image.Image:
+        if self._stage == "edit" and self._edit_base_img is not None:
+            return self._get_edit_rendered_image()
+        return self._composed_image()
+
     def _action_copy_image(self) -> None:
         if self.session is None:
             return
-        img = self._composed_image()
+        img = self._current_export_image()
         w, h = img.size
 
         def _worker() -> None:
@@ -248,7 +347,7 @@ class ScreenshotStudioView:
         if self.session is None:
             return
         cfg = self.get_config()
-        img = self._composed_image()
+        img = self._current_export_image()
 
         def _worker() -> None:
             try:
@@ -273,7 +372,7 @@ class ScreenshotStudioView:
         if self.session is None or self._ocr_busy:
             return
         cfg = self.get_config()
-        img = self._composed_image()
+        img = self._current_export_image()
         self._ocr_busy = True
 
         def _worker() -> None:
@@ -399,6 +498,10 @@ class ScreenshotStudioView:
                 self.on_dismiss()
             return
 
+        if self._stage == "edit" and self._edit_base_img is not None:
+            self._render_edit_stage(theme, fonts)
+            return
+
         cfg = self.get_config()
         tex_id = self._ensure_texture()
         io = imgui.get_io()
@@ -423,6 +526,9 @@ class ScreenshotStudioView:
                 return
             elif imgui.is_key_pressed(imgui.Key.o, False) and not io.key_ctrl:
                 self._action_ocr()
+                return
+            elif imgui.is_key_pressed(imgui.Key.e, False) and not io.key_ctrl and not io.key_alt:
+                self._enter_edit_stage()
                 return
             elif not io.key_ctrl and not io.key_alt:
                 if imgui.is_key_pressed(imgui.Key._1, False):
@@ -760,6 +866,7 @@ class ScreenshotStudioView:
             out_img = self._composed_image()
             summary = f"已选 {len(sel_rects)} 区域 · 输出 {out_img.width}×{out_img.height} px · 右键或Ctrl继续多选"
 
+        lbl_edit = "编辑 (E)"
         lbl_copy = "复制图片 (Enter)"
         lbl_save = "保存并复制路径 (Ctrl+S)"
         lbl_ocr = "OCR (O)"
@@ -768,11 +875,12 @@ class ScreenshotStudioView:
         pad_x2 = st.frame_padding.x * 2.0
         sp_x = st.item_spacing.x
         btn_area_w = (
-            imgui.calc_text_size(lbl_copy).x + pad_x2
+            imgui.calc_text_size(lbl_edit).x + pad_x2
+            + imgui.calc_text_size(lbl_copy).x + pad_x2
             + imgui.calc_text_size(lbl_save).x + pad_x2
             + imgui.calc_text_size(lbl_ocr).x + pad_x2
             + imgui.calc_text_size(lbl_cancel).x + pad_x2
-            + sp_x * 3.0
+            + sp_x * 4.0
         )
         win_w = imgui.get_window_width()
         win_pad = st.window_padding.x
@@ -785,6 +893,10 @@ class ScreenshotStudioView:
         imgui.same_line()
         imgui.set_cursor_pos_x(bx)
 
+        if imgui.button(f"{lbl_edit}##sh_edit"):
+            self._enter_edit_stage()
+            return
+        imgui.same_line()
         with accent_button(theme):
             if imgui.button(f"{lbl_copy}##sh_copy"):
                 self._action_copy_image()
@@ -804,5 +916,394 @@ class ScreenshotStudioView:
         imgui.same_line()
         with danger_button(theme):
             if imgui.button(f"{lbl_cancel}##sh_cancel"):
+                self.on_dismiss()
+                return
+
+    # ------------------------------------------------------------------
+    # Stage 2: In-place Annotation Editor
+    # ------------------------------------------------------------------
+    def _commit_text_annotation(self) -> None:
+        if self._text_pos_px is None:
+            return
+        txt = self._text_buf.strip()
+        if txt:
+            _, rgba = ANNOTATION_COLORS[self._edit_color_idx]
+            self._history.push(
+                Annotation(
+                    kind="text",
+                    color=rgba,
+                    rect=(self._text_pos_px[0], self._text_pos_px[1], self._text_pos_px[0], self._text_pos_px[1]),
+                    text=txt,
+                    font_size=self._edit_font_size,
+                )
+            )
+            self._edit_tex_dirty = True
+            log_event("SHOT_EDIT", "ADD_TEXT", chars=len(txt))
+        self._text_pos_px = None
+        self._text_buf = ""
+
+    def _render_edit_stage(self, theme: ThemePalette, fonts: FontManager) -> None:
+        assert self._edit_base_img is not None
+        tex_id = self._ensure_edit_texture()
+        io = imgui.get_io()
+        no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+        bw, bh = self._edit_base_img.width, self._edit_base_img.height
+
+        # Global shortcuts inside Annotation Editor
+        if no_popup and self._text_pos_px is None and not io.want_text_input:
+            if imgui.is_key_pressed(imgui.Key.escape, False):
+                self._leave_edit_stage()
+                return
+            elif imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False):
+                self._action_copy_image()
+                return
+            elif io.key_ctrl and imgui.is_key_pressed(imgui.Key.s, False):
+                self._action_save_image()
+                return
+            elif io.key_ctrl and imgui.is_key_pressed(imgui.Key.z, False):
+                if io.key_shift:
+                    if self._history.redo():
+                        self._edit_tex_dirty = True
+                else:
+                    if self._history.undo():
+                        self._edit_tex_dirty = True
+            elif io.key_ctrl and imgui.is_key_pressed(imgui.Key.y, False):
+                if self._history.redo():
+                    self._edit_tex_dirty = True
+            elif not io.key_ctrl and not io.key_alt:
+                for key_enum, tool_id in (
+                    (imgui.Key._1, "rect"),
+                    (imgui.Key._2, "ellipse"),
+                    (imgui.Key._3, "arrow"),
+                    (imgui.Key._4, "pen"),
+                    (imgui.Key._5, "mosaic"),
+                    (imgui.Key._6, "text"),
+                ):
+                    if imgui.is_key_pressed(key_enum, False):
+                        self._edit_tool = tool_id
+                        self._edit_drawing = False
+                        break
+
+        # ---- Top Editor Toolbar ----
+        if imgui.small_button("← 返回选区##ed_back"):
+            self._leave_edit_stage()
+            return
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("返回区域选择界面 (Esc)")
+
+        imgui.same_line(0.0, 10.0)
+        for t_id, t_lbl, t_tip in _EDIT_TOOLS:
+            if t_id != "rect":
+                imgui.same_line()
+            if self._edit_tool == t_id:
+                with accent_button(theme):
+                    imgui.small_button(f"{t_lbl}##ed_t_{t_id}")
+            else:
+                if imgui.small_button(f"{t_lbl}##ed_t_{t_id}"):
+                    self._edit_tool = t_id
+                    self._edit_drawing = False
+                    if t_id != "text":
+                        self._text_pos_px = None
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(t_tip)
+
+        # Color swatches
+        imgui.same_line(0.0, 12.0)
+        dl_top = imgui.get_window_draw_list()
+        sw_sz = 18.0
+        for c_idx, (c_name, rgba) in enumerate(ANNOTATION_COLORS):
+            if c_idx > 0:
+                imgui.same_line(0.0, 4.0)
+            p0 = imgui.get_cursor_screen_pos()
+            p1 = ImVec2(p0.x + sw_sz, p0.y + sw_sz)
+            if imgui.invisible_button(f"##ed_col_{c_idx}", ImVec2(sw_sz, sw_sz)):
+                self._edit_color_idx = c_idx
+            col_v = ImVec4(rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0, 1.0)
+            dl_top.add_rect_filled(p0, p1, u32(col_v), 4.0)
+            if c_idx == self._edit_color_idx:
+                dl_top.add_rect(
+                    ImVec2(p0.x - 1.5, p0.y - 1.5),
+                    ImVec2(p1.x + 1.5, p1.y + 1.5),
+                    u32(theme.accent),
+                    4.5,
+                    2.0,
+                )
+            else:
+                dl_top.add_rect(p0, p1, u32(with_alpha(theme.text, 0.35)), 4.0, 1.0)
+            if imgui.is_item_hovered():
+                imgui.set_tooltip(f"颜色：{c_name}")
+
+        # Tool-specific size stepper
+        imgui.same_line(0.0, 12.0)
+        if self._edit_tool == "text":
+            imgui.text("字号:")
+            imgui.same_line()
+            ch_sz, nv_sz = int_stepper("##ed_fsz", self._edit_font_size, step=2, min_val=12, max_val=72, width=82.0)
+            if ch_sz:
+                self._edit_font_size = nv_sz
+        elif self._edit_tool == "mosaic":
+            imgui.text("块大小:")
+            imgui.same_line()
+            ch_ms, nv_ms = int_stepper("##ed_msz", self._edit_mosaic_size, step=2, min_val=6, max_val=36, width=82.0)
+            if ch_ms:
+                self._edit_mosaic_size = nv_ms
+        else:
+            imgui.text("粗细:")
+            imgui.same_line()
+            ch_th, nv_th = int_stepper("##ed_thk", self._edit_thickness, step=1, min_val=1, max_val=16, width=82.0)
+            if ch_th:
+                self._edit_thickness = nv_th
+
+        # Undo / Redo / Clear
+        imgui.same_line(0.0, 12.0)
+        imgui.begin_disabled(not self._history.can_undo())
+        do_undo = imgui.small_button("撤销##ed_undo")
+        imgui.end_disabled()
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip("撤销上一步批注 (Ctrl+Z)")
+        if do_undo and self._history.undo():
+            self._edit_tex_dirty = True
+
+        imgui.same_line()
+        imgui.begin_disabled(not self._history.can_redo())
+        do_redo = imgui.small_button("重做##ed_redo")
+        imgui.end_disabled()
+        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
+            imgui.set_tooltip("重做批注 (Ctrl+Y)")
+        if do_redo and self._history.redo():
+            self._edit_tex_dirty = True
+
+        imgui.same_line()
+        imgui.begin_disabled(not self._history.can_undo())
+        do_clr = imgui.small_button("清空##ed_clr")
+        imgui.end_disabled()
+        if do_clr:
+            self._history.clear()
+            self._edit_tex_dirty = True
+
+        imgui.separator()
+
+        # ---- Center Editor Canvas ----
+        footer_h = imgui.get_frame_height() + 18.0
+        avail = imgui.get_content_region_avail()
+        body_h = max(180.0, avail.y - footer_h)
+
+        imgui.begin_child(
+            "##shot_edit_canvas",
+            ImVec2(avail.x, body_h),
+            imgui.ChildFlags_.borders,
+            imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+        )
+        try:
+            ca = imgui.get_content_region_avail()
+            scale = min(3.0, min(max(0.05, ca.x / max(1.0, float(bw))), max(0.05, ca.y / max(1.0, float(bh)))))
+            disp_w = bw * scale
+            disp_h = bh * scale
+            ox = max(0.0, (ca.x - disp_w) * 0.5)
+            oy = max(0.0, (ca.y - disp_h) * 0.5)
+
+            imgui.set_cursor_pos(ImVec2(ox, oy))
+            img_p0 = imgui.get_cursor_screen_pos()
+            img_p1 = ImVec2(img_p0.x + disp_w, img_p0.y + disp_h)
+
+            dl = imgui.get_window_draw_list()
+            dl.add_rect_filled(img_p0, img_p1, u32(ImVec4(0.08, 0.09, 0.11, 1.0)))
+            if tex_id > 0:
+                dl.add_image(imgui.ImTextureRef(tex_id), img_p0, img_p1)
+            dl.add_rect(img_p0, img_p1, u32(with_alpha(theme.text, 0.22)), 0.0, 1.0)
+
+            imgui.invisible_button("##shot_edit_hit", ImVec2(disp_w, disp_h))
+            hovered = imgui.is_item_hovered()
+
+            def _to_scr(px: float, py: float) -> ImVec2:
+                return ImVec2(img_p0.x + px * scale, img_p0.y + py * scale)
+
+            def _to_px(pos: ImVec2) -> tuple[int, int]:
+                px = int(round((pos.x - img_p0.x) / scale))
+                py = int(round((pos.y - img_p0.y) / scale))
+                return (max(0, min(bw - 1, px)), max(0, min(bh - 1, py)))
+
+            mpos = imgui.get_mouse_pos()
+            cur_px = _to_px(mpos)
+
+            if hovered and self._text_pos_px is None and imgui.is_mouse_clicked(0):
+                if self._edit_tool == "text":
+                    self._text_pos_px = cur_px
+                    self._text_buf = ""
+                    self._text_focus_next = True
+                else:
+                    self._edit_drawing = True
+                    self._edit_start_px = cur_px
+                    self._edit_cur_px = cur_px
+                    self._edit_pen_pts = [cur_px]
+
+            if self._edit_drawing:
+                self._edit_cur_px = cur_px
+                if self._edit_tool == "pen":
+                    if not self._edit_pen_pts or math.hypot(
+                        cur_px[0] - self._edit_pen_pts[-1][0],
+                        cur_px[1] - self._edit_pen_pts[-1][1],
+                    ) >= 2.0:
+                        self._edit_pen_pts.append(cur_px)
+
+                if imgui.is_mouse_released(0):
+                    self._edit_drawing = False
+                    _, rgba = ANNOTATION_COLORS[self._edit_color_idx]
+                    sx, sy = self._edit_start_px
+                    ex, ey = self._edit_cur_px
+                    if self._edit_tool == "pen":
+                        if self._edit_pen_pts:
+                            self._history.push(
+                                Annotation(
+                                    kind="pen",
+                                    color=rgba,
+                                    thickness=self._edit_thickness,
+                                    points=list(self._edit_pen_pts),
+                                )
+                            )
+                            self._edit_tex_dirty = True
+                    elif abs(ex - sx) >= 3 or abs(ey - sy) >= 3:
+                        self._history.push(
+                            Annotation(
+                                kind=self._edit_tool,  # type: ignore[arg-type]
+                                color=rgba,
+                                thickness=self._edit_thickness,
+                                rect=(sx, sy, ex, ey),
+                                mosaic_size=self._edit_mosaic_size,
+                            )
+                        )
+                        self._edit_tex_dirty = True
+                    self._edit_pen_pts = []
+
+            # Live vector preview while dragging
+            if self._edit_drawing:
+                _, rgba = ANNOTATION_COLORS[self._edit_color_idx]
+                col_u = u32(ImVec4(rgba[0] / 255.0, rgba[1] / 255.0, rgba[2] / 255.0, 1.0))
+                th_scr = max(1.5, self._edit_thickness * scale)
+                sx, sy = self._edit_start_px
+                ex, ey = self._edit_cur_px
+                if self._edit_tool == "rect":
+                    p_a = _to_scr(min(sx, ex), min(sy, ey))
+                    p_b = _to_scr(max(sx, ex), max(sy, ey))
+                    dl.add_rect(p_a, p_b, col_u, 0.0, th_scr)
+                elif self._edit_tool == "mosaic":
+                    p_a = _to_scr(min(sx, ex), min(sy, ey))
+                    p_b = _to_scr(max(sx, ex), max(sy, ey))
+                    dl.add_rect_filled(p_a, p_b, u32(with_alpha(theme.teal, 0.25)))
+                    dl.add_rect(p_a, p_b, u32(theme.teal), 0.0, 1.8)
+                elif self._edit_tool == "ellipse":
+                    cx = (sx + ex) * 0.5
+                    cy = (sy + ey) * 0.5
+                    rx = abs(ex - sx) * 0.5
+                    ry = abs(ey - sy) * 0.5
+                    if rx >= 1.0 and ry >= 1.0:
+                        segs = 36
+                        pts = [
+                            _to_scr(
+                                cx + rx * math.cos(2.0 * math.pi * i / segs),
+                                cy + ry * math.sin(2.0 * math.pi * i / segs),
+                            )
+                            for i in range(segs + 1)
+                        ]
+                        for a_pt, b_pt in zip(pts, pts[1:]):
+                            dl.add_line(a_pt, b_pt, col_u, th_scr)
+                elif self._edit_tool == "arrow":
+                    p_a = _to_scr(sx, sy)
+                    p_b = _to_scr(ex, ey)
+                    dl.add_line(p_a, p_b, col_u, th_scr)
+                    dx = p_b.x - p_a.x
+                    dy = p_b.y - p_a.y
+                    dist = math.hypot(dx, dy)
+                    if dist >= 4.0:
+                        ang = math.atan2(dy, dx)
+                        hl = max(10.0, min(dist * 0.45, th_scr * 4.2 + 6.0))
+                        hw = hl * 0.48
+                        ux, uy = math.cos(ang), math.sin(ang)
+                        bx_a = p_b.x - ux * hl
+                        by_a = p_b.y - uy * hl
+                        dl.add_triangle_filled(
+                            p_b,
+                            ImVec2(bx_a - uy * hw, by_a + ux * hw),
+                            ImVec2(bx_a + uy * hw, by_a - ux * hw),
+                            col_u,
+                        )
+                elif self._edit_tool == "pen" and len(self._edit_pen_pts) >= 2:
+                    scr_pts = [_to_scr(px, py) for px, py in self._edit_pen_pts]
+                    for a_pt, b_pt in zip(scr_pts, scr_pts[1:]):
+                        dl.add_line(a_pt, b_pt, col_u, th_scr)
+
+            # Inline floating text annotation input
+            if self._text_pos_px is not None:
+                tx, ty = self._text_pos_px
+                t_scr = _to_scr(tx, ty)
+                dl.add_circle_filled(t_scr, 4.0, u32(theme.accent), 12)
+                win_pos = imgui.get_window_pos()
+                box_w = 270.0
+                loc_x = max(8.0, min(ca.x - box_w - 8.0, t_scr.x - win_pos.x))
+                loc_y = max(8.0, min(ca.y - 40.0, t_scr.y - win_pos.y + 8.0))
+                imgui.set_cursor_pos(ImVec2(loc_x, loc_y))
+                if self._text_focus_next:
+                    imgui.set_keyboard_focus_here()
+                    self._text_focus_next = False
+                imgui.set_next_item_width(180.0)
+                entered, self._text_buf = imgui.input_text_with_hint(
+                    "##sh_ed_txt",
+                    "输入文字后回车...",
+                    self._text_buf,
+                    imgui.InputTextFlags_.enter_returns_true,
+                )
+                imgui.same_line(0.0, 4.0)
+                ok_btn = imgui.small_button("确定##sh_ed_tok")
+                imgui.same_line(0.0, 4.0)
+                cancel_btn = imgui.small_button("×##sh_ed_tcx")
+                if entered or ok_btn:
+                    self._commit_text_annotation()
+                elif cancel_btn or imgui.is_key_pressed(imgui.Key.escape, False):
+                    self._text_pos_px = None
+                    self._text_buf = ""
+        finally:
+            imgui.end_child()
+
+        # ---- Bottom Editor Action Bar ----
+        imgui.spacing()
+        summary = (
+            f"编辑模式 · {bw}×{bh} px · {len(self._history.items)} 处批注 · "
+            "1-6切工具 · Ctrl+Z撤销 · Esc返回选区"
+        )
+        lbl_copy = "复制图片 (Enter)"
+        lbl_save = "保存并复制路径 (Ctrl+S)"
+        lbl_cancel = "取消"
+        st = imgui.get_style()
+        pad_x2 = st.frame_padding.x * 2.0
+        sp_x = st.item_spacing.x
+        btn_area_w = (
+            imgui.calc_text_size(lbl_copy).x + pad_x2
+            + imgui.calc_text_size(lbl_save).x + pad_x2
+            + imgui.calc_text_size(lbl_cancel).x + pad_x2
+            + sp_x * 2.0
+        )
+        win_w = imgui.get_window_width()
+        win_pad = st.window_padding.x
+        bx = max(win_pad, win_w - win_pad - btn_area_w)
+        max_sum_w = max(80.0, bx - win_pad - 12.0)
+
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.text_muted, trim_label(summary, max_sum_w))
+
+        imgui.same_line()
+        imgui.set_cursor_pos_x(bx)
+
+        with accent_button(theme):
+            if imgui.button(f"{lbl_copy}##ed_copy"):
+                self._action_copy_image()
+                return
+        imgui.same_line()
+        with teal_button(theme):
+            if imgui.button(f"{lbl_save}##ed_save"):
+                self._action_save_image()
+                return
+        imgui.same_line()
+        with danger_button(theme):
+            if imgui.button(f"{lbl_cancel}##ed_cancel"):
                 self.on_dismiss()
                 return

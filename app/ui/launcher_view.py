@@ -25,13 +25,11 @@ class LauncherOverlayView:
         launcher: LauncherEngine,
         on_open_full_ui: Callable[[], None],
         on_dismiss: Callable[[bool], None],  # arg: restore_prev_focus
-        get_input_font: Callable[[], tuple[object | None, float]] | None = None,
         toast: Callable[[str, str], None],
     ) -> None:
         self.launcher = launcher
         self.on_open_full_ui = on_open_full_ui
         self.on_dismiss = on_dismiss
-        self.get_input_font = get_input_font
         self.toast = toast
 
         self.query: str = ""
@@ -188,15 +186,8 @@ class LauncherOverlayView:
                 self._want_focus = False
 
         cfg = self.launcher.config
-        native_in_font, native_in_sz = (
-            self.get_input_font() if (self.get_input_font is not None and cfg_sz < 12) else (None, input_sz)
-        )
-        pushed_native = native_in_font is not None
-        if pushed_native:
-            imgui.push_font(native_in_font, float(native_in_sz))
-        else:
-            imgui.push_font(fonts.ui_font, float(input_sz))
-        try:
+        font_ctx = fonts.use_ui_variant("launcher_input") if cfg_sz < 12 else fonts.use_ui(input_sz)
+        with font_ctx:
             if do_focus:
                 imgui.set_keyboard_focus_here()
             imgui.set_next_item_width(in_w)
@@ -250,8 +241,6 @@ class LauncherOverlayView:
                 )
                 self._execute_item(items[self.selected_idx])
                 return
-        finally:
-            imgui.pop_font()
 
         imgui.same_line(0.0, 8.0)
         set_pos = imgui.get_cursor_screen_pos()

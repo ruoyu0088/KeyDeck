@@ -518,19 +518,19 @@ class TestScreenshotModules(unittest.TestCase):
             self.assertFalse(view._ocr_result_open)
             self.assertEqual(dismiss_count[0], 1)
 
-            # Exercise Stage 2: Pure-Vector Annotation Editor in headless ImGui
-            view._ensure_edit_texture = lambda: 1  # type: ignore[method-assign]
+            # Exercise Stage 2: Pure-Vector Annotation Editor powered by imgui-kit ImageAnnotationCanvas
+            view.annotator._ensure_texture = lambda: 1  # type: ignore[method-assign]
             view._enter_edit_stage()
             self.assertEqual(view._stage, "edit")
             _run_frame()
 
             # Pre-populate all 6 vector annotation kinds so live vector rendering & handles are exercised
-            view._history.push(Annotation(kind="rect", color=ANNOTATION_COLORS[0][1], thickness=4, rect=(20, 20, 100, 80)))
-            view._history.push(Annotation(kind="ellipse", color=ANNOTATION_COLORS[1][1], thickness=3, rect=(110, 20, 180, 80)))
-            view._history.push(Annotation(kind="arrow", color=ANNOTATION_COLORS[2][1], thickness=4, rect=(20, 120, 120, 90)))
-            view._history.push(Annotation(kind="pen", color=ANNOTATION_COLORS[3][1], thickness=3, points=[(130, 110), (160, 130), (190, 115)]))
-            view._history.push(Annotation(kind="mosaic", rect=(200, 20, 260, 80), mosaic_size=12))
-            view._sel_anno_idx = 0
+            view.annotator.history.push(Annotation(kind="rect", color=ANNOTATION_COLORS[0][1], thickness=4, rect=(20, 20, 100, 80)))
+            view.annotator.history.push(Annotation(kind="ellipse", color=ANNOTATION_COLORS[1][1], thickness=3, rect=(110, 20, 180, 80)))
+            view.annotator.history.push(Annotation(kind="arrow", color=ANNOTATION_COLORS[2][1], thickness=4, rect=(20, 120, 120, 90)))
+            view.annotator.history.push(Annotation(kind="pen", color=ANNOTATION_COLORS[3][1], thickness=3, points=[(130, 110), (160, 130), (190, 115)]))
+            view.annotator.history.push(Annotation(kind="mosaic", rect=(200, 20, 260, 80), mosaic_size=12))
+            view.annotator.selected_idx = 0
             _run_frame()
 
             for key, tool_id in (
@@ -547,62 +547,62 @@ class TestScreenshotModules(unittest.TestCase):
                 _run_frame()
                 io.add_key_event(key, False)
                 _run_frame()
-                self.assertEqual(view._edit_tool, tool_id)
+                self.assertEqual(view.annotator.tool, tool_id)
 
                 # Render live drag preview for each drawing tool
                 if tool_id not in ("text", "select"):
-                    view._edit_drag_mode = "draw"
-                    view._edit_start_px = (20, 20)
-                    view._edit_cur_px = (120, 90)
-                    view._edit_pen_pts = [(20, 20), (60, 50), (120, 90)]
+                    view.annotator._drag_mode = "draw"
+                    view.annotator._start_px = (20, 20)
+                    view.annotator._cur_px = (120, 90)
+                    view.annotator._pen_pts = [(20, 20), (60, 50), (120, 90)]
                     _run_frame()
-                    view._edit_drag_mode = "none"
+                    view.annotator._drag_mode = "none"
 
-            # Render floating text input box & commit new text annotation, then edit it
-            view._edit_tool = "text"
-            view._text_pos_px = (40, 40)
-            view._text_edit_idx = None
-            view._text_buf = "批注测试"
+            # Render floating text input box & commit new text annotation
+            view.annotator.tool = "text"
+            view.annotator._text_pos_px = (40, 40)
+            view.annotator._text_edit_idx = None
+            view.annotator._text_buf = "批注测试"
             _run_frame()
-            view._commit_text_annotation()
-            self.assertEqual(len(view._history.items), 6)
+            view.annotator._commit_text_annotation()
+            self.assertEqual(len(view.annotator.history.items), 6)
             _run_frame()
 
             # Export composites all vector items onto base image cleanly
             exported = view._current_export_image()
-            self.assertEqual(exported.size, view._edit_base_img.size)  # type: ignore[union-attr]
+            self.assertEqual(exported.size, view.annotator._base_img.size)
 
             # Keyboard micro-nudge (Right Arrow = +1px) & C hotkey color cycling on selected element
-            view._sel_anno_idx = 0
-            orig_rect = view._history.items[0].rect
-            orig_col = view._history.items[0].color
+            view.annotator.selected_idx = 0
+            orig_rect = view.annotator.history.items[0].rect
+            orig_col = view.annotator.history.items[0].color
             io.add_key_event(imgui.Key.right_arrow, True)
             _run_frame()
             io.add_key_event(imgui.Key.right_arrow, False)
             _run_frame()
-            self.assertEqual(view._history.items[0].rect[0], orig_rect[0] + 1)
+            self.assertEqual(view.annotator.history.items[0].rect[0], orig_rect[0] + 1)
 
             io.add_key_event(imgui.Key.c, True)
             _run_frame()
             io.add_key_event(imgui.Key.c, False)
             _run_frame()
-            self.assertNotEqual(view._history.items[0].color, orig_col)
+            self.assertNotEqual(view.annotator.history.items[0].color, orig_col)
 
             # '[' / ']' thickness hotkeys on selected element
-            orig_th = view._history.items[0].thickness
+            orig_th = view.annotator.history.items[0].thickness
             io.add_key_event(imgui.Key.right_bracket, True)
             _run_frame()
             io.add_key_event(imgui.Key.right_bracket, False)
             _run_frame()
-            self.assertEqual(view._history.items[0].thickness, orig_th + 1)
+            self.assertEqual(view.annotator.history.items[0].thickness, orig_th + 1)
 
             # Esc first clears selection, second Esc leaves edit stage back to select
-            view._sel_anno_idx = 0
+            view.annotator.selected_idx = 0
             io.add_key_event(imgui.Key.escape, True)
             _run_frame()
             io.add_key_event(imgui.Key.escape, False)
             _run_frame()
-            self.assertIsNone(view._sel_anno_idx)
+            self.assertIsNone(view.annotator.selected_idx)
             self.assertEqual(view._stage, "edit")
 
             io.add_key_event(imgui.Key.escape, True)

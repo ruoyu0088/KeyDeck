@@ -63,7 +63,7 @@ from ..screenshot.config import (
 )
 from .clipboard_view import ClipboardOverlayView
 from .launcher_view import LauncherOverlayView
-from .nav_icons import measure_icon_tabs, render_icon_tabs
+from .nav_icons import make_nav_icon_fn, nav_tab_meta
 from .screenshot_view import ScreenshotStudioView
 from .tab_clipboard import ClipboardSettingsTab
 from .tab_devices import DevicesAndMonitorTab
@@ -165,19 +165,8 @@ class KeyboardStudioApp(DesktopApp):
         if initial_theme:
             self.request_theme(initial_theme)
 
-        # Dedicated native-size large ImFont for Launcher search input (avoids ImGui 1.93
-        # dynamic-scale glyph size mismatch when pushing a non-native size onto ui_font)
-        self._launcher_input_font = None
-        self._launcher_input_font_size: float = float(round(self.fonts.ui_size) + 3.0)
-        _orig_load_fonts = self.fonts.load_fonts
-
-        def _load_fonts_with_large() -> None:
-            _orig_load_fonts()
-            large_sz = float(max(14.0, min(36.0, round(self.fonts.ui_size) + 3.0)))
-            self._launcher_input_font = self.fonts._build_font_chain(self.fonts.ui_path, large_sz)
-            self._launcher_input_font_size = large_sz
-
-        self.fonts.load_fonts = _load_fonts_with_large  # type: ignore[method-assign]
+        # Native large font variant (+3px) for Launcher search input via imgui-kit FontManager
+        self.fonts.register_ui_variant("launcher_input", delta_px=3.0)
 
         self.profile: RemapperProfile = self._load_initial_profile()
         self.engine = KeyboardEngine(
@@ -198,7 +187,6 @@ class KeyboardStudioApp(DesktopApp):
             launcher=self.launcher,
             on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="launcher", remember_return=True),
             on_dismiss=self.dismiss_launcher,
-            get_input_font=lambda: (self._launcher_input_font, self._launcher_input_font_size),
             toast=self._toast_proxy,
         )
         self.clipboard = ClipboardEngine(
@@ -312,21 +300,34 @@ class KeyboardStudioApp(DesktopApp):
             toast=self._toast_proxy,
         )
 
+        def _nav_item(key: str, renderer) -> TabItem:
+            lbl, desc = nav_tab_meta(key)
+            return TabItem(
+                key,
+                lbl,
+                renderer,
+                icon=make_nav_icon_fn(key),
+                short_label=lbl,
+                tooltip=desc,
+            )
+
         self.tabs = TabControl(
             "##main_tabs",
             [
-                TabItem("remote", "遥控器", lambda: self.tab_remote.render(self.theme, self.fonts)),
-                TabItem("tester", "防抖", lambda: self.tab_tester.render(self.theme, self.fonts)),
-                TabItem("enhancer", "增强", lambda: self.tab_enhancer.render(self.theme)),
-                TabItem("hotstrings", "短语", lambda: self.tab_hotstrings.render(self.theme)),
-                TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
-                TabItem("launcher", "启动器", lambda: self.tab_launcher.render(self.theme)),
-                TabItem("clipboard", "剪贴板", lambda: self.tab_clipboard.render(self.theme)),
-                TabItem("screenshot", "截图", lambda: self.tab_screenshot.render(self.theme)),
-                TabItem("toml", "TOML", lambda: self.toml_panel.render(self.theme)),
-                TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
+                _nav_item("remote", lambda: self.tab_remote.render(self.theme, self.fonts)),
+                _nav_item("tester", lambda: self.tab_tester.render(self.theme, self.fonts)),
+                _nav_item("enhancer", lambda: self.tab_enhancer.render(self.theme)),
+                _nav_item("hotstrings", lambda: self.tab_hotstrings.render(self.theme)),
+                _nav_item("ime", lambda: self.tab_ime.render(self.theme, self.fonts)),
+                _nav_item("launcher", lambda: self.tab_launcher.render(self.theme)),
+                _nav_item("clipboard", lambda: self.tab_clipboard.render(self.theme)),
+                _nav_item("screenshot", lambda: self.tab_screenshot.render(self.theme)),
+                _nav_item("toml", lambda: self.toml_panel.render(self.theme)),
+                _nav_item("devices", lambda: self.tab_devices.render(self.theme)),
             ],
             active_key="remote",
+            group_every=4,
+            fkey_shortcuts=True,
         )
 
         self.split = SplitPane(
@@ -1243,10 +1244,10 @@ class KeyboardStudioApp(DesktopApp):
         return "KeyDeck"
 
     def measure_topbar_left(self) -> float:
-        return measure_icon_tabs(self.tabs)
+        return self.tabs.measure_width("icon_compact")
 
     def render_topbar_left(self) -> None:
-        render_icon_tabs(self.tabs, self.theme)
+        self.tabs.render_tabs("icon_compact", theme=self.theme)
 
     def measure_topbar_extra(self) -> float:
         return self.topbar_toolbar.measure_width()
@@ -1269,34 +1270,9 @@ class KeyboardStudioApp(DesktopApp):
             self.palette.set_commands(self._build_palette_commands())
             self.palette.open()
 
-        # F1..F10 switch main settings tabs quickly
-        if (
-            no_popup
-            and not io.key_ctrl
-            and not io.key_alt
-            and not io.key_shift
-            and self.engine.capture_mode == "none"
-        ):
-            _f_keys = (
-                imgui.Key.f1,
-                imgui.Key.f2,
-                imgui.Key.f3,
-                imgui.Key.f4,
-                imgui.Key.f5,
-                imgui.Key.f6,
-                imgui.Key.f7,
-                imgui.Key.f8,
-                imgui.Key.f9,
-                imgui.Key.f10,
-                imgui.Key.f11,
-                imgui.Key.f12,
-            )
-            for idx, fk in enumerate(_f_keys):
-                if idx >= len(self.tabs.tabs):
-                    break
-                if imgui.is_key_pressed(fk, False):
-                    self.tabs.select(self.tabs.tabs[idx].key)
-                    break
+        # F1..F10 switch main settings tabs quickly (via imgui-kit TabControl)
+        if no_popup and self.engine.capture_mode == "none":
+            self.tabs.handle_fkey_shortcuts()
 
         # Esc returns to the previous overlay (if entered via F1/gear) or hides to system tray
         if (

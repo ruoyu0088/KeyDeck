@@ -25,7 +25,12 @@ from app.screenshot.editor import (
     ANNOTATION_COLORS,
     Annotation,
     AnnotationHistory,
+    hit_test_annotation,
+    hit_test_handle,
+    move_annotation,
     render_annotations_pil,
+    resize_annotation,
+    sample_mosaic_grid,
 )
 from app.screenshot.ocr import clean_ocr_text, ocr_pil_image
 
@@ -190,8 +195,43 @@ class TestScreenshotModules(unittest.TestCase):
         self.assertTrue(hist.can_redo())
         self.assertTrue(hist.redo())
         self.assertEqual(len(hist.items), 6)
+
+        # Hit-testing, handle hit-testing, move, resize, and snapshot Undo/Redo
+        self.assertEqual(hit_test_annotation(hist.items, 10, 40), 0)  # rect border
+        self.assertEqual(hit_test_handle(hist.items[0], 90, 70), "se")
+        self.assertEqual(hit_test_handle(hist.items[2], 120, 100), "end")
+
+        hist.snapshot()
+        move_annotation(hist.items[0], 15, 10, 300, 200)
+        self.assertEqual(hist.items[0].rect, (25, 20, 105, 80))
+
+        hist.snapshot()
+        resize_annotation(hist.items[0], "se", 140, 100, 300, 200)
+        self.assertEqual(hist.items[0].rect, (25, 20, 140, 100))
+
+        # Undo resize -> back to moved rect; Undo move -> back to original rect
+        self.assertTrue(hist.undo())
+        self.assertEqual(hist.items[0].rect, (25, 20, 105, 80))
+        self.assertTrue(hist.undo())
+        self.assertEqual(hist.items[0].rect, (10, 10, 90, 70))
+        # Redo move
+        self.assertTrue(hist.redo())
+        self.assertEqual(hist.items[0].rect, (25, 20, 105, 80))
+
+        # Mosaic grid sampler returns non-empty pixel cells
+        cells = sample_mosaic_grid(base, (180, 20, 260, 80), 12)
+        self.assertGreater(len(cells), 10)
+
+        # Delete & Undo delete
+        self.assertTrue(hist.delete(0))
+        self.assertEqual(len(hist.items), 5)
+        self.assertTrue(hist.undo())
+        self.assertEqual(len(hist.items), 6)
+
         hist.clear()
         self.assertEqual(len(hist.items), 0)
+        self.assertTrue(hist.undo())
+        self.assertEqual(len(hist.items), 6)
 
     def test_live_windows_ocr(self) -> None:
         from PIL import ImageFont
@@ -354,19 +394,30 @@ class TestScreenshotModules(unittest.TestCase):
                 imgui.button = orig_button  # type: ignore[assignment]
             self.assertEqual(ocr_called[0], 2)
 
-            # Exercise Stage 2: Annotation Editor in headless ImGui (all 6 tools + live preview + text + undo/redo)
+            # Exercise Stage 2: Pure-Vector Annotation Editor in headless ImGui
             view._ensure_edit_texture = lambda: 1  # type: ignore[method-assign]
             view._enter_edit_stage()
             self.assertEqual(view._stage, "edit")
             _run_frame()
 
+            # Pre-populate all 6 vector annotation kinds so live vector rendering & handles are exercised
+            view._history.push(Annotation(kind="rect", color=ANNOTATION_COLORS[0][1], thickness=4, rect=(20, 20, 100, 80)))
+            view._history.push(Annotation(kind="ellipse", color=ANNOTATION_COLORS[1][1], thickness=3, rect=(110, 20, 180, 80)))
+            view._history.push(Annotation(kind="arrow", color=ANNOTATION_COLORS[2][1], thickness=4, rect=(20, 120, 120, 90)))
+            view._history.push(Annotation(kind="pen", color=ANNOTATION_COLORS[3][1], thickness=3, points=[(130, 110), (160, 130), (190, 115)]))
+            view._history.push(Annotation(kind="mosaic", rect=(200, 20, 260, 80), mosaic_size=12))
+            view._sel_anno_idx = 0
+            _run_frame()
+
             for key, tool_id in (
+                (imgui.Key._0, "select"),
                 (imgui.Key._2, "ellipse"),
                 (imgui.Key._3, "arrow"),
                 (imgui.Key._4, "pen"),
                 (imgui.Key._5, "mosaic"),
                 (imgui.Key._6, "text"),
                 (imgui.Key._1, "rect"),
+                (imgui.Key.v, "select"),
             ):
                 io.add_key_event(key, True)
                 _run_frame()
@@ -375,24 +426,37 @@ class TestScreenshotModules(unittest.TestCase):
                 self.assertEqual(view._edit_tool, tool_id)
 
                 # Render live drag preview for each drawing tool
-                if tool_id != "text":
-                    view._edit_drawing = True
+                if tool_id not in ("text", "select"):
+                    view._edit_drag_mode = "draw"
                     view._edit_start_px = (20, 20)
                     view._edit_cur_px = (120, 90)
                     view._edit_pen_pts = [(20, 20), (60, 50), (120, 90)]
                     _run_frame()
-                    view._edit_drawing = False
+                    view._edit_drag_mode = "none"
 
-            # Render floating text input box & commit annotation
+            # Render floating text input box & commit new text annotation, then edit it
             view._edit_tool = "text"
             view._text_pos_px = (40, 40)
+            view._text_edit_idx = None
             view._text_buf = "批注测试"
             _run_frame()
             view._commit_text_annotation()
-            self.assertEqual(len(view._history.items), 1)
+            self.assertEqual(len(view._history.items), 6)
             _run_frame()
 
-            # Leave edit stage via Esc
+            # Export composites all vector items onto base image cleanly
+            exported = view._current_export_image()
+            self.assertEqual(exported.size, view._edit_base_img.size)  # type: ignore[union-attr]
+
+            # Esc first clears selection, second Esc leaves edit stage back to select
+            view._sel_anno_idx = 0
+            io.add_key_event(imgui.Key.escape, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.escape, False)
+            _run_frame()
+            self.assertIsNone(view._sel_anno_idx)
+            self.assertEqual(view._stage, "edit")
+
             io.add_key_event(imgui.Key.escape, True)
             _run_frame()
             io.add_key_event(imgui.Key.escape, False)

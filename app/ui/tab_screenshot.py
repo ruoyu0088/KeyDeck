@@ -17,6 +17,7 @@ from imgui_kit import (
 )
 
 from ..screenshot.config import ScreenshotConfig
+from ..screenshot.ocr import check_ocr_model_usable
 
 _MERGE_MODES: tuple[tuple[str, str], ...] = (
     ("bbox", "外接矩形（合并为一个完整区域）"),
@@ -216,17 +217,112 @@ class ScreenshotSettingsTab:
                 cfg.multi_select_mode = m_keys[nv_mm]
                 changed = True
 
-            imgui.align_text_to_frame_padding()
-            imgui.text("离线 OCR 语言:")
-            imgui.same_line(148.0)
-            o_keys = [k for k, _ in _OCR_LANGS]
-            o_lbls = [lbl for _, lbl in _OCR_LANGS]
-            o_idx = o_keys.index(cfg.ocr_language) if cfg.ocr_language in o_keys else 0
-            imgui.set_next_item_width(240.0)
-            ch_ol, nv_ol = imgui.combo("##sh_ocr_l", o_idx, o_lbls)
-            if ch_ol:
-                cfg.ocr_language = o_keys[nv_ol]
-                changed = True
+            imgui.spacing()
+            imgui.text_colored(theme.accent, "离线 OCR 模型优先级（按顺序使用第一个可用模型）")
+            imgui.separator()
+            imgui.text_colored(
+                theme.text_muted,
+                "模型列表默认保存在 configs/screenshot.toml；下方修改的本机模型路径仅写入 configs.local/screenshot.toml。",
+            )
+            imgui.spacing()
+
+            first_active_id: str | None = None
+            statuses: dict[str, tuple[bool, str]] = {}
+            for mid in cfg.ocr_order:
+                m = cfg.ocr_models.get(mid)
+                if m is None:
+                    continue
+                ok_m, msg_m = check_ocr_model_usable(m)
+                statuses[mid] = (ok_m, msg_m)
+                if ok_m and first_active_id is None:
+                    first_active_id = mid
+
+            order_len = len(cfg.ocr_order)
+            for idx, mid in enumerate(list(cfg.ocr_order)):
+                m = cfg.ocr_models.get(mid)
+                if m is None:
+                    continue
+                ok_m, msg_m = statuses.get(mid, (False, ""))
+                is_primary = mid == first_active_id
+
+                imgui.push_id(f"ocr_row_{mid}")
+                ch_me, nv_me = imgui.checkbox("##en", m.enabled)
+                if ch_me:
+                    m.enabled = nv_me
+                    changed = True
+                imgui.same_line()
+
+                imgui.begin_disabled(idx == 0)
+                if imgui.small_button("↑##up") and idx > 0:
+                    cfg.ocr_order[idx - 1], cfg.ocr_order[idx] = cfg.ocr_order[idx], cfg.ocr_order[idx - 1]
+                    changed = True
+                imgui.end_disabled()
+                imgui.same_line(0.0, 2.0)
+                imgui.begin_disabled(idx >= order_len - 1)
+                if imgui.small_button("↓##dn") and idx < order_len - 1:
+                    cfg.ocr_order[idx + 1], cfg.ocr_order[idx] = cfg.ocr_order[idx], cfg.ocr_order[idx + 1]
+                    changed = True
+                imgui.end_disabled()
+
+                imgui.same_line(0.0, 8.0)
+                imgui.text_colored(theme.accent if is_primary else theme.text, f"{idx + 1}. {mid}")
+                imgui.same_line(0.0, 10.0)
+                if is_primary:
+                    imgui.text_colored(theme.teal, f"[当前生效] {msg_m}")
+                elif ok_m:
+                    imgui.text_colored(theme.text_muted, f"[备用] {msg_m}")
+                else:
+                    imgui.text_colored(theme.amber, f"[{msg_m}]")
+
+                if m.backend == "rapidocr_ppocrv5":
+                    imgui.indent(28.0)
+                    imgui.align_text_to_frame_padding()
+                    imgui.text("模型目录:")
+                    imgui.same_line(120.0)
+                    imgui.set_next_item_width(max(220.0, imgui.get_content_region_avail().x - 160.0))
+                    ch_md, nv_md = imgui.input_text_with_hint("##mdir", "设置本机 ONNX 模型目录...", m.model_dir)
+                    if ch_md:
+                        m.model_dir = nv_md
+                        changed = True
+                    imgui.same_line()
+                    if imgui.button("浏览...##br", ImVec2(66.0, 0.0)):
+                        dlgs = current_dialogs()
+                        if dlgs is not None:
+                            init_p = m.resolved_model_dir() or os.path.expandvars(r"%USERPROFILE%")
+                            dlgs.select_folder(
+                                f"选择 {mid} 模型目录",
+                                initial_path=init_p,
+                                callback=lambda paths, _mid=mid: self._on_model_dir_picked(_mid, paths),
+                            )
+                    imgui.same_line()
+                    ch_gpu, nv_gpu = imgui.checkbox("GPU", m.use_gpu)
+                    if ch_gpu:
+                        m.use_gpu = nv_gpu
+                        changed = True
+                    imgui.unindent(28.0)
+                elif m.backend == "windows_ocr":
+                    imgui.indent(28.0)
+                    imgui.align_text_to_frame_padding()
+                    imgui.text("识别语言:")
+                    imgui.same_line(120.0)
+                    o_keys = [k for k, _ in _OCR_LANGS]
+                    o_lbls = [lbl for _, lbl in _OCR_LANGS]
+                    o_idx = o_keys.index(m.language) if m.language in o_keys else 0
+                    imgui.set_next_item_width(220.0)
+                    ch_ol, nv_ol = imgui.combo("##wlang", o_idx, o_lbls)
+                    if ch_ol:
+                        m.language = o_keys[nv_ol]
+                        cfg.ocr_language = m.language
+                        changed = True
+                    imgui.same_line(0.0, 12.0)
+                    ch_pp, nv_pp = imgui.checkbox("暗底反白 + 2× 放大预处理", m.preprocess)
+                    if ch_pp:
+                        m.preprocess = nv_pp
+                        changed = True
+                    imgui.unindent(28.0)
+
+                imgui.pop_id()
+                imgui.spacing()
         finally:
             imgui.end_child()
 
@@ -240,3 +336,12 @@ class ScreenshotSettingsTab:
         if p:
             self.get_config().save_dir = p
             self.on_changed("已更新截图保存目录")
+
+    def _on_model_dir_picked(self, model_id: str, paths: str | list[str]) -> None:
+        if not paths:
+            return
+        p = paths[0] if isinstance(paths, (list, tuple)) else str(paths)
+        m = self.get_config().ocr_models.get(model_id)
+        if p and m is not None:
+            m.model_dir = p
+            self.on_changed(f"已更新 {model_id} 模型目录（已写入本地配置）")

@@ -1,5 +1,5 @@
-# KeyDeck 截图工作区设置 (TOML)
-# 通用默认保存在 configs/screenshot.toml；本机保存路径等覆盖保存在 configs.local/screenshot.toml
+# KeyDeck 截图工作区与离线 OCR 设置 (TOML)
+# 通用默认保存在 configs/screenshot.toml；本机保存路径与 OCR 模型目录覆盖保存在 configs.local/screenshot.toml
 
 [screenshot]
 enabled = true
@@ -17,3 +17,35 @@ multi_select_mode = "bbox"
 stitch_gap_px = 8
 copy_path_after_save = true
 ocr_language = "auto"
+
+[ocr]
+# 按顺序尝试列表中第一个可用的 OCR 模型；本机模型目录请在 configs.local/screenshot.toml 中配置
+order = ["paddleocr_v5_mobile", "paddleocr_v5_server", "windows_ocr"]
+
+[ocr.models.paddleocr_v5_mobile]
+enabled = true
+backend = "rapidocr_ppocrv5"
+variant = "mobile"
+model_dir = ""
+use_gpu = false
+use_cls = false
+text_score = 0.5
+box_thresh = 0.5
+unclip_ratio = 1.6
+
+[ocr.models.paddleocr_v5_server]
+enabled = true
+backend = "rapidocr_ppocrv5"
+variant = "server"
+model_dir = ""
+use_gpu = true
+use_cls = false
+text_score = 0.5
+box_thresh = 0.5
+unclip_ratio = 1.6
+
+[ocr.models.windows_ocr]
+enabled = true
+backend = "windows_ocr"
+language = "auto"
+preprocess = true

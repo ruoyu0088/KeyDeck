@@ -32,7 +32,12 @@ from app.screenshot.editor import (
     resize_annotation,
     sample_mosaic_grid,
 )
-from app.screenshot.ocr import clean_ocr_text, ocr_pil_image
+from app.screenshot.ocr import (
+    check_ocr_model_usable,
+    clean_ocr_text,
+    ocr_pil_image,
+    ocr_pil_image_detailed,
+)
 
 
 class TestScreenshotModules(unittest.TestCase):
@@ -59,6 +64,22 @@ class TestScreenshotModules(unittest.TestCase):
             self.assertEqual(merged.smart_expand_px, 6)
             self.assertEqual(merged.multi_select_mode, "stitch_v")
             self.assertEqual(merged.jpg_quality, 92)
+            self.assertEqual(merged.ocr_order, ["paddleocr_v5_mobile", "paddleocr_v5_server", "windows_ocr"])
+
+            # Local-only model_dir delta preserves repo defaults while overriding only model_dir
+            mod.ocr_models["paddleocr_v5_mobile"].model_dir = r"C:\fake\ppocrv5_mobile"
+            save_screenshot_config_delta(mod, repo, local)
+            ltxt2 = local.read_text(encoding="utf-8")
+            self.assertIn("[ocr.models.paddleocr_v5_mobile]", ltxt2)
+            self.assertIn("ppocrv5_mobile", ltxt2)
+            self.assertNotIn("[ocr.models.windows_ocr]", ltxt2)
+
+            merged2 = load_screenshot_config_merged(repo, local)
+            self.assertEqual(merged2.ocr_models["paddleocr_v5_mobile"].model_dir, r"C:\fake\ppocrv5_mobile")
+            self.assertEqual(merged2.ocr_models["paddleocr_v5_mobile"].backend, "rapidocr_ppocrv5")
+            usable, reason = check_ocr_model_usable(merged2.ocr_models["paddleocr_v5_mobile"])
+            self.assertFalse(usable)
+            self.assertTrue(reason)
 
     def test_opencv_smart_region_and_border_expand(self) -> None:
         # Synthetic UI screenshot: dark background with a distinct bordered panel & inner button
@@ -160,7 +181,10 @@ class TestScreenshotModules(unittest.TestCase):
             self.assertNotEqual(p1, p2)
 
     def test_clean_ocr_text(self) -> None:
-        self.assertEqual(clean_ocr_text("你 好 世 界 Hello World\n第 二 行"), "你好世界 Hello World\n第二行")
+        self.assertEqual(
+            clean_ocr_text("你 好 世 界 Hello World ， 测 试 。 \n第 二 行 ？ "),
+            "你好世界 Hello World，测试。\n第二行？",
+        )
 
     def test_annotation_rasterizer_and_history(self) -> None:
         base = Image.new("RGB", (300, 200), (240, 240, 240))
@@ -247,8 +271,9 @@ class TestScreenshotModules(unittest.TestCase):
         else:
             draw.text((24, 60), "KeyDeck 2026", fill="black")
 
-        ok, text = ocr_pil_image(img, language="auto")
+        ok, text, used_model = ocr_pil_image_detailed(img, cfg=ScreenshotConfig())
         self.assertTrue(ok, f"OCR failed: {text}")
+        self.assertEqual(used_model, "windows_ocr")
         self.assertIn("KeyDeck", text)
         if font_path.exists():
             self.assertIn("截图", text)

@@ -51,7 +51,7 @@ from ..screenshot.editor import (
     resize_annotation,
     sample_mosaic_grid,
 )
-from ..screenshot.ocr import ocr_pil_image
+from ..screenshot.ocr import ocr_pil_image_detailed
 
 _EDIT_TOOLS: tuple[tuple[str, str, str], ...] = (
     ("select", "0 选择", "快捷键 0 / V：点选、拖拽移动、拉控制点缩放、双击编辑文字、Delete 删除"),
@@ -390,15 +390,16 @@ class ScreenshotStudioView:
         self._ocr_busy = True
 
         def _worker() -> None:
-            ok, text_or_err = ocr_pil_image(img, language=cfg.ocr_language)
+            ok, text_or_err, used_model = ocr_pil_image_detailed(img, cfg=cfg)
             self._ocr_busy = False
             if ok:
                 copy_text(text_or_err)
                 preview = text_or_err.replace("\n", " ")[:40]
-                log_event("SHOT", "OCR_OK", chars=len(text_or_err))
-                self.toast(f"OCR 已复制 ({len(text_or_err)} 字): {preview}", "ok")
+                log_event("SHOT", "OCR_OK", model=used_model, chars=len(text_or_err))
+                tag = f" [{used_model}]" if used_model else ""
+                self.toast(f"OCR{tag} 已复制 ({len(text_or_err)} 字): {preview}", "ok")
             else:
-                log_event("SHOT", "OCR_FAIL", level="warn", detail=text_or_err)
+                log_event("SHOT", "OCR_FAIL", level="warn", model=used_model, detail=text_or_err)
                 self.toast(text_or_err, "warn")
 
         self.on_dismiss()

@@ -1,24 +1,38 @@
-"""Offline Windows 10/11 OCR via WinRT Windows.Media.Ocr (zero external models).
+"""Multi-backend offline OCR dispatcher (PaddleOCR v5 RapidOCR ONNX + enhanced Windows WinRT OCR).
 
-Tries in-process Python ``winrt`` bindings first; if those sub-packages are not
-installed, automatically falls back to Windows PowerShell 5.1 native WinRT
-``Windows.Media.Ocr.OcrEngine`` (works out-of-the-box on any Windows 10/11 PC).
+Backends are configured in ``screenshot.toml`` under ``[ocr]`` (ordered ``order`` list)
+and ``[ocr.models.<id>]``. The dispatcher picks the first usable model in ``order``
+and gracefully falls through to the next usable model on error.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
-from PIL import Image
+
+import numpy as np
+from PIL import Image, ImageOps
 
 from ..core.app_log import log_event
+from .config import OcrModelConfig, ScreenshotConfig
 
-_CJK_SPACE_RE = re.compile(r"(?<=[\u4e00-\u9fff\u3040-\u30ff])\s+(?=[\u4e00-\u9fff\u3040-\u30ff])")
+# Strip spurious spaces between adjacent CJK chars AND around CJK full-width punctuation
+_CJK_CLASS = r"\u4e00-\u9fff\u3040-\u30ff\u3400-\u4dbf"
+_CJK_PUNCT = r"，。！？；：（）【】《》、．“”‘’"
+_CJK_SPACE_RE = re.compile(rf"(?<=[{_CJK_CLASS}])\s+(?=[{_CJK_CLASS}])")
+_CJK_PUNCT_LEFT_RE = re.compile(rf"\s+(?=[{_CJK_PUNCT}])")
+_CJK_PUNCT_RIGHT_RE = re.compile(rf"(?<=[{_CJK_PUNCT}])\s+(?=[{_CJK_CLASS}{_CJK_PUNCT}])")
+
+_RAPIDOCR_CACHE_LOCK = threading.Lock()
+_RAPIDOCR_ENGINE_CACHE: dict[tuple[str, str, str, str, bool], object] = {}
+_HAS_RAPIDOCR_DEPS: bool | None = None
 
 _PS_OCR_SCRIPT = r"""
 param([string]$ImgPath, [string]$LangTag)
@@ -108,9 +122,161 @@ try {
 
 
 def clean_ocr_text(raw: str) -> str:
-    """Remove spurious spaces Windows OCR inserts between adjacent CJK characters."""
-    lines = [_CJK_SPACE_RE.sub("", ln).strip() for ln in raw.splitlines()]
-    return "\n".join(ln for ln in lines if ln)
+    """Remove spurious spaces Windows OCR inserts between adjacent CJK characters & punctuation."""
+    out: list[str] = []
+    for ln in raw.splitlines():
+        s = _CJK_SPACE_RE.sub("", ln)
+        s = _CJK_PUNCT_LEFT_RE.sub("", s)
+        s = _CJK_PUNCT_RIGHT_RE.sub("", s)
+        s = s.strip()
+        if s:
+            out.append(s)
+    return "\n".join(out)
+
+
+def _has_rapidocr_deps() -> bool:
+    global _HAS_RAPIDOCR_DEPS
+    if _HAS_RAPIDOCR_DEPS is None:
+        _HAS_RAPIDOCR_DEPS = bool(
+            importlib.util.find_spec("rapidocr") is not None
+            and importlib.util.find_spec("onnxruntime") is not None
+        )
+    return _HAS_RAPIDOCR_DEPS
+
+
+def _find_onnx(model_dir: str, preferred: list[str], keyword: str) -> str:
+    for fn in preferred:
+        p = os.path.join(model_dir, fn)
+        if os.path.isfile(p):
+            return p
+    if os.path.isdir(model_dir):
+        for fn in sorted(os.listdir(model_dir)):
+            if fn.lower().endswith(".onnx") and keyword in fn.lower():
+                return os.path.join(model_dir, fn)
+    return ""
+
+
+def _resolve_ppocrv5_files(model_dir: str, variant: str) -> tuple[str, str, str]:
+    is_server = variant == "server"
+    det = _find_onnx(
+        model_dir,
+        ["ch_PP-OCRv5_det_server.onnx", "ch_PP-OCRv5_det_mobile.onnx"]
+        if is_server
+        else ["ch_PP-OCRv5_det_mobile.onnx", "ch_PP-OCRv5_det_server.onnx"],
+        "det",
+    )
+    cls = _find_onnx(
+        model_dir,
+        ["ch_PP-LCNet_x1_0_textline_ori_cls_server.onnx", "ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx"]
+        if is_server
+        else ["ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx", "ch_PP-LCNet_x1_0_textline_ori_cls_server.onnx"],
+        "cls",
+    )
+    rec = _find_onnx(
+        model_dir,
+        ["ch_PP-OCRv5_rec_server.onnx", "ch_PP-OCRv5_rec_mobile.onnx"]
+        if is_server
+        else ["ch_PP-OCRv5_rec_mobile.onnx", "ch_PP-OCRv5_rec_server.onnx"],
+        "rec",
+    )
+    return det, cls, rec
+
+
+def check_ocr_model_usable(m: OcrModelConfig) -> tuple[bool, str]:
+    """Fast non-blocking check returning ``(usable, status_message)`` for *m*."""
+    if not m.enabled:
+        return False, "已禁用"
+    if m.backend == "rapidocr_ppocrv5":
+        if not _has_rapidocr_deps():
+            return False, "未安装 rapidocr / onnxruntime"
+        mdir = m.resolved_model_dir()
+        if not mdir:
+            return False, "未配置模型路径 (configs.local)"
+        if not os.path.isdir(mdir):
+            return False, "模型目录不存在"
+        det, _cls, rec = _resolve_ppocrv5_files(mdir, m.variant)
+        if not det or not rec:
+            return False, "目录缺少 det/rec .onnx 文件"
+        return True, f"可用 (PP-OCRv5 {m.variant.upper()})"
+    if m.backend == "windows_ocr":
+        return True, "可用 (Windows 内置)"
+    return False, f"未知后端: {m.backend}"
+
+
+def _get_rapidocr_engine(m: OcrModelConfig):
+    mdir = m.resolved_model_dir()
+    det_path, cls_path, rec_path = _resolve_ppocrv5_files(mdir, m.variant)
+    if not det_path or not rec_path:
+        raise FileNotFoundError(f"PP-OCRv5 缺少 det/rec 模型文件: {mdir}")
+
+    import onnxruntime as ort
+    from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
+
+    cuda_ok = bool(m.use_gpu and "CUDAExecutionProvider" in ort.get_available_providers())
+    ck = (det_path, cls_path, rec_path, m.variant, cuda_ok)
+    with _RAPIDOCR_CACHE_LOCK:
+        cached = _RAPIDOCR_ENGINE_CACHE.get(ck)
+        if cached is not None:
+            return cached
+
+    mtype = ModelType.SERVER if m.variant == "server" else ModelType.MOBILE
+    params: dict = {
+        "Det.engine_type": EngineType.ONNXRUNTIME,
+        "Det.ocr_version": OCRVersion.PPOCRV5,
+        "Det.model_type": mtype,
+        "Det.model_path": det_path,
+        "Rec.engine_type": EngineType.ONNXRUNTIME,
+        "Rec.ocr_version": OCRVersion.PPOCRV5,
+        "Rec.model_type": mtype,
+        "Rec.model_path": rec_path,
+        "EngineConfig.onnxruntime.use_cuda": cuda_ok,
+    }
+    if cls_path and os.path.isfile(cls_path):
+        params.update({
+            "Cls.engine_type": EngineType.ONNXRUNTIME,
+            "Cls.ocr_version": OCRVersion.PPOCRV5,
+            "Cls.model_type": mtype,
+            "Cls.model_path": cls_path,
+        })
+
+    engine = RapidOCR(params=params)
+    with _RAPIDOCR_CACHE_LOCK:
+        _RAPIDOCR_ENGINE_CACHE[ck] = engine
+    return engine
+
+
+def _ocr_rapidocr_ppocrv5(img: Image.Image, m: OcrModelConfig) -> tuple[bool, str]:
+    engine = _get_rapidocr_engine(m)
+    rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    bgr = np.ascontiguousarray(rgb[:, :, ::-1])
+    res = engine(
+        bgr,
+        use_det=True,
+        use_cls=bool(m.use_cls),
+        use_rec=True,
+        text_score=float(m.text_score),
+        box_thresh=float(m.box_thresh),
+        unclip_ratio=float(m.unclip_ratio),
+    )
+    txts = getattr(res, "txts", None) or []
+    lines = [str(t).strip() for t in txts if str(t).strip()]
+    text = "\n".join(lines)
+    if not text:
+        return False, "未识别到文字"
+    return True, text
+
+
+def _preprocess_for_windows_ocr(img: Image.Image) -> Image.Image:
+    """Grayscale + auto dark-theme invert + 2x Lanczos upscale + white margin for Windows OCR."""
+    gray = img.convert("L")
+    arr = np.asarray(gray, dtype=np.uint8)
+    if float(arr.mean()) < 128.0:
+        gray = ImageOps.invert(gray)
+    w, h = gray.size
+    if max(w, h) < 1600:
+        gray = gray.resize((w * 2, h * 2), Image.Resampling.LANCZOS)
+    padded = ImageOps.expand(gray, border=20, fill=255)
+    return padded.convert("RGB")
 
 
 async def _ocr_python_winrt_async(img: Image.Image, language: str = "auto") -> tuple[bool, str]:
@@ -154,7 +320,6 @@ async def _ocr_python_winrt_async(img: Image.Image, language: str = "auto") -> t
 
 def _ocr_powershell_winrt(img: Image.Image, language: str = "auto") -> tuple[bool, str]:
     """Zero-dependency fallback using Windows PowerShell 5.1 native WinRT OcrEngine."""
-    # Upscale very small crops slightly so Windows OCR can read them reliably
     work_img = img.convert("RGB")
     if work_img.width < 48 or work_img.height < 28:
         work_img = work_img.resize((work_img.width * 2, work_img.height * 2), Image.Resampling.LANCZOS)
@@ -206,28 +371,78 @@ def _ocr_powershell_winrt(img: Image.Image, language: str = "auto") -> tuple[boo
                 pass
 
 
-def ocr_pil_image(img: Image.Image, *, language: str = "auto") -> tuple[bool, str]:
-    """Synchronously run offline Windows OCR on a PIL Image."""
-    t0 = time.perf_counter()
-    log_event("SHOT_OCR", "START", size=f"{img.width}x{img.height}", lang=language)
-    backend = "winrt_py"
+def _ocr_windows(img: Image.Image, m: OcrModelConfig) -> tuple[bool, str]:
+    work = _preprocess_for_windows_ocr(img) if m.preprocess else img
     try:
+        return asyncio.run(_ocr_python_winrt_async(work, language=m.language))
+    except ImportError:
+        return _ocr_powershell_winrt(work, language=m.language)
+
+
+def ocr_pil_image_detailed(
+    img: Image.Image,
+    *,
+    cfg: ScreenshotConfig | None = None,
+    language: str = "auto",
+) -> tuple[bool, str, str]:
+    """Run OCR using the first usable model in ``cfg.ocr_order``.
+
+    Returns ``(ok, text_or_error, used_model_id)``.
+    """
+    t0 = time.perf_counter()
+    if cfg is None:
+        models = [OcrModelConfig(id="windows_ocr", backend="windows_ocr", language=language, preprocess=True)]
+    else:
+        models = [cfg.ocr_models[mid] for mid in cfg.ocr_order if mid in cfg.ocr_models]
+        if not models:
+            models = [OcrModelConfig(id="windows_ocr", backend="windows_ocr", language=cfg.ocr_language, preprocess=True)]
+
+    log_event(
+        "SHOT_OCR",
+        "START",
+        size=f"{img.width}x{img.height}",
+        candidates=[m.id for m in models],
+    )
+    last_err = "没有可用的 OCR 模型"
+    for m in models:
+        usable, reason = check_ocr_model_usable(m)
+        if not usable:
+            log_event("SHOT_OCR", "SKIP", model=m.id, reason=reason)
+            continue
         try:
-            ok, res = asyncio.run(_ocr_python_winrt_async(img, language=language))
-        except ImportError:
-            backend = "winrt_ps"
-            ok, res = _ocr_powershell_winrt(img, language=language)
-        dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-        log_event(
-            "SHOT_OCR",
-            "DONE",
-            level="ok" if ok else "warn",
-            backend=backend,
-            ok=ok,
-            chars=len(res),
-            ms=dt_ms,
-        )
-        return ok, res
-    except Exception as exc:
-        log_event("SHOT_OCR", "ERR", level="err", backend=backend, err=str(exc))
-        return False, f"OCR 识别失败: {exc}"
+            if m.backend == "rapidocr_ppocrv5":
+                ok, res = _ocr_rapidocr_ppocrv5(img, m)
+            elif m.backend == "windows_ocr":
+                ok, res = _ocr_windows(img, m)
+            else:
+                continue
+            dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            log_event(
+                "SHOT_OCR",
+                "DONE",
+                level="ok" if ok else "warn",
+                model=m.id,
+                backend=m.backend,
+                ok=ok,
+                chars=len(res),
+                ms=dt_ms,
+            )
+            return ok, res, m.id
+        except Exception as exc:
+            last_err = f"{m.id} 失败: {exc}"
+            log_event("SHOT_OCR", "BACKEND_ERR", level="warn", model=m.id, err=str(exc))
+            continue
+
+    log_event("SHOT_OCR", "ALL_FAILED", level="err", err=last_err)
+    return False, last_err, ""
+
+
+def ocr_pil_image(
+    img: Image.Image,
+    *,
+    cfg: ScreenshotConfig | None = None,
+    language: str = "auto",
+) -> tuple[bool, str]:
+    """Synchronously run offline OCR on a PIL Image."""
+    ok, res, _mid = ocr_pil_image_detailed(img, cfg=cfg, language=language)
+    return ok, res

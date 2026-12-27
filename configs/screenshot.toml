@@ -15,6 +15,7 @@ show_magnifier = true
 magnifier_zoom = 4
 multi_select_mode = "bbox"
 stitch_gap_px = 8
+bbox_mask_opacity = 55
 copy_path_after_save = true
 ocr_language = "auto"
 

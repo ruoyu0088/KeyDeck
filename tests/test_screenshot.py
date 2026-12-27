@@ -160,12 +160,21 @@ class TestScreenshotModules(unittest.TestCase):
                 Path("imgui.ini").unlink(missing_ok=True)
 
     def test_compose_regions_and_save(self) -> None:
-        img = Image.new("RGB", (300, 200), (10, 20, 30))
+        img = Image.new("RGB", (300, 200), (200, 210, 220))
         r1 = (10, 10, 110, 60)   # 100x50
         r2 = (150, 100, 270, 140)  # 120x40
 
-        bbox = compose_selected_regions(img, [r1, r2], mode="bbox")
+        bbox = compose_selected_regions(img, [r1, r2], mode="bbox", bbox_mask_opacity=55)
         self.assertEqual(bbox.size, (260, 130))
+        # Inside selected r1 -> original bright pixel preserved
+        self.assertEqual(bbox.getpixel((5, 5)), (200, 210, 220))
+        # Unselected gap area inside bbox -> dimmed by 55% mask
+        self.assertLess(bbox.getpixel((200, 10))[0], 130)
+
+        bbox_opaque = compose_selected_regions(img, [r1, r2], mode="bbox", bbox_mask_opacity=100)
+        self.assertEqual(bbox_opaque.getpixel((200, 10)), (14, 16, 22))
+        bbox_clear = compose_selected_regions(img, [r1, r2], mode="bbox", bbox_mask_opacity=0)
+        self.assertEqual(bbox_clear.getpixel((200, 10)), (200, 210, 220))
 
         sv = compose_selected_regions(img, [r1, r2], mode="stitch_v", gap_px=10)
         self.assertEqual(sv.size, (120, 100))

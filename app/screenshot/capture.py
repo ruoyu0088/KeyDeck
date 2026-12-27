@@ -716,6 +716,7 @@ def compose_selected_regions(
     *,
     mode: str = "bbox",
     gap_px: int = 8,
+    bbox_mask_opacity: int = 55,
 ) -> Image.Image:
     """Compose one or more selected rects into the final cropped/stitched/packed PIL.Image."""
     w, h = img.size
@@ -730,12 +731,28 @@ def compose_selected_regions(
 
     if not clean:
         return img.copy()
-    if len(clean) == 1 or mode == "bbox":
+    if len(clean) == 1:
+        return img.crop(clean[0])
+    if mode == "bbox":
         bx1 = min(r[0] for r in clean)
         by1 = min(r[1] for r in clean)
         bx2 = max(r[2] for r in clean)
         by2 = max(r[3] for r in clean)
-        return img.crop((bx1, by1, bx2, by2))
+        cropped = img.crop((bx1, by1, bx2, by2))
+        op = max(0, min(100, int(bbox_mask_opacity)))
+        if op <= 0:
+            return cropped
+        # Dim unselected areas inside the bounding box while keeping selected rects 100% sharp
+        from PIL import ImageDraw
+
+        alpha_val = int(round(255.0 * op / 100.0))
+        mask_l = Image.new("L", cropped.size, alpha_val)
+        mdraw = ImageDraw.Draw(mask_l)
+        for rx1, ry1, rx2, ry2 in clean:
+            mdraw.rectangle([rx1 - bx1, ry1 - by1, rx2 - bx1 - 1, ry2 - by1 - 1], fill=0)
+        overlay = Image.new("RGBA", cropped.size, (14, 16, 22, 0))
+        overlay.putalpha(mask_l)
+        return Image.alpha_composite(cropped.convert("RGBA"), overlay).convert("RGB")
 
     crops = [img.crop(r) for r in clean]
     gap = max(0, int(gap_px))

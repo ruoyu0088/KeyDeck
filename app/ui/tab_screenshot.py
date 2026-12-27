@@ -217,6 +217,14 @@ class ScreenshotSettingsTab:
             if ch_mm:
                 cfg.multi_select_mode = m_keys[nv_mm]
                 changed = True
+            if cfg.multi_select_mode == "bbox":
+                imgui.same_line(0.0, 14.0)
+                imgui.text("非选区遮罩 (%):")
+                imgui.same_line()
+                ch_mo, nv_mo = int_stepper("##sh_mo", cfg.bbox_mask_opacity, step=5, min_val=0, max_val=100, width=110.0)
+                if ch_mo:
+                    cfg.bbox_mask_opacity = nv_mo
+                    changed = True
 
             imgui.spacing()
             imgui.text_colored(theme.accent, "离线 OCR 模型优先级（按顺序使用第一个可用模型）")

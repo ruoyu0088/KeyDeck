@@ -88,8 +88,9 @@ class ScreenshotConfig:
     smart_expand_px: int = 3
     show_magnifier: bool = True
     magnifier_zoom: int = 4
-    multi_select_mode: str = "bbox"  # "bbox" | "stitch_v" | "stitch_h"
+    multi_select_mode: str = "bbox"  # "bbox" | "stitch_v" | "stitch_h" | "pack"
     stitch_gap_px: int = 8
+    bbox_mask_opacity: int = 55  # 0..100% dim mask over unselected areas in multi-select bbox mode
     copy_path_after_save: bool = True
     ocr_language: str = "auto"  # legacy / default fallback for windows_ocr
     ocr_order: list[str] = field(default_factory=default_ocr_order)
@@ -172,6 +173,7 @@ def _parse_screenshot_dict(data: dict) -> ScreenshotConfig:
         magnifier_zoom=max(2, min(8, int(sec.get("magnifier_zoom", 4)))),
         multi_select_mode=ms_mode,
         stitch_gap_px=max(0, min(40, int(sec.get("stitch_gap_px", 8)))),
+        bbox_mask_opacity=max(0, min(100, int(sec.get("bbox_mask_opacity", 55)))),
         copy_path_after_save=bool(sec.get("copy_path_after_save", True)),
         ocr_language=ocr_lang,
         ocr_order=order,
@@ -248,6 +250,7 @@ def save_screenshot_config(cfg: ScreenshotConfig, path: Path) -> None:
         f"magnifier_zoom = {_toml_val(int(cfg.magnifier_zoom))}",
         f"multi_select_mode = {_toml_val(cfg.multi_select_mode)}",
         f"stitch_gap_px = {_toml_val(int(cfg.stitch_gap_px))}",
+        f"bbox_mask_opacity = {_toml_val(int(cfg.bbox_mask_opacity))}",
         f"copy_path_after_save = {_toml_val(bool(cfg.copy_path_after_save))}",
         f"ocr_language = {_toml_val(cfg.ocr_language)}",
         "",
@@ -294,6 +297,7 @@ def save_screenshot_config_delta(
         ("magnifier_zoom", int(cfg.magnifier_zoom), int(base.magnifier_zoom)),
         ("multi_select_mode", cfg.multi_select_mode, base.multi_select_mode),
         ("stitch_gap_px", int(cfg.stitch_gap_px), int(base.stitch_gap_px)),
+        ("bbox_mask_opacity", int(cfg.bbox_mask_opacity), int(base.bbox_mask_opacity)),
         ("copy_path_after_save", bool(cfg.copy_path_after_save), bool(base.copy_path_after_save)),
         ("ocr_language", cfg.ocr_language, base.ocr_language),
     ]

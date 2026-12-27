@@ -308,6 +308,7 @@ class ScreenshotStudioView:
             rects,
             mode=cfg.multi_select_mode,
             gap_px=cfg.stitch_gap_px,
+            bbox_mask_opacity=cfg.bbox_mask_opacity,
         )
 
     def _ensure_edit_texture(self) -> int:
@@ -410,13 +411,14 @@ class ScreenshotStudioView:
         """Return ``(tex_id, width, height)`` for live multi-select composition preview."""
         if self.session is None or len(sel_rects) < 2:
             return 0, 0, 0
-        key = (tuple(sel_rects), cfg.multi_select_mode, int(cfg.stitch_gap_px))
+        key = (tuple(sel_rects), cfg.multi_select_mode, int(cfg.stitch_gap_px), int(cfg.bbox_mask_opacity))
         if key != self._preview_key or self._preview_img is None:
             self._preview_img = compose_selected_regions(
                 self.session.image,
                 sel_rects,
                 mode=cfg.multi_select_mode,
                 gap_px=cfg.stitch_gap_px,
+                bbox_mask_opacity=cfg.bbox_mask_opacity,
             )
             self._preview_key = key
             self._preview_tex_dirty = True
@@ -911,6 +913,21 @@ class ScreenshotStudioView:
                     cfg.multi_select_mode = mk
                     self.on_config_changed()
                     log_event("SHOT_UI", "MERGE_MODE", mode=mk)
+
+        # Unselected-area mask opacity control when in bbox merge mode
+        if cfg.multi_select_mode == "bbox":
+            imgui.same_line(0.0, 8.0)
+            imgui.align_text_to_frame_padding()
+            imgui.text_colored(theme.text_muted, "遮罩:")
+            imgui.same_line(0.0, 4.0)
+            ch_mo, nv_mo = int_stepper("##sh_bmask", cfg.bbox_mask_opacity, step=5, min_val=0, max_val=100, width=108.0)
+            if ch_mo:
+                cfg.bbox_mask_opacity = nv_mo
+                self.on_config_changed()
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("外接矩形多选时，非选区暗化遮罩的不透明度 (0% 无遮罩 / 55% 半透明聚焦 / 100% 纯色遮挡)")
+            imgui.same_line(0.0, 2.0)
+            imgui.text_colored(theme.text_muted, "%")
 
         # Border expand stepper is only relevant in OpenCV smart-select mode
         if self._pick_mode == "cv":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -51,17 +52,20 @@ class LauncherOverlayView:
         self._want_focus = True
         self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
+        self.launcher.refresh_windows(exclude_pid=os.getpid())
         log_event(
             "LAUNCH",
             "OPEN",
             target_proc=target_win.process if target_win else "",
             target_hwnd=target_win.hwnd if target_win else 0,
+            open_wins=len(self.launcher.open_windows),
         )
 
     def _category_tabs(self) -> list[tuple[str, str]]:
         cfg = self.launcher.config
         return [
             ("all", "全部"),
+            ("windows", f"窗口 {cfg.windows_prefix}"),
             ("commander", f"命令 {cfg.commander_prefix}"),
             ("win_settings", f"系统设置 {cfg.win_settings_prefix}"),
             ("app", f"程序 {cfg.apps_prefix}"),
@@ -185,7 +189,7 @@ class LauncherOverlayView:
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
             ch, nv = imgui.input_text_with_hint(
                 "##kd_launcher_q",
-                f"搜索程序、收藏、设置、算式…  (前导: {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
+                f"搜索窗口、程序、收藏、设置、算式…  (前导: {cfg.windows_prefix} / {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )
             if ch:
@@ -323,7 +327,11 @@ class LauncherOverlayView:
                     icon_sz = min(34.0, max(24.0, base_sz * 1.75))
                     ix = p0.x + 12.0
                     iy = p0.y + (row_h - icon_sz) * 0.5
-                    tex_id = self.icon_cache.get_texture_id(item.payload.path) if item.kind == "app" else 0
+                    tex_id = 0
+                    if item.kind == "app":
+                        tex_id = self.icon_cache.get_texture_id(item.payload.path)
+                    elif item.kind == "window" and item.payload.exe_path:
+                        tex_id = self.icon_cache.get_texture_id(item.payload.exe_path)
                     if tex_id > 0:
                         dl.add_image(
                             imgui.ImTextureRef(tex_id),

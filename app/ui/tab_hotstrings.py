@@ -122,7 +122,7 @@ class HotstringsTab:
             self._edit_replacement = nv_r
 
         imgui.text_disabled("快捷插入:")
-        for tok in ("{left}", "{left 2}", "{left 3}", "{enter}"):
+        for tok in ("{left}", "{left 2}", "{enter}", "{date}", "{time:%H:%M}", "{clipboard}"):
             imgui.same_line()
             if imgui.small_button(tok):
                 self._edit_replacement += tok

@@ -729,8 +729,13 @@ class ClipboardSettingsTab:
             self._c_group = gids[ng]
 
         imgui.spacing()
-        imgui.text("片段内容（支持多行）:")
+        imgui.text("片段内容（支持多行与动态变量）:")
         _, self._c_content = imgui.input_text_multiline("##cm_body", self._c_content, ImVec2(-1.0, 150.0))
+        imgui.text_disabled("快捷变量:")
+        for tok in ("{date}", "{time:%H:%M}", "{datetime}", "{weekday}", "{clipboard}"):
+            imgui.same_line()
+            if imgui.small_button(f"{tok}##cm_var"):
+                self._c_content += tok
 
         imgui.spacing()
         imgui.text("搜索关键词（可选）:")

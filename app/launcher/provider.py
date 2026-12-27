@@ -37,6 +37,7 @@ from .config import (
     save_win_settings_delta,
 )
 from .scanner import ProgramScanner
+from .window_switcher import OpenWindowInfo, activate_switched_window, list_open_windows
 
 
 @dataclass
@@ -250,8 +251,16 @@ class LauncherEngine:
         )
 
         self.commander = CommandConfig(self.commander_path, config_store=self.config_store)
+        self.open_windows: list[OpenWindowInfo] = []
         self.scanner = ProgramScanner()
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
+
+    def refresh_windows(self, *, exclude_pid: int = 0) -> None:
+        """Refresh the snapshot of currently open top-level windows."""
+        try:
+            self.open_windows = list_open_windows(exclude_pid=exclude_pid)
+        except Exception:
+            self.open_windows = []
 
     def _log(self, level: str, src: str, msg: str) -> None:
         if self.on_log is not None:
@@ -390,6 +399,7 @@ class LauncherEngine:
             self.config.win_settings_prefix.lower(): "win_settings",
             self.config.apps_prefix.lower(): "app",
             self.config.favorites_prefix.lower(): "favorites",
+            self.config.windows_prefix.lower(): "windows",
         }
         cat = prefix_map.get(h)
         if cat is not None:
@@ -431,6 +441,39 @@ class LauncherEngine:
                         kind="calc",
                         score=200,
                         payload=val_str,
+                    )
+                )
+
+        # 1.5. Open Window Switcher (`w ` prefix or mixed search)
+        include_windows = eff_cat == "windows" or (
+            eff_cat == "all" and self.config.mix_windows_without_prefix and bool(q)
+        )
+        if include_windows and self.open_windows:
+            for z_idx, w in enumerate(self.open_windows):
+                proc_stem = Path(w.process).stem if w.process else ""
+                item_id = f"win:{w.hwnd}"
+                if not q:
+                    # Preserve Z-order (most recently used windows first)
+                    sc = max(10, 95 - z_idx)
+                else:
+                    sc = self._score_fields(q, w.title, proc_stem, w.process)
+                    if sc < MIN_SCORE:
+                        continue
+                    sc += max(0, 12 - z_idx)
+                state_tag = " [最小化]" if w.is_minimized else ""
+                sub = f"{w.process or 'Window'}{state_tag}"
+                results.append(
+                    LauncherResult(
+                        id=item_id,
+                        title=w.title,
+                        subtitle=sub,
+                        group_id="windows",
+                        group_label="窗口",
+                        icon_key="device",
+                        color_key="cyan",
+                        kind="window",
+                        score=sc,
+                        payload=w,
                     )
                 )
 
@@ -621,6 +664,20 @@ class LauncherEngine:
             return
 
         self.record_use(item.id)
+
+        if item.kind == "window":
+            w: OpenWindowInfo = item.payload
+
+            def _switch_win() -> None:
+                time.sleep(0.04)
+                ok = activate_switched_window(w.hwnd)
+                msg = f"已切换窗口: {w.title}" if ok else f"无法激活窗口: {w.title}"
+                self._log("ok" if ok else "err", "WIN", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_switch_win, name="window-switch", daemon=True).start()
+            return
 
         if item.kind == "commander":
             cmd: Command = item.payload

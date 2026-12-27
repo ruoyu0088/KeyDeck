@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from ..core.config_store import ConfigStore
 from ..core.keymap import KeyAction
+from ..core.template_vars import expand_template_vars
 from ..core.win32_input import ActionSender
 from ..launcher.commander.matcher import MIN_SCORE
 from ..launcher.pinyin_match import fuzzy_pinyin_score
@@ -453,6 +454,8 @@ class ClipboardEngine:
         if item.source == "history" and item.kind == "files":
             ent: HistoryEntry = item.payload
             return "\n".join(ent.files) if ent.files else item.full_text
+        if item.source == "clip":
+            return expand_template_vars(item.full_text)
         return item.full_text
 
     def paste_items(
@@ -486,7 +489,8 @@ class ClipboardEngine:
             if len(items) == 1:
                 it = items[0]
                 if it.source == "clip":
-                    ok = write_clipboard_text(it.full_text, plain_only=True)
+                    expanded = expand_template_vars(it.full_text)
+                    ok = write_clipboard_text(expanded, plain_only=True)
                     desc = f"已粘贴片段: {it.title}"
                 elif it.source == "history":
                     ent: HistoryEntry = it.payload

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from .enhancements_config import AppHotkeyGroup, EnhancementsConfig
+from .template_vars import expand_template_vars
 from .keymap import (
     ConfigError,
     HookKey,
@@ -645,8 +646,9 @@ class MainKeyboardEnhancer:
                         continue
                     self._hs_buf = ""
                     self.sender.submit_backspaces(len(entry.trigger))
-                    self.sender.submit_rich(entry.replacement)
-                    self._log("ok", "HOTSTR", f"{entry.trigger} -> 展开 ({len(entry.replacement)} 字符)")
+                    expanded = expand_template_vars(entry.replacement)
+                    self.sender.submit_rich(expanded)
+                    self._log("ok", "HOTSTR", f"{entry.trigger} -> 展开 ({len(expanded)} 字符)")
                     return True
             self._hs_buf = ch if any(e.enabled and e.trigger.startswith(ch) for e in cfg.hotstrings) else ""
             return False

@@ -65,7 +65,9 @@ class LauncherConfig:
     win_settings_prefix: str = "s"
     apps_prefix: str = "p"
     favorites_prefix: str = "f"
+    windows_prefix: str = "w"
     mix_commander_without_prefix: bool = True
+    mix_windows_without_prefix: bool = True
     auto_hide_on_blur: bool = True
     max_results: int = 30
     font_size: int = 0  # 0 = follow KeyDeck global UI font size; 12..28 = custom px
@@ -130,7 +132,9 @@ def _parse_launcher_config_dict(data: dict) -> LauncherConfig:
         win_settings_prefix=str(sec.get("win_settings_prefix", "s")).strip() or "s",
         apps_prefix=str(sec.get("apps_prefix", "p")).strip() or "p",
         favorites_prefix=str(sec.get("favorites_prefix", "f")).strip() or "f",
+        windows_prefix=str(sec.get("windows_prefix", "w")).strip() or "w",
         mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", True)),
+        mix_windows_without_prefix=bool(sec.get("mix_windows_without_prefix", True)),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
         font_size=max(0, min(28, int(sec.get("font_size", 0)))),
@@ -210,7 +214,9 @@ def save_launcher_config_delta(cfg: LauncherConfig, repo_path: Path | None, loca
         ("win_settings_prefix", cfg.win_settings_prefix, base.win_settings_prefix),
         ("apps_prefix", cfg.apps_prefix, base.apps_prefix),
         ("favorites_prefix", cfg.favorites_prefix, base.favorites_prefix),
+        ("windows_prefix", cfg.windows_prefix, base.windows_prefix),
         ("mix_commander_without_prefix", bool(cfg.mix_commander_without_prefix), bool(base.mix_commander_without_prefix)),
+        ("mix_windows_without_prefix", bool(cfg.mix_windows_without_prefix), bool(base.mix_windows_without_prefix)),
         ("auto_hide_on_blur", bool(cfg.auto_hide_on_blur), bool(base.auto_hide_on_blur)),
         ("max_results", int(cfg.max_results), int(base.max_results)),
         ("font_size", int(cfg.font_size), int(base.font_size)),
@@ -298,7 +304,9 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
         f"win_settings_prefix = {_toml_val(cfg.win_settings_prefix)}",
         f"apps_prefix = {_toml_val(cfg.apps_prefix)}",
         f"favorites_prefix = {_toml_val(cfg.favorites_prefix)}",
+        f"windows_prefix = {_toml_val(cfg.windows_prefix)}",
         f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
+        f"mix_windows_without_prefix = {_toml_val(bool(cfg.mix_windows_without_prefix))}",
         f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
         f"max_results = {_toml_val(int(cfg.max_results))}",
         f"font_size = {_toml_val(int(cfg.font_size))}",

@@ -14,6 +14,7 @@ _KNOWN_META: dict[str, tuple[str, str, str]] = {
     "favorites.toml": ("启动器", "启动项", "自定义分组、矢量图标与常用命令"),
     "win_settings.toml": ("启动器", "系统设置", "Windows ms-settings: 与系统工具清单"),
     "launcher_topmost.toml": ("启动器", "查询置顶", "Set as topmost for this query 置顶规则"),
+    "external_commands.toml": ("启动器", "外部命令", "已注册 imgui-kit 应用命令的启用与焦点覆盖 (local)"),
     "clipboard.toml": ("剪贴板", "主配置", "停靠方向、宽高、样式与排除进程"),
     "clips.toml": ("剪贴板", "分组片段", "剪贴板常用分组与固定文本片段"),
     "screenshot.toml": ("截图", "主配置", "保存目录、命名模板、UIA 树与离线 OCR"),

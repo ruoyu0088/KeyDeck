@@ -111,6 +111,8 @@ class LauncherSettingsTab:
         self._tm_id_buf: str = ""
         self._sel_opener: OpenerRule | None = None
         self._reopen_modal: ModalDialog | None = None
+        self._ext_app_filter: str = "all"
+        self._ext_search_buf: str = ""
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -290,6 +292,7 @@ class LauncherSettingsTab:
             "##launcher_subtabs",
             [
                 TabItem("favs", "自定义启动项 (Favorites)", self._render_favs_pane),
+                TabItem("ext", "外部应用命令", self._render_external_cmds_pane),
                 TabItem("openers", "打开方式 (Openers)", self._render_openers_pane),
                 TabItem("dirs", "程序扫描目录", self._render_dirs_pane),
                 TabItem("win", "Windows 设置清单", self._render_win_pane),
@@ -1177,3 +1180,205 @@ class LauncherSettingsTab:
         self.launcher.save_win_settings()
         where = "仓库 configs" if self._w_source == "repo" else "本地 configs.local"
         self.toast(f"已保存 Windows 设置项到 {where}", "ok")
+
+    # ------------------------------------------------------------------
+    # Sub-tab: External imgui-kit App Commands
+    # ------------------------------------------------------------------
+    def _render_external_cmds_pane(self) -> None:
+        theme = self._theme
+        assert theme is not None
+        cfg = self.launcher.config
+        ov = self.launcher.external_overrides
+        apps = self.launcher.external_apps
+
+        # Row 1: Prefix + Mix toggle + Refresh + Open Registry + Edit TOML
+        imgui.align_text_to_frame_padding()
+        imgui.text("分类前导词:")
+        imgui.same_line(0.0, 6.0)
+        imgui.set_next_item_width(48.0)
+        ch_pf, nv_pf = imgui.input_text("##ext_prefix", cfg.external_prefix)
+        if ch_pf:
+            clean_pf = nv_pf.strip()
+            if clean_pf and " " not in clean_pf:
+                cfg.external_prefix = clean_pf
+                self.launcher.save_config()
+
+        imgui.same_line(0.0, 12.0)
+        ch_mix, nv_mix = imgui.checkbox(
+            f"无前导混入全部搜索 ({cfg.external_prefix}+空格)",
+            cfg.mix_external_without_prefix,
+        )
+        if ch_mix:
+            cfg.mix_external_without_prefix = nv_mix
+            self.launcher.save_config()
+
+        imgui.same_line(0.0, 14.0)
+        with teal_button(theme):
+            if imgui.button("刷新注册表##ext_ref"):
+                self.launcher.refresh_external_apps()
+                total_c = sum(len(a.commands) for a in self.launcher.external_apps)
+                self.toast(f"已发现 {len(self.launcher.external_apps)} 个外部应用，共 {total_c} 条命令", "ok")
+
+        imgui.same_line()
+        if imgui.button("打开注册目录##ext_dir"):
+            rdir = self.launcher.get_external_registry_dir()
+            rdir.mkdir(parents=True, exist_ok=True)
+            open_in_explorer(str(rdir))
+
+        if self.on_open_toml_file is not None:
+            imgui.same_line()
+            if imgui.button("查看 local TOML##ext_toml"):
+                self._jump_toml(self.launcher.external_overrides_path)
+
+        # Row 2: App Filter + Search + Per-app bulk actions
+        app_ids = [a.app_id for a in apps]
+        if self._ext_app_filter != "all" and self._ext_app_filter not in app_ids:
+            self._ext_app_filter = "all"
+
+        cur_app = next((a for a in apps if a.app_id == self._ext_app_filter), None)
+        cur_lbl = (
+            f"全部应用 ({len(apps)})"
+            if cur_app is None
+            else f"{cur_app.app_name} ({'在线' if cur_app.is_online else '离线'})"
+        )
+        imgui.set_next_item_width(220.0)
+        if imgui.begin_combo("##ext_app_filter", cur_lbl):
+            if imgui.selectable(f"全部应用 ({len(apps)})##ext_f_all", self._ext_app_filter == "all")[0]:
+                self._ext_app_filter = "all"
+            for a in apps:
+                st = "在线" if a.is_online else "离线"
+                if imgui.selectable(f"{a.app_name} ({st}, {len(a.commands)}条)##ext_f_{a.app_id}", self._ext_app_filter == a.app_id)[0]:
+                    self._ext_app_filter = a.app_id
+            imgui.end_combo()
+
+        imgui.same_line(0.0, 10.0)
+        imgui.set_next_item_width(240.0)
+        _, self._ext_search_buf = imgui.input_text_with_hint(
+            "##ext_search", "搜索命令名称、分类、ID…", self._ext_search_buf
+        )
+
+        if cur_app is not None:
+            imgui.same_line(0.0, 12.0)
+            app_en = ov.is_app_enabled(cur_app.app_id)
+            ch_ae, nv_ae = imgui.checkbox("启用此应用##ext_app_en", app_en)
+            if ch_ae:
+                ov.set_app_enabled(cur_app.app_id, nv_ae)
+                self.launcher.save_external_overrides()
+            imgui.same_line(0.0, 8.0)
+            if imgui.small_button("全部切焦点##ext_all_fo"):
+                for c in cur_app.commands:
+                    ov.set_command(cur_app.app_id, c.id, focus=True)
+                self.launcher.save_external_overrides()
+                self.toast(f"已将「{cur_app.app_name}」全部命令设为切焦点", "ok")
+            imgui.same_line()
+            if imgui.small_button("全部静默##ext_all_si"):
+                for c in cur_app.commands:
+                    ov.set_command(cur_app.app_id, c.id, focus=False)
+                self.launcher.save_external_overrides()
+                self.toast(f"已将「{cur_app.app_name}」全部命令设为静默执行", "ok")
+            imgui.same_line()
+            if imgui.small_button("重置默认##ext_reset"):
+                ov.reset_app(cur_app.app_id)
+                self.launcher.save_external_overrides()
+                self.toast(f"已重置「{cur_app.app_name}」的本地覆盖设置", "info")
+
+        imgui.spacing()
+        imgui.text_colored(
+            theme.text_muted,
+            "提示：修改「启用」或「切焦点」会实时保存到 configs.local/external_commands.toml；取消「切焦点」表示在线触发时不抢当前窗口焦点。",
+        )
+        imgui.separator()
+
+        # Build filtered command rows
+        fq = self._ext_search_buf.strip().lower()
+        rows = []
+        for a in apps:
+            if self._ext_app_filter != "all" and a.app_id != self._ext_app_filter:
+                continue
+            for c in a.commands:
+                if fq:
+                    hay = f"{a.app_name} {a.app_id} {c.title} {c.category} {c.keywords} {c.id}".lower()
+                    if fq not in hay:
+                        continue
+                rows.append((a, c))
+
+        if not apps:
+            imgui.spacing()
+            imgui.text_colored(
+                theme.text_muted,
+                f"尚未发现已注册的外部 imgui-kit 应用。启动任意接入 CommandBus 的程序后点击「刷新注册表」。\n注册目录：{self.launcher.get_external_registry_dir()}",
+            )
+            return
+
+        if not rows:
+            imgui.spacing()
+            imgui.text_colored(theme.text_muted, "没有匹配的外部命令。")
+            return
+
+        tbl_flags = (
+            imgui.TableFlags_.borders_inner_h
+            | imgui.TableFlags_.row_bg
+            | imgui.TableFlags_.resizable
+            | imgui.TableFlags_.scroll_y
+            | imgui.TableFlags_.sizing_stretch_prop
+        )
+        if imgui.begin_table("##ext_cmds_tbl", 6, tbl_flags, ImVec2(0.0, 0.0)):
+            imgui.table_setup_scroll_freeze(0, 1)
+            imgui.table_setup_column("应用", imgui.TableColumnFlags_.width_fixed, 150.0)
+            imgui.table_setup_column("命令名称", imgui.TableColumnFlags_.width_stretch, 1.5)
+            imgui.table_setup_column("分类", imgui.TableColumnFlags_.width_fixed, 100.0)
+            imgui.table_setup_column("启用", imgui.TableColumnFlags_.width_fixed, 56.0)
+            imgui.table_setup_column("切焦点", imgui.TableColumnFlags_.width_fixed, 64.0)
+            imgui.table_setup_column("操作 / ID", imgui.TableColumnFlags_.width_stretch, 1.1)
+            imgui.table_headers_row()
+
+            for idx, (a, c) in enumerate(rows):
+                app_en = ov.is_app_enabled(a.app_id)
+                c_ov = ov.get_command(a.app_id, c.id)
+                imgui.table_next_row()
+                imgui.push_id(f"ext_r_{idx}_{a.app_id}_{c.id}")
+
+                # Col 0: App name + online badge
+                imgui.table_set_column_index(0)
+                st_col = theme.teal if a.is_online else theme.text_muted
+                st_dot = "● " if a.is_online else "○ "
+                imgui.text_colored(st_col, f"{st_dot}{a.app_name}")
+
+                # Col 1: Command title
+                imgui.table_set_column_index(1)
+                if app_en and c_ov.enabled:
+                    imgui.text(c.title)
+                else:
+                    imgui.text_colored(theme.text_muted, c.title)
+
+                # Col 2: Category
+                imgui.table_set_column_index(2)
+                imgui.text_colored(theme.text_muted, c.category or "—")
+
+                # Col 3: Enabled checkbox
+                imgui.table_set_column_index(3)
+                ch_e, nv_e = imgui.checkbox("##en", c_ov.enabled)
+                if ch_e:
+                    ov.set_command(a.app_id, c.id, enabled=nv_e)
+                    self.launcher.save_external_overrides()
+
+                # Col 4: Focus checkbox
+                imgui.table_set_column_index(4)
+                ch_f, nv_f = imgui.checkbox("##fo", c_ov.focus)
+                if ch_f:
+                    ov.set_command(a.app_id, c.id, focus=nv_f)
+                    self.launcher.save_external_overrides()
+
+                # Col 5: Test Run button + command ID
+                imgui.table_set_column_index(5)
+                if imgui.small_button("测试##run"):
+                    self.launcher.invoke_external_command(
+                        a,
+                        c,
+                        on_done=lambda ok, msg: self.toast(msg, "ok" if ok else "err"),
+                    )
+                imgui.same_line(0.0, 8.0)
+                imgui.text_colored(theme.text_muted, c.id)
+
+                imgui.pop_id()
+            imgui.end_table()

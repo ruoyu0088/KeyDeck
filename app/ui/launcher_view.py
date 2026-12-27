@@ -85,12 +85,14 @@ class LauncherOverlayView:
         self._drill_stack.clear()
         self._swallow_leading_slash = False
         self.launcher.refresh_windows(exclude_pid=os.getpid())
+        self.launcher.refresh_external_apps()
         log_event(
             "LAUNCH",
             "OPEN",
             target_proc=target_win.process if target_win else "",
             target_hwnd=target_win.hwnd if target_win else 0,
             open_wins=len(self.launcher.open_windows),
+            ext_apps=len(self.launcher.external_apps),
         )
 
     def _category_tabs(self) -> list[tuple[str, str]]:
@@ -98,6 +100,7 @@ class LauncherOverlayView:
         return [
             ("all", "全部"),
             ("windows", f"窗口 {cfg.windows_prefix}"),
+            ("external", f"应用命令 {cfg.external_prefix}"),
             ("commander", f"命令 {cfg.commander_prefix}"),
             ("win_settings", f"系统设置 {cfg.win_settings_prefix}"),
             ("app", f"程序 {cfg.apps_prefix}"),
@@ -328,7 +331,7 @@ class LauncherOverlayView:
             imgui.push_style_var(imgui.StyleVar_.frame_padding, ImVec2(12.0, 9.0))
             ch, nv = imgui.input_text_with_hint(
                 f"##kd_launcher_q_{self._input_ver}",
-                f"搜索窗口、程序、收藏、设置、算式…  (前导: {cfg.windows_prefix} / {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
+                f"搜索窗口、应用命令、程序、收藏、设置、算式…  (前导: {cfg.windows_prefix} / {cfg.external_prefix} / {cfg.commander_prefix} / {cfg.win_settings_prefix} / {cfg.apps_prefix} / {cfg.favorites_prefix} + 空格)",
                 self.query,
             )
             if ch:
@@ -603,7 +606,11 @@ class LauncherOverlayView:
 
         target_hwnd = self.target_win.hwnd if self.target_win else 0
         # Dismiss Launcher first so target window regains focus cleanly
-        self.on_dismiss(item.kind == "commander")
+        restore_prev = item.kind == "commander"
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            restore_prev = not self.launcher.should_focus_external(ext_app.app_id, ext_cmd.id)
+        self.on_dismiss(restore_prev)
         self.launcher.execute(
             item,
             target_hwnd=target_hwnd,
@@ -652,9 +659,15 @@ class LauncherOverlayView:
             )
             return
         log_event("LAUNCH", "EXEC_ACTION", id=frame.item.id, action=action.id, args=args_text)
-        keep_open = action.kind == "toggle_topmost"
+        keep_open = action.kind in ("toggle_topmost", "ext_toggle_focus")
         if not keep_open:
-            self.on_dismiss(False)
+            restore_prev = False
+            if action.kind == "ext_run_alt_focus":
+                restore_prev = not bool(action.payload[2])
+            elif action.kind == "run_args" and frame.item.kind == "external_cmd":
+                ext_app, ext_cmd = frame.item.payload
+                restore_prev = not self.launcher.should_focus_external(ext_app.app_id, ext_cmd.id)
+            self.on_dismiss(restore_prev)
         self.launcher.execute_item_action(
             frame.item,
             action,
@@ -752,7 +765,11 @@ class LauncherOverlayView:
                     self._execute_drill_action(frame, frame.args_action, args_text=frame.args_text)
                 else:
                     args_val = frame.args_text
-                    self.on_dismiss(False)
+                    restore_prev = False
+                    if item.kind == "external_cmd":
+                        ext_app, ext_cmd = item.payload
+                        restore_prev = not self.launcher.should_focus_external(ext_app.app_id, ext_cmd.id)
+                    self.on_dismiss(restore_prev)
                     self.launcher.execute_with_args(
                         item,
                         args_val,

@@ -494,6 +494,146 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 imgui.destroy_context(ctx)
                 Path("imgui.ini").unlink(missing_ok=True)
 
+    def test_external_commands_discovery_overrides_ipc_and_ui(self) -> None:
+        import json
+        import os
+        import socket
+        import threading
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME, FontManager
+        from app.launcher.config import (
+            ExternalCommandsOverrides,
+            load_external_command_overrides,
+            save_external_command_overrides,
+        )
+        from app.ui.launcher_view import LauncherOverlayView
+        from app.ui.tab_launcher import LauncherSettingsTab
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            reg_dir = root / "registry"
+            reg_dir.mkdir()
+            ov_path = root / "external_commands.toml"
+
+            # 1. Start a tiny loopback TCP server simulating an online imgui-kit app
+            received: list[dict] = []
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(2)
+            port = srv.getsockname()[1]
+
+            def _serve_once() -> None:
+                try:
+                    conn, _ = srv.accept()
+                    with conn:
+                        data = conn.recv(4096).decode("utf-8").strip()
+                        req = json.loads(data)
+                        received.append(req)
+                        resp = json.dumps({"ok": True, "message": f"ran {req['command_id']} focus={req['focus']} args={req['args']}"}) + "\n"
+                        conn.sendall(resp.encode("utf-8"))
+                finally:
+                    srv.close()
+
+            th = threading.Thread(target=_serve_once, daemon=True)
+            th.start()
+
+            manifest = {
+                "schema_version": 1,
+                "app_id": "ai_onnx_gui",
+                "app_name": "AI ONNX Studio",
+                "launch_argv": ["python", "main.py"],
+                "cwd": str(root),
+                "ipc": {"host": "127.0.0.1", "port": port, "pid": os.getpid(), "token": "tok123"},
+                "commands": [
+                    {
+                        "id": "model.tts",
+                        "title": "语音合成 · Kokoro TTS",
+                        "category": "AI 模型",
+                        "keywords": "tts speech 语音",
+                        "ask_args": False,
+                        "args_hint": "输入文本或留空读剪贴板",
+                        "accepts_args": True,
+                    },
+                    {
+                        "id": "model.ocr",
+                        "title": "文字识别 · OCR",
+                        "category": "AI 模型",
+                        "keywords": "ocr",
+                        "accepts_args": True,
+                    },
+                ],
+            }
+            (reg_dir / "ai_onnx_gui.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+            # 2. Override persistence (only non-default entries written; reset deletes file)
+            ov = ExternalCommandsOverrides()
+            ov.set_command("ai_onnx_gui", "model.tts", focus=False)
+            ov.set_command("ai_onnx_gui", "model.ocr", enabled=False)
+            save_external_command_overrides(ov, ov_path)
+            self.assertTrue(ov_path.exists())
+            ov2 = load_external_command_overrides(ov_path)
+            self.assertTrue(ov2.get_command("ai_onnx_gui", "model.tts").enabled)
+            self.assertFalse(ov2.get_command("ai_onnx_gui", "model.tts").focus)
+            self.assertFalse(ov2.get_command("ai_onnx_gui", "model.ocr").enabled)
+
+            # 3. LauncherEngine discovery, 'a ' prefix search, disabled filter, and silent+args IPC
+            eng = LauncherEngine(REPO_CONFIGS)
+            eng.external_registry_dir = reg_dir
+            eng.external_overrides_path = ov_path
+            eng.external_overrides = ov2
+            eng.refresh_external_apps()
+            self.assertEqual(len(eng.external_apps), 1)
+            self.assertTrue(eng.external_apps[0].is_online)
+
+            res_a = eng.search("a ")
+            self.assertEqual(len(res_a), 1)  # model.ocr is disabled
+            self.assertEqual(res_a[0].kind, "external_cmd")
+            self.assertEqual(res_a[0].title, "语音合成 · Kokoro TTS")
+            self.assertIn("静默", res_a[0].subtitle)
+            self.assertTrue(eng.supports_direct_args(res_a[0])[0])
+
+            done_ev = threading.Event()
+            done_res: list[tuple[bool, str]] = []
+            eng.execute_with_args(
+                res_a[0],
+                "hello world",
+                on_done=lambda ok, msg: (done_res.append((ok, msg)), done_ev.set()),
+            )
+            self.assertTrue(done_ev.wait(3.0))
+            self.assertTrue(done_res[0][0])
+            self.assertEqual(len(received), 1)
+            self.assertEqual(received[0]["command_id"], "model.tts")
+            self.assertEqual(received[0]["args"], "hello world")
+            self.assertFalse(received[0]["focus"])
+            self.assertEqual(received[0]["token"], "tok123")
+
+            # 4. Headless ImGui render smoke test for external commands settings sub-tab
+            ctx = imgui.create_context()
+            io = imgui.get_io()
+            io.display_size = (1000, 700)
+            io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+            try:
+                fonts = FontManager()
+                fonts.register_ui_variant("launcher_input", delta_px=3.0)
+                fonts.load_fonts()
+                tab = LauncherSettingsTab(
+                    launcher=eng,
+                    on_hotkey_changed=lambda: None,
+                    on_open_launcher_now=lambda: None,
+                    toast=lambda _m, _t: None,
+                )
+                tab.sub_tabs.select("ext")
+                io.delta_time = 1 / 60
+                imgui.new_frame()
+                imgui.set_next_window_size(ImVec2(920, 620))
+                imgui.begin("##test_ext_tab")
+                tab.render(DARK_THEME)
+                imgui.end()
+                imgui.end_frame()
+            finally:
+                imgui.destroy_context(ctx)
+                Path("imgui.ini").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from imgui_kit import (
+    RegisteredApp,
+    RegisteredCommand,
+    command_registry_dir,
+    discover_registered_apps,
+    invoke_registered_command,
+)
+
 from ..core.config_store import ConfigStore
 from ..core.keymap import WindowInfo
 from ..core.template_vars import expand_template_vars
@@ -23,17 +31,21 @@ from .commander.command_config import Command, CommandConfig
 from .commander.matcher import MIN_SCORE
 from .pinyin_match import fuzzy_pinyin_score
 from .config import (
+    ExternalCommandOverride,
+    ExternalCommandsOverrides,
     FavoriteAction,
     FavoriteItem,
     LauncherConfig,
     LauncherGroup,
     OpenerRule,
     WinSettingItem,
+    load_external_command_overrides,
     load_favorites_merged,
     load_launcher_config_merged,
     load_mru,
     load_topmost_merged,
     load_win_settings_merged,
+    save_external_command_overrides,
     save_favorites_delta,
     save_launcher_config_delta,
     save_mru,
@@ -275,8 +287,70 @@ class LauncherEngine:
         self.commander = CommandConfig(self.commander_path, config_store=self.config_store)
         self.open_windows: list[OpenWindowInfo] = []
         self._which_cache: dict[str, str] = {}
+        self.external_registry_dir: Path | str | None = None
+        self.external_overrides_path = self.config_store.write_path("external_commands.toml")
+        self.external_overrides: ExternalCommandsOverrides = load_external_command_overrides(
+            self.external_overrides_path
+        )
+        self.external_apps: list[RegisteredApp] = []
+        self.refresh_external_apps()
         self.scanner = ProgramScanner()
         self.scanner.start_scan(self.config, on_done=self._on_scan_done)
+
+    def refresh_external_apps(self, *, check_online: bool = True) -> list[RegisteredApp]:
+        """Discover externally registered imgui-kit apps & commands from the command registry."""
+        try:
+            apps = discover_registered_apps(self.external_registry_dir, check_online=check_online)
+            self.external_apps = [a for a in apps if a.app_id != "KeyDeck.DesktopApp"]
+        except Exception:
+            self.external_apps = []
+        return self.external_apps
+
+    def get_external_registry_dir(self) -> Path:
+        return command_registry_dir(self.external_registry_dir)
+
+    def save_external_overrides(self) -> None:
+        save_external_command_overrides(self.external_overrides, self.external_overrides_path)
+        self._notify_mutated()
+
+    def should_focus_external(self, app_id: str, cmd_id: str) -> bool:
+        return self.external_overrides.get_command(app_id, cmd_id).focus
+
+    def invoke_external_command(
+        self,
+        app: RegisteredApp,
+        cmd: RegisteredCommand,
+        *,
+        args: str = "",
+        focus: bool | None = None,
+        on_done: Callable[[bool, str], None] | None = None,
+    ) -> None:
+        """Invoke an external app command via hot IPC or cold-start fallback."""
+        eff_focus = self.should_focus_external(app.app_id, cmd.id) if focus is None else bool(focus)
+        expanded_args = expand_template_vars(args.strip()) if args.strip() else ""
+
+        def _run_ext() -> None:
+            # Refresh latest port/pid right before invoking in case app restarted
+            fresh_app = app
+            try:
+                for cand in discover_registered_apps(self.external_registry_dir, check_online=True):
+                    if cand.app_id == app.app_id:
+                        fresh_app = cand
+                        break
+            except Exception:
+                pass
+            ok, msg = invoke_registered_command(
+                fresh_app,
+                cmd.id,
+                args=expanded_args,
+                caller="keydeck.launcher",
+                focus=eff_focus,
+            )
+            self._log("ok" if ok else "err", "EXTCMD", f"[{app.app_name}] {cmd.title}: {msg}")
+            if on_done is not None:
+                on_done(ok, msg or (f"已执行: {app.app_name} · {cmd.title}" if ok else f"执行失败: {cmd.title}"))
+
+        threading.Thread(target=_run_ext, name="launcher-ext-cmd", daemon=True).start()
 
     def refresh_windows(self, *, exclude_pid: int = 0) -> None:
         """Refresh the snapshot of currently open top-level windows."""
@@ -332,6 +406,8 @@ class LauncherEngine:
         self.groups, self.favorites = load_favorites_merged(*self.config_store.read_pair("favorites.toml"))
         self.win_settings = load_win_settings_merged(*self.config_store.read_pair("win_settings.toml"))
         self.topmost = load_topmost_merged(*self.config_store.read_pair("launcher_topmost.toml"))
+        self.external_overrides = load_external_command_overrides(self.external_overrides_path)
+        self.refresh_external_apps()
         self.commander.force_reload()
         self.commander_path = self.commander.path
         self.refresh_programs()
@@ -423,6 +499,7 @@ class LauncherEngine:
             self.config.apps_prefix.lower(): "app",
             self.config.favorites_prefix.lower(): "favorites",
             self.config.windows_prefix.lower(): "windows",
+            self.config.external_prefix.lower(): "external",
         }
         cat = prefix_map.get(h)
         if cat is not None:
@@ -566,6 +643,55 @@ class LauncherEngine:
                     r.score += 500
             results.sort(key=lambda r: (-int(r.is_topmost), -r.score, -r.use_count, r.title.lower()))
             return results[: self.config.max_results]
+
+        # 2.5. Externally registered imgui-kit app commands (`a ` prefix or mixed search)
+        include_external = eff_cat == "external" or (
+            eff_cat == "all" and self.config.mix_external_without_prefix and bool(q)
+        )
+        if include_external and self.external_apps:
+            for ext_app in self.external_apps:
+                if not self.external_overrides.is_app_enabled(ext_app.app_id):
+                    continue
+                for ext_cmd in ext_app.commands:
+                    ov = self.external_overrides.get_command(ext_app.app_id, ext_cmd.id)
+                    if not ov.enabled:
+                        continue
+                    item_id = f"ext:{ext_app.app_id}:{ext_cmd.id}"
+                    if not q:
+                        sc = (72 if ext_app.is_online else 56) + self._mru_bonus(item_id)
+                    else:
+                        sc = self._score_fields(
+                            q,
+                            ext_cmd.title,
+                            ext_cmd.keywords,
+                            ext_app.app_name,
+                            ext_cmd.category,
+                            ext_cmd.id,
+                        )
+                        if sc < MIN_SCORE:
+                            continue
+                        sc += (10 if ext_app.is_online else 4) + self._mru_bonus(item_id)
+                    sub_parts: list[str] = []
+                    if ext_cmd.category:
+                        sub_parts.append(ext_cmd.category)
+                    sub_parts.append("在线" if ext_app.is_online else "未运行(将启动)")
+                    if not ov.focus:
+                        sub_parts.append("静默")
+                    sub_parts.append(ext_cmd.id)
+                    results.append(
+                        LauncherResult(
+                            id=item_id,
+                            title=ext_cmd.title,
+                            subtitle=" · ".join(sub_parts),
+                            group_id="external",
+                            group_label=f"{ext_app.app_name} · 在线" if ext_app.is_online else ext_app.app_name,
+                            icon_key="commander",
+                            color_key="purple" if ext_app.is_online else "cyan",
+                            kind="external_cmd",
+                            score=sc,
+                            payload=(ext_app, ext_cmd),
+                        )
+                    )
 
         # 3. Favorites (all groups under "favorites" or specific group id)
         if eff_cat in ("all", "favorites") or eff_cat in gmap:
@@ -760,6 +886,11 @@ class LauncherEngine:
                     on_done(ok, msg)
 
             threading.Thread(target=_run_cmd, name="commander-exec", daemon=True).start()
+            return
+
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            self.invoke_external_command(ext_app, ext_cmd, args="", on_done=on_done)
             return
 
         # Favorite / WinSetting / Scanned App
@@ -958,6 +1089,11 @@ class LauncherEngine:
             if self._is_executable_target(cmd) and " " not in cmd:
                 return True, f"输入 {cmd} 的命令行参数，回车运行…"
             return False, ""
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            if ext_cmd.accepts_args or ext_cmd.ask_args:
+                return True, ext_cmd.args_hint or f"输入「{ext_cmd.title}」的参数，回车传给 {ext_app.app_name}…"
+            return False, ""
         if item.kind == "fs_file":
             p_str = str(item.payload)
             if self._is_executable_target(p_str):
@@ -1022,6 +1158,107 @@ class LauncherEngine:
                     kind="copy_text",
                     payload=full_eq,
                     keywords="expr formula 算式 copy",
+                )
+            )
+            return actions
+
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            cur_focus = self.should_focus_external(ext_app.app_id, ext_cmd.id)
+            if ext_cmd.accepts_args or ext_cmd.ask_args:
+                actions.append(
+                    LauncherAction(
+                        id="ext:run_args",
+                        title="带参数运行… · Run with Arguments…",
+                        subtitle=ext_cmd.args_hint or f"向 {ext_app.app_name} 传递参数执行 (也可按 / 直达)",
+                        icon_key="console",
+                        color_key="cyan",
+                        kind="run_args",
+                        payload=(ext_app, ext_cmd),
+                        ask_args=True,
+                        args_hint=ext_cmd.args_hint or f"输入「{ext_cmd.title}」的参数，回车执行…",
+                        keywords="args arguments params 参数",
+                        badge="动作",
+                    )
+                )
+            actions.append(
+                LauncherAction(
+                    id="ext:alt_focus",
+                    title="静默执行（本次不切焦点） · Run Silently" if cur_focus else "切换焦点并执行 · Run & Focus App",
+                    subtitle=f"{ext_app.app_name} · {ext_cmd.id}",
+                    icon_key="play",
+                    color_key="teal",
+                    kind="ext_run_alt_focus",
+                    payload=(ext_app, ext_cmd, not cur_focus),
+                    keywords="focus silent background 静默 焦点",
+                    badge="动作",
+                )
+            )
+            actions.append(
+                LauncherAction(
+                    id="ext:toggle_focus",
+                    title="默认改为静默执行（不切焦点）" if cur_focus else "默认改为切换焦点执行",
+                    subtitle="保存到 configs.local/external_commands.toml",
+                    icon_key="config",
+                    color_key="purple",
+                    kind="ext_toggle_focus",
+                    payload=(ext_app.app_id, ext_cmd.id),
+                    keywords="focus default toggle 焦点 默认",
+                    badge="设置",
+                )
+            )
+            if ext_app.cwd and os.path.isdir(ext_app.cwd):
+                actions.append(
+                    LauncherAction(
+                        id="ext:open_dir",
+                        title="打开应用所在目录 · Open App Folder",
+                        subtitle=ext_app.cwd,
+                        icon_key="folder",
+                        color_key="amber",
+                        kind="open_dir",
+                        payload=ext_app.cwd,
+                        keywords="folder dir 目录",
+                        badge="动作",
+                    )
+                )
+                actions.append(
+                    LauncherAction(
+                        id="ext:browse_dir",
+                        title="浏览应用所在目录 · Browse App Folder",
+                        subtitle=ext_app.cwd,
+                        icon_key="folder",
+                        color_key="teal",
+                        kind="browse_dir",
+                        payload=ext_app.cwd,
+                        keywords="browse list dir 浏览 目录",
+                        badge="目录",
+                    )
+                )
+            actions.append(
+                LauncherAction(
+                    id="ext:copy_id",
+                    title="复制命令 ID · Copy Command ID",
+                    subtitle=f"{ext_app.app_id}:{ext_cmd.id}",
+                    icon_key="copy",
+                    color_key="accent",
+                    kind="copy_text",
+                    payload=f"{ext_app.app_id}:{ext_cmd.id}",
+                    keywords="copy id 复制",
+                    badge="动作",
+                )
+            )
+            pinned = self.is_topmost_for(query, item.id)
+            actions.append(
+                LauncherAction(
+                    id="act:topmost",
+                    title="取消当前搜索置顶 · Unpin from Query" if pinned else "设为当前搜索置顶 · Pin as Topmost",
+                    subtitle=f"关键词: 「{query.strip() or '全部'}」",
+                    icon_key="star",
+                    color_key="teal",
+                    kind="toggle_topmost",
+                    payload=query,
+                    keywords="pin topmost 置顶",
+                    badge="动作",
                 )
             )
             return actions
@@ -1286,6 +1523,10 @@ class LauncherEngine:
     ) -> None:
         """Run *item* with command-line *args_text*."""
         self.record_use(item.id)
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            self.invoke_external_command(ext_app, ext_cmd, args=args_text, on_done=on_done)
+            return
         target, folder = self._resolve_item_target(item)
         extra = expand_template_vars(args_text.strip())
         if item.kind == "favorite":
@@ -1388,6 +1629,20 @@ class LauncherEngine:
                     on_done(ok, msg)
 
             threading.Thread(target=_run_adm, name="launcher-admin", daemon=True).start()
+            return
+
+        if action.kind == "ext_run_alt_focus":
+            ext_app, ext_cmd, alt_focus = action.payload
+            self.invoke_external_command(ext_app, ext_cmd, args=args_text, focus=bool(alt_focus), on_done=on_done)
+            return
+
+        if action.kind == "ext_toggle_focus":
+            app_id, cmd_id = action.payload
+            new_focus = not self.should_focus_external(app_id, cmd_id)
+            self.external_overrides.set_command(app_id, cmd_id, focus=new_focus)
+            self.save_external_overrides()
+            if on_done is not None:
+                on_done(True, f"已设为{'切换焦点执行' if new_focus else '静默执行（不切焦点）'}")
             return
 
         if action.kind == "run_args":

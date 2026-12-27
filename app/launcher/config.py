@@ -75,6 +75,50 @@ class WinSettingItem:
 
 
 @dataclass
+class ExternalCommandOverride:
+    """Local per-command override stored in ``configs.local/external_commands.toml``."""
+
+    enabled: bool = True
+    focus: bool = True
+
+
+@dataclass
+class ExternalCommandsOverrides:
+    """Local overrides for externally registered imgui-kit app commands."""
+
+    apps: dict[str, bool] = field(default_factory=dict)  # app_id -> enabled (default True)
+    commands: dict[str, ExternalCommandOverride] = field(default_factory=dict)  # "app_id:cmd_id" -> override
+
+    def is_app_enabled(self, app_id: str) -> bool:
+        return bool(self.apps.get(app_id, True))
+
+    def get_command(self, app_id: str, cmd_id: str) -> ExternalCommandOverride:
+        return self.commands.get(f"{app_id}:{cmd_id}", ExternalCommandOverride())
+
+    def set_app_enabled(self, app_id: str, enabled: bool) -> None:
+        if enabled:
+            self.apps.pop(app_id, None)
+        else:
+            self.apps[app_id] = False
+
+    def set_command(self, app_id: str, cmd_id: str, *, enabled: bool | None = None, focus: bool | None = None) -> None:
+        key = f"{app_id}:{cmd_id}"
+        cur = self.commands.get(key, ExternalCommandOverride())
+        new_en = cur.enabled if enabled is None else bool(enabled)
+        new_fo = cur.focus if focus is None else bool(focus)
+        if new_en and new_fo:
+            self.commands.pop(key, None)
+        else:
+            self.commands[key] = ExternalCommandOverride(enabled=new_en, focus=new_fo)
+
+    def reset_app(self, app_id: str) -> None:
+        self.apps.pop(app_id, None)
+        prefix = f"{app_id}:"
+        for k in [k for k in self.commands if k.startswith(prefix)]:
+            self.commands.pop(k, None)
+
+
+@dataclass
 class LauncherConfig:
     enabled: bool = True
     hotkey: str = "pause"
@@ -83,8 +127,10 @@ class LauncherConfig:
     apps_prefix: str = "p"
     favorites_prefix: str = "f"
     windows_prefix: str = "w"
+    external_prefix: str = "a"
     mix_commander_without_prefix: bool = True
     mix_windows_without_prefix: bool = True
+    mix_external_without_prefix: bool = True
     auto_hide_on_blur: bool = True
     max_results: int = 30
     font_size: int = 0  # 0 = follow KeyDeck global UI font size; 12..28 = custom px
@@ -150,8 +196,10 @@ def _parse_launcher_config_dict(data: dict) -> LauncherConfig:
         apps_prefix=str(sec.get("apps_prefix", "p")).strip() or "p",
         favorites_prefix=str(sec.get("favorites_prefix", "f")).strip() or "f",
         windows_prefix=str(sec.get("windows_prefix", "w")).strip() or "w",
+        external_prefix=str(sec.get("external_prefix", "a")).strip() or "a",
         mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", True)),
         mix_windows_without_prefix=bool(sec.get("mix_windows_without_prefix", True)),
+        mix_external_without_prefix=bool(sec.get("mix_external_without_prefix", True)),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
         font_size=max(0, min(28, int(sec.get("font_size", 0)))),
@@ -232,8 +280,10 @@ def save_launcher_config_delta(cfg: LauncherConfig, repo_path: Path | None, loca
         ("apps_prefix", cfg.apps_prefix, base.apps_prefix),
         ("favorites_prefix", cfg.favorites_prefix, base.favorites_prefix),
         ("windows_prefix", cfg.windows_prefix, base.windows_prefix),
+        ("external_prefix", cfg.external_prefix, base.external_prefix),
         ("mix_commander_without_prefix", bool(cfg.mix_commander_without_prefix), bool(base.mix_commander_without_prefix)),
         ("mix_windows_without_prefix", bool(cfg.mix_windows_without_prefix), bool(base.mix_windows_without_prefix)),
+        ("mix_external_without_prefix", bool(cfg.mix_external_without_prefix), bool(base.mix_external_without_prefix)),
         ("auto_hide_on_blur", bool(cfg.auto_hide_on_blur), bool(base.auto_hide_on_blur)),
         ("max_results", int(cfg.max_results), int(base.max_results)),
         ("font_size", int(cfg.font_size), int(base.font_size)),
@@ -322,8 +372,10 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
         f"apps_prefix = {_toml_val(cfg.apps_prefix)}",
         f"favorites_prefix = {_toml_val(cfg.favorites_prefix)}",
         f"windows_prefix = {_toml_val(cfg.windows_prefix)}",
+        f"external_prefix = {_toml_val(cfg.external_prefix)}",
         f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
         f"mix_windows_without_prefix = {_toml_val(bool(cfg.mix_windows_without_prefix))}",
+        f"mix_external_without_prefix = {_toml_val(bool(cfg.mix_external_without_prefix))}",
         f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
         f"max_results = {_toml_val(int(cfg.max_results))}",
         f"font_size = {_toml_val(int(cfg.font_size))}",
@@ -356,7 +408,6 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
     tomllib.loads(text)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-
 
 def _parse_favorites_dict(data: dict, *, default_source: str = "repo") -> tuple[list[LauncherGroup], list[FavoriteItem]]:
     raw_groups = data.get("groups")
@@ -553,7 +604,6 @@ def save_favorites(groups: list[LauncherGroup], items: list[FavoriteItem], path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
-
 def _parse_win_settings_dict(data: dict, *, default_source: str = "repo") -> list[WinSettingItem]:
     items: list[WinSettingItem] = []
     for it in data.get("items", []):
@@ -656,7 +706,6 @@ def save_win_settings(items: list[WinSettingItem], path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
-
 def load_mru(path: Path) -> dict[str, int]:
     if not path.exists():
         return {}
@@ -726,6 +775,66 @@ def save_topmost(topmost: dict[str, str], path: Path) -> None:
         id_clean = str(item_id).strip()
         if q_clean and id_clean:
             lines.append(f"{_toml_key(q_clean)} = {_toml_val(id_clean)}")
+    lines.append("")
+    text = "\n".join(lines)
+    tomllib.loads(text)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def load_external_command_overrides(path: Path) -> ExternalCommandsOverrides:
+    """Load local external-command overrides (enabled/focus) from ``external_commands.toml``."""
+    out = ExternalCommandsOverrides()
+    if not path.exists():
+        return out
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return out
+    raw_apps = data.get("apps", {})
+    if isinstance(raw_apps, dict):
+        for app_id, sec in raw_apps.items():
+            if isinstance(sec, dict) and "enabled" in sec:
+                if not bool(sec["enabled"]):
+                    out.apps[str(app_id)] = False
+    raw_cmds = data.get("commands", {})
+    if isinstance(raw_cmds, dict):
+        for key, sec in raw_cmds.items():
+            if not isinstance(sec, dict):
+                continue
+            en = bool(sec.get("enabled", True))
+            fo = bool(sec.get("focus", True))
+            if not (en and fo):
+                out.commands[str(key)] = ExternalCommandOverride(enabled=en, focus=fo)
+    return out
+
+
+def save_external_command_overrides(overrides: ExternalCommandsOverrides, path: Path) -> None:
+    """Save only non-default overrides to ``configs.local/external_commands.toml``."""
+    disabled_apps = sorted(k for k, v in overrides.apps.items() if not v)
+    custom_cmds = sorted(
+        (k, ov) for k, ov in overrides.commands.items() if not (ov.enabled and ov.focus)
+    )
+    if not disabled_apps and not custom_cmds:
+        path.unlink(missing_ok=True)
+        return
+
+    lines = [
+        "# KeyDeck 外部应用命令本地覆盖配置 (仅保存与默认 enabled=true, focus=true 不同的项)",
+    ]
+    for app_id in disabled_apps:
+        lines.extend([
+            "",
+            f"[apps.{_toml_key(app_id)}]",
+            "enabled = false",
+        ])
+    for key, ov in custom_cmds:
+        lines.extend([
+            "",
+            f"[commands.{_toml_key(key)}]",
+            f"enabled = {_toml_val(bool(ov.enabled))}",
+            f"focus = {_toml_val(bool(ov.focus))}",
+        ])
     lines.append("")
     text = "\n".join(lines)
     tomllib.loads(text)

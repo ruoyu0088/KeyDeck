@@ -438,6 +438,7 @@ class KeyboardStudioApp(DesktopApp):
             "win_settings.toml",
             "launcher_mru.toml",
             "launcher_topmost.toml",
+            "external_commands.toml",
             "clipboard.toml",
             "clips.toml",
             "screenshot.toml",
@@ -654,6 +655,7 @@ class KeyboardStudioApp(DesktopApp):
             "win_settings.toml",
             "launcher_mru.toml",
             "launcher_topmost.toml",
+            "external_commands.toml",
             "clipboard.toml",
             "clips.toml",
             "screenshot.toml",
@@ -722,8 +724,10 @@ class KeyboardStudioApp(DesktopApp):
                 "win_settings.toml",
                 "launcher_mru.toml",
                 "launcher_topmost.toml",
+                "external_commands.toml",
                 "clipboard.toml",
                 "clips.toml",
+                "screenshot.toml",
             }
             is_remote_profile = "/" not in rel_low and rel_low not in non_profiles
 

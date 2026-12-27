@@ -452,8 +452,8 @@ class TomlEditorPanel(_KitTomlEditorPanel):
                 imgui.text_colored(th.text_muted, str(self._current_path))
             imgui.separator()
 
-            ed_h = max(120.0, imgui.get_content_region_avail().y)
-            self.editor.render(width=-1.0, height=ed_h)
+            # Pass height=0.0 so CodeEditor measures remaining height AFTER its own toolbar row
+            self.editor.render(width=-1.0, height=0.0)
         finally:
             imgui.end_child()
 

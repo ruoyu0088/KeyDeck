@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from imgui_bundle import ImVec2, imgui
+from imgui_bundle import ImVec2, ImVec4, imgui
 from imgui_kit import (
     FontManager,
     GLTexture,
@@ -605,20 +605,20 @@ class ScreenshotStudioView:
                     ux2 = max(r[2] for r in sel_rects)
                     uy2 = max(r[3] for r in sel_rects)
                     sp0, sp1 = _to_screen((ux1, uy1, ux2, uy2))
-                    mask = u32(with_alpha((0.0, 0.0, 0.0, 1.0), 0.48))
+                    mask = u32(ImVec4(0.0, 0.0, 0.0, 0.48))
                     dl.add_rect_filled(img_p0, ImVec2(img_p1.x, sp0.y), mask)
                     dl.add_rect_filled(ImVec2(img_p0.x, sp1.y), img_p1, mask)
                     dl.add_rect_filled(ImVec2(img_p0.x, sp0.y), ImVec2(sp0.x, sp1.y), mask)
                     dl.add_rect_filled(ImVec2(sp1.x, sp0.y), ImVec2(img_p1.x, sp1.y), mask)
                 else:
-                    dl.add_rect_filled(img_p0, img_p1, u32(with_alpha((0.0, 0.0, 0.0, 1.0), 0.35)))
+                    dl.add_rect_filled(img_p0, img_p1, u32(ImVec4(0.0, 0.0, 0.0, 0.35)))
 
                 for idx_r, r in enumerate(sel_rects, start=1):
                     sp0, sp1 = _to_screen(r)
                     dl.add_rect(sp0, sp1, u32(theme.accent), 0.0, 2.2)
                     if len(sel_rects) > 1:
                         dl.add_rect_filled(sp0, ImVec2(sp0.x + 20.0, sp0.y + 18.0), u32(theme.accent), 3.0)
-                        dl.add_text(ImVec2(sp0.x + 6.0, sp0.y + 1.0), u32((1.0, 1.0, 1.0, 1.0)), str(idx_r))
+                        dl.add_text(ImVec2(sp0.x + 6.0, sp0.y + 1.0), u32(ImVec4(1.0, 1.0, 1.0, 1.0)), str(idx_r))
 
             # Draw hover preview
             if hover_rect is not None and not (self._dragging_new and (abs(self._drag_cur_px[0] - self._drag_start_px[0]) >= 8 or abs(self._drag_cur_px[1] - self._drag_start_px[1]) >= 8)):

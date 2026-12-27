@@ -98,6 +98,86 @@ class TestScreenshotModules(unittest.TestCase):
     def test_clean_ocr_text(self) -> None:
         self.assertEqual(clean_ocr_text("你 好 世 界 Hello World\n第 二 行"), "你好世界 Hello World\n第二行")
 
+    def test_headless_imgui_render_all_states(self) -> None:
+        """Exercise every render branch of ScreenshotStudioView & ScreenshotSettingsTab in headless ImGui."""
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME
+        from app.screenshot.capture import CaptureSession, RegionNode
+        from app.ui.screenshot_view import ScreenshotStudioView
+        from app.ui.tab_screenshot import ScreenshotSettingsTab
+
+        ctx = imgui.create_context()
+        io = imgui.get_io()
+        io.display_size = (1280, 800)
+        io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+        try:
+            cfg = ScreenshotConfig(show_magnifier=True, multi_select_mode="bbox")
+            img = Image.new("RGB", (640, 480), (30, 35, 45))
+            root = RegionNode(
+                id="screen_full",
+                name="当前全屏 (640×480)",
+                kind="screen",
+                rect=(0, 0, 640, 480),
+                children=[
+                    RegionNode("w0", "TestWin", "window", (20, 20, 320, 260), process="test.exe"),
+                    RegionNode("w1", "OtherWin", "window", (340, 40, 620, 440), process="other.exe"),
+                ],
+            )
+            session = CaptureSession(img, (0, 0, 640, 480), 640, 480, root, [(50, 50, 200, 150)])
+
+            view = ScreenshotStudioView(
+                get_config=lambda: cfg,
+                on_config_changed=lambda: None,
+                on_open_full_ui=lambda: None,
+                on_dismiss=lambda: None,
+                toast=lambda _m, _t: None,
+            )
+            view.load_session(session)
+            # Bypass GL texture upload in headless mode (no OpenGL context)
+            view._ensure_texture = lambda: 1  # type: ignore[method-assign]
+
+            tab = ScreenshotSettingsTab(
+                get_config=lambda: cfg,
+                on_changed=lambda _m: None,
+                on_start_capture=lambda: None,
+                toast=lambda _m, _t: None,
+            )
+
+            def _run_frame() -> None:
+                io.delta_time = 1 / 60
+                imgui.new_frame()
+                imgui.set_next_window_size(ImVec2(1200, 760))
+                imgui.begin("##test_shot")
+                view.render(DARK_THEME, None)  # type: ignore[arg-type]
+                imgui.end()
+                imgui.begin("##test_tab")
+                tab.render(DARK_THEME)
+                imgui.end()
+                imgui.end_frame()
+
+            # 1. Empty selection
+            _run_frame()
+            # 2. Single UIA selection (4-quad dim mask)
+            view._toggle_select("w0", multi=False)
+            _run_frame()
+            # 3. Multi-select in bbox and stitch_v modes (numbered badges)
+            view._toggle_select("w1", multi=True)
+            _run_frame()
+            cfg.multi_select_mode = "stitch_v"
+            _run_frame()
+            # 4. Active manual drag + pixel magnifier
+            view._dragging_new = True
+            view._drag_start_px = (100, 100)
+            view._drag_cur_px = (240, 180)
+            view._hover_tree_rect = (20, 20, 320, 260)
+            _run_frame()
+            # 5. Settings tab in JPG mode
+            cfg.image_format = "jpg"
+            _run_frame()
+        finally:
+            imgui.destroy_context(ctx)
+            Path("imgui.ini").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

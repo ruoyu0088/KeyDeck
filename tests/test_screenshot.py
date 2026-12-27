@@ -73,6 +73,59 @@ class TestScreenshotModules(unittest.TestCase):
         assert hit_panel is not None
         self.assertGreater(hit_panel[2] - hit_panel[0], hit_btn[2] - hit_btn[0])
 
+    def test_graceful_degradation_without_opencv(self) -> None:
+        from unittest.mock import patch
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME
+        from app.screenshot import capture as cap_mod
+        from app.ui.screenshot_view import ScreenshotStudioView
+
+        img = Image.new("RGB", (320, 240), (30, 30, 35))
+        with patch.object(cap_mod, "cv2", None):
+            self.assertFalse(cap_mod.is_opencv_available())
+            self.assertEqual(cap_mod.detect_cv_regions(img), [])
+
+            ctx = imgui.create_context()
+            io = imgui.get_io()
+            io.display_size = (1024, 720)
+            io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+            toasts: list[tuple[str, str]] = []
+            try:
+                cfg = ScreenshotConfig()
+                root = cap_mod.RegionNode("screen_full", "全屏", "screen", (0, 0, 320, 240))
+                session = cap_mod.CaptureSession(img, (0, 0, 320, 240), 320, 240, root, [])
+                view = ScreenshotStudioView(
+                    get_config=lambda: cfg,
+                    on_config_changed=lambda: None,
+                    on_open_full_ui=lambda: None,
+                    on_dismiss=lambda: None,
+                    toast=lambda m, t: toasts.append((m, t)),
+                )
+                view._pick_mode = "cv"
+                view.load_session(session)
+                self.assertEqual(view._pick_mode, "uia")
+                view._ensure_texture = lambda: 1  # type: ignore[method-assign]
+
+                def _frame() -> None:
+                    io.delta_time = 1 / 60
+                    imgui.new_frame()
+                    imgui.set_next_window_size(ImVec2(960, 680))
+                    imgui.begin("##test_nocv")
+                    view.render(DARK_THEME, None)  # type: ignore[arg-type]
+                    imgui.end()
+                    imgui.end_frame()
+
+                _frame()
+                io.add_key_event(imgui.Key._2, True)
+                _frame()
+                io.add_key_event(imgui.Key._2, False)
+                _frame()
+                self.assertEqual(view._pick_mode, "uia")
+                self.assertTrue(any("opencv-python" in m for m, _ in toasts))
+            finally:
+                imgui.destroy_context(ctx)
+                Path("imgui.ini").unlink(missing_ok=True)
+
     def test_compose_regions_and_save(self) -> None:
         img = Image.new("RGB", (300, 200), (10, 20, 30))
         r1 = (10, 10, 110, 60)   # 100x50

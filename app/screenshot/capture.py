@@ -9,7 +9,10 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
 from PIL import Image
 
@@ -461,8 +464,19 @@ def _collect_uia_children(
     return _walk(root_el, 1, parent_rect)
 
 
+def is_opencv_available() -> bool:
+    """Return True if OpenCV (cv2) is installed and usable."""
+    return cv2 is not None
+
+
 def detect_cv_regions(img: Image.Image) -> list[Rect]:
-    """Extract candidate rectangular UI/panel/card contours via OpenCV (~5-12ms)."""
+    """Extract candidate rectangular UI/panel/card contours via OpenCV (~5-12ms).
+
+    Returns an empty list when OpenCV is not installed.
+    """
+    if cv2 is None:
+        log_event("SHOT", "CV_SKIP", reason="opencv_not_installed")
+        return []
     w, h = img.size
     arr = np.asarray(img, dtype=np.uint8)
     gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)

@@ -31,6 +31,7 @@ from ..screenshot.capture import (
     RegionNode,
     compose_selected_regions,
     find_smart_region_at,
+    is_opencv_available,
     save_screenshot_image,
 )
 from ..screenshot.config import ScreenshotConfig
@@ -99,6 +100,8 @@ class ScreenshotStudioView:
         self._hover_level = 0
         self._dragging_new = False
         self._ocr_busy = False
+        if self._pick_mode == "cv" and not is_opencv_available():
+            self._pick_mode = "uia"
         log_event(
             "SHOT_UI",
             "SESSION_LOADED",
@@ -427,9 +430,12 @@ class ScreenshotStudioView:
                     self._hover_level = 0
                     log_event("SHOT_UI", "MODE", mode="uia")
                 elif imgui.is_key_pressed(imgui.Key._2, False):
-                    self._pick_mode = "cv"
-                    self._hover_level = 0
-                    log_event("SHOT_UI", "MODE", mode="cv")
+                    if is_opencv_available():
+                        self._pick_mode = "cv"
+                        self._hover_level = 0
+                        log_event("SHOT_UI", "MODE", mode="cv")
+                    else:
+                        self.toast("未安装 opencv-python，智能选择不可用", "warn")
                 elif imgui.is_key_pressed(imgui.Key._3, False):
                     self._pick_mode = "manual"
                     self._hover_level = 0
@@ -440,14 +446,24 @@ class ScreenshotStudioView:
         imgui.text_colored(theme.accent, "截图工作区")
         imgui.same_line(0.0, 12.0)
 
+        has_cv = is_opencv_available()
         for m_key, m_lbl, m_tip in (
             ("uia", "1 UIA选择", "快捷键 1：识别窗口与 UI Automation 控件树，滚轮切换父/子层级"),
-            ("cv", "2 智能选择", "快捷键 2：通过 OpenCV 识图自动吸附面板/卡片区域并外扩描边，滚轮切换内外轮廓"),
+            (
+                "cv",
+                "2 智能选择",
+                "快捷键 2：通过 OpenCV 识图自动吸附面板/卡片区域并外扩描边，滚轮切换内外轮廓"
+                if has_cv
+                else "未安装 opencv-python，智能选择不可用（可使用 1 UIA选择 或 3 鼠标框选）",
+            ),
             ("manual", "3 鼠标框选", "快捷键 3：纯手工拖拽框选，自动显示像素放大镜与取色器"),
         ):
             if m_key != "uia":
                 imgui.same_line()
-            if self._pick_mode == m_key:
+            is_disabled = m_key == "cv" and not has_cv
+            if is_disabled:
+                imgui.begin_disabled(True)
+            if self._pick_mode == m_key and not is_disabled:
                 with accent_button(theme):
                     imgui.small_button(f"{m_lbl}##sh_m_{m_key}")
             else:
@@ -455,7 +471,9 @@ class ScreenshotStudioView:
                     self._pick_mode = m_key
                     self._hover_level = 0
                     log_event("SHOT_UI", "MODE", mode=m_key)
-            if imgui.is_item_hovered():
+            if is_disabled:
+                imgui.end_disabled()
+            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
                 imgui.set_tooltip(m_tip)
 
         imgui.same_line(0.0, 10.0)

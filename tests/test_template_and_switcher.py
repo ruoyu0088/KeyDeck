@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
+import tempfile
 import unittest
 from pathlib import Path
 
 from app.core.template_vars import expand_template_vars
 from app.launcher.provider import LauncherEngine
-from app.launcher.window_switcher import OpenWindowInfo, list_open_windows
+from app.launcher.window_switcher import OpenWindowInfo, list_open_windows, read_astur_window_map
 
 REPO_CONFIGS = Path(__file__).resolve().parent.parent / "configs"
 
@@ -82,6 +82,18 @@ class TestWindowSwitcher(unittest.TestCase):
     def test_enum_windows_smoke(self) -> None:
         wins = list_open_windows()
         self.assertIsInstance(wins, list)
+
+    def test_read_astur_window_map(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "window-state.lst"
+            p.write_text(
+                "67138 21356 0 0 0 0 0 0 0 0 Chrome_WidgetWin_1\n"
+                "1705038 18808 0 2 0 0 0 0 0 0 TTOTAL_CMD\n",
+                encoding="utf-8",
+            )
+            m = read_astur_window_map(p)
+            self.assertEqual(m[67138], (21356, 1))
+            self.assertEqual(m[1705038], (18808, 3))
 
 
 if __name__ == "__main__":

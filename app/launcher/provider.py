@@ -460,8 +460,13 @@ class LauncherEngine:
                     if sc < MIN_SCORE:
                         continue
                     sc += max(0, 12 - z_idx)
-                state_tag = " [最小化]" if w.is_minimized else ""
-                sub = f"{w.process or 'Window'}{state_tag}"
+                tags: list[str] = []
+                if w.workspace is not None:
+                    tags.append(f"工作台 {w.workspace}")
+                if w.is_minimized:
+                    tags.append("最小化")
+                tag_str = f" · {' / '.join(tags)}" if tags else ""
+                sub = f"{w.process or 'Window'}{tag_str}"
                 results.append(
                     LauncherResult(
                         id=item_id,
@@ -670,7 +675,7 @@ class LauncherEngine:
 
             def _switch_win() -> None:
                 time.sleep(0.04)
-                ok = activate_switched_window(w.hwnd)
+                ok = activate_switched_window(w.hwnd, workspace=w.workspace)
                 msg = f"已切换窗口: {w.title}" if ok else f"无法激活窗口: {w.title}"
                 self._log("ok" if ok else "err", "WIN", msg)
                 if on_done is not None:

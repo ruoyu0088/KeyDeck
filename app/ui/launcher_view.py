@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -14,6 +15,21 @@ from ..core.keymap import WindowInfo
 from ..launcher.provider import LauncherAction, LauncherEngine, LauncherResult
 from .app_icon_cache import AppIconCache
 from .launcher_icons import draw_launcher_icon, resolve_icon_color
+
+
+@dataclass
+class _DrillFrame:
+    """Single level in LauncherOverlayView's recursive drill-down navigation stack."""
+
+    mode: str  # "actions" | "args"
+    item: LauncherResult
+    actions: list[LauncherAction] = field(default_factory=list)
+    selected_idx: int = 0
+    filter_text: str = ""
+    args_text: str = ""
+    args_hint: str = ""
+    args_action: LauncherAction | None = None
+    query_ctx: str = ""
 
 
 class LauncherOverlayView:
@@ -42,17 +58,17 @@ class LauncherOverlayView:
         self.target_win: WindowInfo | None = None
         self.icon_cache = AppIconCache()
 
-        # Drill-down state: "list" | "actions" (Ctrl+Enter) | "args" (/ direct or from action)
-        self._drill_mode: str = "list"
-        self._drill_item: LauncherResult | None = None
-        self._drill_actions: list[LauncherAction] = []
-        self._drill_action_idx: int = 0
-        self._drill_filter: str = ""
-        self._drill_args: str = ""
-        self._drill_args_hint: str = ""
-        self._drill_args_action: LauncherAction | None = None
-        self._drill_return_mode: str = "list"
+        # Recursive drill-down navigation stack (empty => top-level search list)
+        self._drill_stack: list[_DrillFrame] = []
         self._swallow_leading_slash: bool = False
+
+    @property
+    def _drill_mode(self) -> str:
+        return self._drill_stack[-1].mode if self._drill_stack else "list"
+
+    @property
+    def _drill_actions(self) -> list[LauncherAction]:
+        return self._drill_stack[-1].actions if self._drill_stack else []
 
     def destroy(self) -> None:
         self.icon_cache.destroy()
@@ -66,15 +82,7 @@ class LauncherOverlayView:
         self._want_focus = True
         self._focus_after_frames = 1  # fire once after OS WM_SETFOCUS settles
         self._scroll_to_selected = False
-        self._drill_mode = "list"
-        self._drill_item = None
-        self._drill_actions = []
-        self._drill_action_idx = 0
-        self._drill_filter = ""
-        self._drill_args = ""
-        self._drill_args_hint = ""
-        self._drill_args_action = None
-        self._drill_return_mode = "list"
+        self._drill_stack.clear()
         self._swallow_leading_slash = False
         self.launcher.refresh_windows(exclude_pid=os.getpid())
         log_event(
@@ -109,22 +117,27 @@ class LauncherOverlayView:
             return False
         return True
 
-    def _enter_actions_menu(self, item: LauncherResult, *, from_slash: bool = False) -> None:
-        actions = self.launcher.get_item_actions(item, query=self.query)
+    def _enter_actions_menu(self, item: LauncherResult, *, from_slash: bool = False, query_ctx: str | None = None) -> None:
+        q_ctx = self.query if query_ctx is None else query_ctx
+        actions = self.launcher.get_item_actions(item, query=q_ctx)
         if not actions:
             self.toast("该项目没有更多扩展动作", "info")
             return
-        self._drill_mode = "actions"
-        self._drill_item = item
-        self._drill_actions = actions
-        self._drill_action_idx = 0
-        self._drill_filter = ""
-        self._drill_args_action = None
+        self._drill_stack.append(
+            _DrillFrame(
+                mode="actions",
+                item=item,
+                actions=actions,
+                selected_idx=0,
+                filter_text="",
+                query_ctx=q_ctx,
+            )
+        )
         self._input_ver += 1
         self._want_focus = True
         self._focus_after_frames = 0
         self._swallow_leading_slash = from_slash
-        log_event("LAUNCH", "ENTER_ACTIONS", id=item.id, count=len(actions))
+        log_event("LAUNCH", "ENTER_ACTIONS", id=item.id, depth=len(self._drill_stack), count=len(actions))
 
     def _enter_args_mode(
         self,
@@ -132,51 +145,50 @@ class LauncherOverlayView:
         *,
         hint: str,
         action: LauncherAction | None = None,
-        return_mode: str = "list",
         from_slash: bool = False,
+        query_ctx: str | None = None,
     ) -> None:
-        self._drill_mode = "args"
-        self._drill_item = item
-        self._drill_args = ""
-        self._drill_args_hint = hint or f"输入 {item.title} 的参数，回车运行…"
-        self._drill_args_action = action
-        self._drill_return_mode = return_mode
+        q_ctx = self.query if query_ctx is None else query_ctx
+        self._drill_stack.append(
+            _DrillFrame(
+                mode="args",
+                item=item,
+                args_text="",
+                args_hint=hint or f"输入 {item.title} 的参数，回车运行…",
+                args_action=action,
+                query_ctx=q_ctx,
+            )
+        )
         self._input_ver += 1
         self._want_focus = True
         self._focus_after_frames = 0
         self._swallow_leading_slash = from_slash
-        log_event("LAUNCH", "ENTER_ARGS", id=item.id, action=action.id if action else "direct")
+        log_event(
+            "LAUNCH",
+            "ENTER_ARGS",
+            id=item.id,
+            depth=len(self._drill_stack),
+            action=action.id if action else "direct",
+        )
 
-    def _enter_slash_drill(self, item: LauncherResult) -> None:
+    def _enter_slash_drill(self, item: LauncherResult, *, query_ctx: str | None = None) -> None:
         can_args, hint = self.launcher.supports_direct_args(item)
         if can_args:
-            self._enter_args_mode(item, hint=hint, action=None, return_mode="list", from_slash=True)
+            self._enter_args_mode(item, hint=hint, action=None, from_slash=True, query_ctx=query_ctx)
         else:
-            self._enter_actions_menu(item, from_slash=True)
+            self._enter_actions_menu(item, from_slash=True, query_ctx=query_ctx)
 
     def _leave_drill(self) -> None:
-        if self._drill_mode == "args" and self._drill_return_mode == "actions" and self._drill_item is not None:
-            self._drill_mode = "actions"
-            self._drill_args = ""
-            self._drill_args_action = None
-            self._input_ver += 1
-            self._want_focus = True
-            self._focus_after_frames = 0
-            return
-        self._drill_mode = "list"
-        self._drill_item = None
-        self._drill_actions = []
-        self._drill_action_idx = 0
-        self._drill_filter = ""
-        self._drill_args = ""
-        self._drill_args_action = None
+        if self._drill_stack:
+            self._drill_stack.pop()
         self._input_ver += 1
         self._want_focus = True
         self._focus_after_frames = 0
+        self._scroll_to_selected = True
 
     def render(self, theme: ThemePalette, fonts: FontManager) -> None:
         self.icon_cache.poll_uploads()
-        if self._drill_mode in ("actions", "args") and self._drill_item is not None:
+        if self._drill_stack:
             self._render_drill_view(theme, fonts)
             return
 
@@ -602,24 +614,52 @@ class LauncherOverlayView:
             ),
         )
 
-    def _execute_drill_action(self, item: LauncherResult, action: LauncherAction, *, args_text: str = "") -> None:
-        if action.ask_args and not args_text and self._drill_mode == "actions":
+    def _drill_into_action(self, frame: _DrillFrame, action: LauncherAction, *, from_slash: bool = False) -> bool:
+        """Drill deeper from an action row when pressing '/' or Ctrl+Enter inside a drill view."""
+        if action.kind in ("fs_dir", "browse_dir"):
+            sub_item = self.launcher.make_fs_result(str(action.payload), is_dir=True)
+            self._enter_actions_menu(sub_item, from_slash=from_slash, query_ctx="")
+            return True
+        if action.kind == "fs_file":
+            sub_item = self.launcher.make_fs_result(str(action.payload), is_dir=False)
+            if from_slash:
+                self._enter_slash_drill(sub_item, query_ctx="")
+            else:
+                self._enter_actions_menu(sub_item, from_slash=False, query_ctx="")
+            return True
+        if from_slash and action.ask_args:
             self._enter_args_mode(
-                item,
+                frame.item,
                 hint=action.args_hint or f"输入「{action.title}」的参数，回车执行…",
                 action=action,
-                return_mode="actions",
+                from_slash=True,
+                query_ctx=frame.query_ctx,
+            )
+            return True
+        return False
+
+    def _execute_drill_action(self, frame: _DrillFrame, action: LauncherAction, *, args_text: str = "") -> None:
+        if action.kind == "browse_dir":
+            sub_item = self.launcher.make_fs_result(str(action.payload), is_dir=True)
+            self._enter_actions_menu(sub_item, from_slash=False, query_ctx="")
+            return
+        if action.ask_args and not args_text and frame.mode == "actions":
+            self._enter_args_mode(
+                frame.item,
+                hint=action.args_hint or f"输入「{action.title}」的参数，回车执行…",
+                action=action,
+                query_ctx=frame.query_ctx,
             )
             return
-        log_event("LAUNCH", "EXEC_ACTION", id=item.id, action=action.id, args=args_text)
+        log_event("LAUNCH", "EXEC_ACTION", id=frame.item.id, action=action.id, args=args_text)
         keep_open = action.kind == "toggle_topmost"
         if not keep_open:
             self.on_dismiss(False)
         self.launcher.execute_item_action(
-            item,
+            frame.item,
             action,
             args_text=args_text,
-            query=self.query,
+            query=frame.query_ctx,
             on_copy=copy_text,
             on_done=lambda ok, res_msg: (
                 log_event("LAUNCH", "ACTION_DONE", level="ok" if ok else "err", action=action.id, ok=ok, detail=res_msg),
@@ -627,12 +667,24 @@ class LauncherOverlayView:
             ),
         )
         if keep_open:
-            self._drill_actions = self.launcher.get_item_actions(item, query=self.query)
+            frame.actions = self.launcher.get_item_actions(frame.item, query=frame.query_ctx)
+
+    def _format_breadcrumb(self) -> str:
+        segs: list[str] = []
+        for idx, fr in enumerate(self._drill_stack):
+            if idx == len(self._drill_stack) - 1 and fr.mode == "args":
+                segs.append(fr.item.title)
+                segs.append(fr.args_action.title if fr.args_action else "带参数运行")
+            else:
+                segs.append(fr.item.title)
+        if len(segs) > 4:
+            segs = [segs[0], "…", segs[-2], segs[-1]]
+        return "  ›  ".join(segs)
 
     def _render_drill_view(self, theme: ThemePalette, fonts: FontManager) -> None:
-        """Render Level-2 Action Menu (Ctrl+Enter) or Level-3 Direct Argument Input (/)."""
-        item = self._drill_item
-        assert item is not None
+        """Render the top frame of the recursive drill-down stack (actions / folder browser / args)."""
+        frame = self._drill_stack[-1]
+        item = frame.item
 
         cfg_sz = int(getattr(self.launcher.config, "font_size", 0) or 0)
         base_sz = int(cfg_sz) if cfg_sz >= 12 else int(round(fonts.ui_size))
@@ -641,16 +693,16 @@ class LauncherOverlayView:
         sub_sz = float(max(11, base_sz - 3))
         pill_sz = float(max(11, base_sz - 3))
 
-        is_args = self._drill_mode == "args"
+        is_args = frame.mode == "args"
         filtered_actions = (
             []
             if is_args
-            else self.launcher.filter_item_actions(self._drill_actions, self._drill_filter)
+            else self.launcher.filter_item_actions(frame.actions, frame.filter_text)
         )
         if filtered_actions:
-            self._drill_action_idx = max(0, min(self._drill_action_idx, len(filtered_actions) - 1))
+            frame.selected_idx = max(0, min(frame.selected_idx, len(filtered_actions) - 1))
         else:
-            self._drill_action_idx = 0
+            frame.selected_idx = 0
 
         # Keyboard handling in drill mode
         io = imgui.get_io()
@@ -660,30 +712,46 @@ class LauncherOverlayView:
         if imgui.is_key_pressed(imgui.Key.escape, False):
             self._leave_drill()
             return
-        cur_buf = self._drill_args if is_args else self._drill_filter
+        cur_buf = frame.args_text if is_args else frame.filter_text
         if not cur_buf and imgui.is_key_pressed(imgui.Key.backspace, False):
             self._leave_drill()
             return
 
         if not is_args:
             if imgui.is_key_pressed(imgui.Key.down_arrow, True) and filtered_actions:
-                self._drill_action_idx = (self._drill_action_idx + 1) % len(filtered_actions)
+                frame.selected_idx = (frame.selected_idx + 1) % len(filtered_actions)
                 self._scroll_to_selected = True
             elif imgui.is_key_pressed(imgui.Key.up_arrow, True) and filtered_actions:
-                self._drill_action_idx = (self._drill_action_idx - 1) % len(filtered_actions)
+                frame.selected_idx = (frame.selected_idx - 1) % len(filtered_actions)
                 self._scroll_to_selected = True
+            elif (
+                filtered_actions
+                and not io.key_ctrl
+                and not io.key_alt
+                and not io.key_shift
+                and (imgui.is_key_pressed(imgui.Key.slash, False) or imgui.is_key_pressed(imgui.Key.keypad_divide, False))
+            ):
+                if self._drill_into_action(frame, filtered_actions[frame.selected_idx], from_slash=True):
+                    return
+            elif (
+                io.key_ctrl
+                and (imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False))
+                and filtered_actions
+            ):
+                if self._drill_into_action(frame, filtered_actions[frame.selected_idx], from_slash=False):
+                    return
             elif (
                 imgui.is_key_pressed(imgui.Key.enter, False)
                 or imgui.is_key_pressed(imgui.Key.keypad_enter, False)
             ) and filtered_actions:
-                self._execute_drill_action(item, filtered_actions[self._drill_action_idx])
+                self._execute_drill_action(frame, filtered_actions[frame.selected_idx])
                 return
         else:
             if imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False):
-                if self._drill_args_action is not None:
-                    self._execute_drill_action(item, self._drill_args_action, args_text=self._drill_args)
+                if frame.args_action is not None:
+                    self._execute_drill_action(frame, frame.args_action, args_text=frame.args_text)
                 else:
-                    args_val = self._drill_args
+                    args_val = frame.args_text
                     self.on_dismiss(False)
                     self.launcher.execute_with_args(
                         item,
@@ -701,11 +769,7 @@ class LauncherOverlayView:
                 self._leave_drill()
                 return
             imgui.same_line(0.0, 8.0)
-            crumb = (
-                f"{item.title}  ›  {self._drill_args_action.title if self._drill_args_action else '带参数运行'}"
-                if is_args
-                else f"{item.title}  ›  更多动作"
-            )
+            crumb = self._format_breadcrumb()
             imgui.align_text_to_frame_padding()
             imgui.text_colored(theme.accent, trim_label(crumb, max(160.0, imgui.get_content_region_avail().x - 16.0)))
 
@@ -728,8 +792,8 @@ class LauncherOverlayView:
             if is_args:
                 ch, nv = imgui.input_text_with_hint(
                     f"##kd_launcher_args_{self._input_ver}",
-                    self._drill_args_hint,
-                    self._drill_args,
+                    frame.args_hint,
+                    frame.args_text,
                 )
                 if ch:
                     if self._swallow_leading_slash and nv == "/":
@@ -739,12 +803,14 @@ class LauncherOverlayView:
                         self._want_focus = True
                     else:
                         self._swallow_leading_slash = False
-                    self._drill_args = nv
+                    frame.args_text = nv
             else:
+                has_fs = any(a.kind in ("fs_dir", "fs_file") for a in frame.actions)
+                hint_str = "搜索文件、子文件夹或动作（支持拼音/英文）…" if has_fs else "搜索动作（支持中文拼音/英文）…"
                 ch, nv = imgui.input_text_with_hint(
                     f"##kd_launcher_actf_{self._input_ver}",
-                    "搜索动作（支持中文拼音/英文）…",
-                    self._drill_filter,
+                    hint_str,
+                    frame.filter_text,
                 )
                 if ch:
                     if self._swallow_leading_slash and nv == "/":
@@ -754,14 +820,14 @@ class LauncherOverlayView:
                         self._want_focus = True
                     else:
                         self._swallow_leading_slash = False
-                    self._drill_filter = nv
-                    self._drill_action_idx = 0
+                    frame.filter_text = nv
+                    frame.selected_idx = 0
             imgui.pop_style_var()
 
         imgui.spacing()
         imgui.separator()
 
-        # ---- 2. Body: Action Cards or Argument Preview ----
+        # ---- 2. Body: Action / Directory Cards or Argument Preview ----
         footer_h = max(22.0, sub_sz + 10.0)
         body_h = max(80.0, imgui.get_content_region_avail().y - footer_h - 6.0)
         imgui.begin_child("##kd_drill_body", ImVec2(0.0, body_h), imgui.ChildFlags_.none)
@@ -772,11 +838,11 @@ class LauncherOverlayView:
                     imgui.text_colored(theme.teal, "即将执行的命令：")
                 imgui.spacing()
                 preview_base = (
-                    self._drill_args_action.subtitle
-                    if self._drill_args_action is not None
+                    frame.args_action.subtitle
+                    if frame.args_action is not None
                     else (item.subtitle or item.title)
                 )
-                preview_cmd = f"{preview_base}  {self._drill_args}".strip()
+                preview_cmd = f"{preview_base}  {frame.args_text}".strip()
                 with fonts.use_ui(sub_sz):
                     imgui.text_wrapped(preview_cmd)
                 imgui.spacing()
@@ -785,12 +851,12 @@ class LauncherOverlayView:
             elif not filtered_actions:
                 imgui.spacing()
                 with fonts.use_ui(title_sz):
-                    imgui.text_colored(theme.text_muted, "  没有匹配的动作。")
+                    imgui.text_colored(theme.text_muted, "  没有匹配的项目。")
             else:
                 dl = imgui.get_window_draw_list()
                 row_h = max(46.0, base_sz * 2.95)
                 for idx, act in enumerate(filtered_actions):
-                    sel = idx == self._drill_action_idx
+                    sel = idx == frame.selected_idx
                     p0 = imgui.get_cursor_screen_pos()
                     row_w = imgui.get_content_region_avail().x
                     p1 = ImVec2(p0.x + row_w, p0.y + row_h)
@@ -809,8 +875,8 @@ class LauncherOverlayView:
                             self._scroll_to_selected = False
 
                     if imgui.invisible_button(f"##l_act_{idx}", ImVec2(row_w, row_h)):
-                        self._drill_action_idx = idx
-                        self._execute_drill_action(item, act)
+                        frame.selected_idx = idx
+                        self._execute_drill_action(frame, act)
                         break
 
                     if imgui.is_item_hovered() and not sel:
@@ -819,10 +885,34 @@ class LauncherOverlayView:
                     icon_sz = min(32.0, max(24.0, base_sz * 1.85))
                     ix = p0.x + 12.0
                     iy = p0.y + (row_h - icon_sz) * 0.5
-                    draw_launcher_icon(dl, ix, iy, icon_sz, act.icon_key, act.color_key, theme)
+                    tex_id = 0
+                    if act.kind == "fs_file" and str(act.payload).lower().endswith((".exe", ".lnk")):
+                        tex_id = self.icon_cache.get_texture_id(str(act.payload))
+                    if tex_id > 0:
+                        dl.add_image(
+                            imgui.ImTextureRef(tex_id),
+                            ImVec2(ix, iy),
+                            ImVec2(ix + icon_sz, iy + icon_sz),
+                        )
+                    else:
+                        draw_launcher_icon(dl, ix, iy, icon_sz, act.icon_key, act.color_key, theme)
+
+                    right_edge = p1.x - 10.0
+                    if act.badge:
+                        col_vec = resolve_icon_color(theme, act.color_key)
+                        with fonts.use_ui(pill_sz):
+                            bsz = imgui.calc_text_size(act.badge)
+                            bw = bsz.x + 12.0
+                            bh = bsz.y + 5.0
+                            bx1 = right_edge
+                            bx0 = bx1 - bw
+                            by0 = p0.y + (row_h - bh) * 0.5
+                            dl.add_rect_filled(ImVec2(bx0, by0), ImVec2(bx1, by0 + bh), u32(with_alpha(col_vec, 0.16)), 4.0)
+                            dl.add_text(ImVec2(bx0 + 6.0, by0 + 2.5), u32(col_vec), act.badge)
+                            right_edge = bx0 - 6.0
 
                     tx = ix + icon_sz + 12.0
-                    max_tw = max(80.0, p1.x - tx - 14.0)
+                    max_tw = max(80.0, right_edge - tx - 8.0)
                     with fonts.use_ui(title_sz):
                         dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), trim_label(act.title, max_tw))
                     with fonts.use_ui(sub_sz):
@@ -832,9 +922,15 @@ class LauncherOverlayView:
 
         # ---- 3. Footer ----
         with fonts.use_ui(sub_sz):
-            hint_txt = (
-                "Enter 带参数运行 · Esc / Backspace 返回上一级"
-                if is_args
-                else f"↑↓ 选择动作 · Enter 执行 · Esc / Backspace 返回列表 · 共 {len(filtered_actions)} 个动作"
-            )
+            if is_args:
+                hint_txt = "Enter 带参数运行 · Esc / Backspace 返回上一级"
+            else:
+                has_fs = any(a.kind in ("fs_dir", "fs_file") for a in frame.actions)
+                total_n = len(frame.actions)
+                shown_n = len(filtered_actions)
+                cnt = f"显示 {shown_n} / 共 {total_n} 项" if (not frame.filter_text.strip() and total_n > shown_n) else f"共 {shown_n} 项"
+                if has_fs:
+                    hint_txt = f"↑↓ 选择 · Enter 打开/执行 · / 进入下一级或输参 · Ctrl+Enter 更多动作 · Esc 返回 · {cnt}"
+                else:
+                    hint_txt = f"↑↓ 选择动作 · Enter 执行 · Esc / Backspace 返回上一级 · {cnt}"
             imgui.text_colored(theme.text_muted, hint_txt)

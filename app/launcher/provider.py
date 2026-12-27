@@ -70,11 +70,12 @@ class LauncherAction:
     subtitle: str
     icon_key: str
     color_key: str
-    kind: str  # "run_args" | "run_admin" | "open_dir" | "open_terminal" | "copy_text" | "toggle_topmost" | "fav_action" | "close_window"
+    kind: str  # "run_args" | "run_admin" | "open_dir" | "browse_dir" | "open_terminal" | "copy_text" | "toggle_topmost" | "fav_action" | "close_window" | "fs_dir" | "fs_file"
     payload: Any = None
     ask_args: bool = False
     args_hint: str = ""
     keywords: str = ""
+    badge: str = ""
 
 
 _DIRECT_EXEC_EXTS = {".exe", ".com", ".lnk", ".bat", ".cmd", ".ahk", ".msc", ".cpl", ".url"}
@@ -819,16 +820,19 @@ class LauncherEngine:
             raw = str(item.payload.command)
         elif item.kind == "window":
             raw = str(getattr(item.payload, "exe_path", "") or "")
+        elif item.kind in ("fs_dir", "fs_file"):
+            raw = str(item.payload)
         elif item.kind == "calc":
             raw = str(item.payload)
 
         expanded = os.path.expandvars(raw).strip()
+        unquoted = expanded.strip('"')
         folder = ""
-        if expanded:
-            if os.path.isdir(expanded):
-                folder = expanded
-            elif os.path.isfile(expanded):
-                folder = str(Path(expanded).parent)
+        if unquoted:
+            if os.path.isdir(unquoted):
+                folder = unquoted
+            elif os.path.isfile(unquoted):
+                folder = str(Path(unquoted).parent)
             else:
                 # Try resolving bare executable name like "notepad.exe" via PATH
                 first_tok = expanded.split()[0].strip('"')
@@ -836,6 +840,103 @@ class LauncherEngine:
                 if found and os.path.isfile(found):
                     folder = str(Path(found).parent)
         return expanded, folder
+
+    @staticmethod
+    def make_fs_result(path: str, *, is_dir: bool) -> LauncherResult:
+        """Build a LauncherResult representing a filesystem directory or file for recursive drill-down."""
+        p = Path(path)
+        name = p.name or str(p)
+        if is_dir:
+            return LauncherResult(
+                id=f"fs_dir:{path}",
+                title=name,
+                subtitle=path,
+                group_id="folder",
+                group_label="文件夹",
+                icon_key="folder",
+                color_key="amber",
+                kind="fs_dir",
+                score=100,
+                payload=path,
+            )
+        ext = p.suffix.lower()
+        return LauncherResult(
+            id=f"fs_file:{path}",
+            title=name,
+            subtitle=path,
+            group_id="file",
+            group_label=ext or "文件",
+            icon_key="app" if ext in (".exe", ".bat", ".cmd", ".com", ".lnk", ".ps1") else "notes",
+            color_key="teal" if ext in (".exe", ".bat", ".cmd", ".com", ".lnk", ".ps1") else "accent",
+            kind="fs_file",
+            score=100,
+            payload=path,
+        )
+
+    @staticmethod
+    def list_directory_actions(folder_path: str, *, max_entries: int = 2000) -> list[LauncherAction]:
+        """List all subdirectories (first) and files (second) in *folder_path*, including dot-prefixed items."""
+        dirs: list[tuple[str, str]] = []
+        files: list[tuple[str, str]] = []
+        try:
+            with os.scandir(folder_path) as it:
+                for entry in it:
+                    try:
+                        is_d = entry.is_dir(follow_symlinks=True)
+                    except OSError:
+                        is_d = False
+                    if is_d:
+                        dirs.append((entry.name, entry.path))
+                    else:
+                        files.append((entry.name, entry.path))
+                    if len(dirs) + len(files) >= max_entries:
+                        break
+        except OSError:
+            return []
+
+        dirs.sort(key=lambda t: t[0].lower())
+        files.sort(key=lambda t: t[0].lower())
+
+        out: list[LauncherAction] = []
+        for name, full_path in dirs:
+            out.append(
+                LauncherAction(
+                    id=f"fs_dir:{full_path}",
+                    title=name,
+                    subtitle=full_path,
+                    icon_key="folder",
+                    color_key="amber",
+                    kind="fs_dir",
+                    payload=full_path,
+                    keywords=f"{name} dir folder 文件夹",
+                    badge="文件夹",
+                )
+            )
+        for name, full_path in files:
+            ext = Path(name).suffix.lower()
+            is_exec = ext in (".exe", ".bat", ".cmd", ".com", ".lnk", ".ps1")
+            if is_exec:
+                ikey, ckey = "app", "teal"
+            elif ext in (".py", ".js", ".ts", ".c", ".cpp", ".h", ".rs", ".go", ".java", ".sh", ".lua"):
+                ikey, ckey = "dev", "cyan"
+            elif ext in (".toml", ".json", ".yaml", ".yml", ".ini", ".cfg", ".xml", ".md", ".txt"):
+                ikey, ckey = "config", "purple"
+            else:
+                ikey, ckey = "notes", "accent"
+            out.append(
+                LauncherAction(
+                    id=f"fs_file:{full_path}",
+                    title=name,
+                    subtitle=full_path,
+                    icon_key=ikey,
+                    color_key=ckey,
+                    kind="fs_file",
+                    payload=full_path,
+                    keywords=f"{name} {ext.lstrip('.')} file 文件",
+                    badge=ext if ext else "文件",
+                )
+            )
+        return out
 
     @staticmethod
     def _is_executable_target(raw: str) -> bool:
@@ -857,11 +958,16 @@ class LauncherEngine:
             if self._is_executable_target(cmd) and " " not in cmd:
                 return True, f"输入 {cmd} 的命令行参数，回车运行…"
             return False, ""
+        if item.kind == "fs_file":
+            p_str = str(item.payload)
+            if self._is_executable_target(p_str):
+                return True, f"输入 {Path(p_str).name} 的启动参数，回车运行…"
+            return False, ""
         if item.kind == "favorite":
             fav: FavoriteItem = item.payload
             if fav.ask_args:
                 return True, fav.args_hint or f"输入 {fav.name} 的参数，回车运行…"
-            expanded = os.path.expandvars(fav.command).strip()
+            expanded = os.path.expandvars(fav.command).strip().strip('"')
             if self._is_executable_target(expanded) and not os.path.isdir(expanded):
                 return True, fav.args_hint or f"输入 {fav.name} 的启动参数，回车运行…"
             return False, ""
@@ -933,6 +1039,20 @@ class LauncherEngine:
                         kind="open_dir",
                         payload=folder,
                         keywords="folder dir explorer 目录 路径",
+                        badge="动作",
+                    )
+                )
+                actions.append(
+                    LauncherAction(
+                        id="win:browse_dir",
+                        title="浏览进程所在目录 · Browse Process Folder",
+                        subtitle=folder,
+                        icon_key="folder",
+                        color_key="teal",
+                        kind="browse_dir",
+                        payload=folder,
+                        keywords="browse list dir folder 浏览 目录",
+                        badge="目录",
                     )
                 )
             actions.append(
@@ -990,14 +1110,21 @@ class LauncherEngine:
                         ask_args=fa.ask_args,
                         args_hint=fa.args_hint or f"输入「{fa.name}」的参数，回车执行…",
                         keywords=f"{fa.keywords} {fa.command}",
+                        badge="自定义",
                     )
                 )
 
-        # Standard extended actions for app / sys_cmd / win_setting / favorite
-        is_exec = self._is_executable_target(target)
-        is_msc_or_cpl = Path(target.strip().strip('"').split()[0]).suffix.lower() in (".msc", ".cpl") if target else False
+        # Standard extended actions for app / sys_cmd / win_setting / favorite / fs_dir / fs_file
+        unquoted_target = target.strip('"')
+        is_dir_target = item.kind == "fs_dir" or (bool(unquoted_target) and os.path.isdir(unquoted_target))
+        is_exec = (not is_dir_target) and self._is_executable_target(target)
+        is_msc_or_cpl = (
+            (not is_dir_target)
+            and bool(target)
+            and Path(target.strip().strip('"').split()[0]).suffix.lower() in (".msc", ".cpl")
+        )
 
-        if item.kind in ("app", "sys_cmd", "win_setting", "favorite"):
+        if item.kind in ("app", "sys_cmd", "win_setting", "favorite", "fs_dir", "fs_file"):
             if is_exec or is_msc_or_cpl:
                 actions.append(
                     LauncherAction(
@@ -1009,21 +1136,37 @@ class LauncherEngine:
                         kind="run_admin",
                         payload=target,
                         keywords="admin uac root elevate 管理员 提权",
+                        badge="动作",
                     )
                 )
             if folder:
-                actions.append(
-                    LauncherAction(
-                        id="act:open_dir",
-                        title="打开所在目录 · Open Containing Folder",
-                        subtitle=folder,
-                        icon_key="folder",
-                        color_key="amber",
-                        kind="open_dir",
-                        payload=folder,
-                        keywords="folder dir explorer dc 目录 文件夹",
+                if not is_dir_target:
+                    actions.append(
+                        LauncherAction(
+                            id="act:open_dir",
+                            title="打开所在目录 · Open Containing Folder",
+                            subtitle=folder,
+                            icon_key="folder",
+                            color_key="amber",
+                            kind="open_dir",
+                            payload=folder,
+                            keywords="folder dir explorer dc 目录 文件夹",
+                            badge="动作",
+                        )
                     )
-                )
+                    actions.append(
+                        LauncherAction(
+                            id="act:browse_dir",
+                            title="浏览所在目录 · Browse Containing Folder",
+                            subtitle=folder,
+                            icon_key="folder",
+                            color_key="teal",
+                            kind="browse_dir",
+                            payload=folder,
+                            keywords="browse list dir folder 浏览 目录 文件夹",
+                            badge="目录",
+                        )
+                    )
                 actions.append(
                     LauncherAction(
                         id="act:open_term",
@@ -1034,6 +1177,7 @@ class LauncherEngine:
                         kind="open_terminal",
                         payload=folder,
                         keywords="terminal wt cmd powershell 终端 命令行",
+                        badge="动作",
                     )
                 )
             can_args, args_hint = self.supports_direct_args(item)
@@ -1050,6 +1194,7 @@ class LauncherEngine:
                         ask_args=True,
                         args_hint=args_hint,
                         keywords="args arguments params 参数 命令行",
+                        badge="动作",
                     )
                 )
             if target:
@@ -1063,10 +1208,11 @@ class LauncherEngine:
                         kind="copy_text",
                         payload=target,
                         keywords="copy path command 复制 路径 命令",
+                        badge="动作",
                     )
                 )
 
-        if item.kind not in ("calc", "commander_reload", "window"):
+        if item.kind not in ("calc", "commander_reload", "window", "fs_dir", "fs_file"):
             pinned = self.is_topmost_for(query, item.id)
             actions.append(
                 LauncherAction(
@@ -1078,21 +1224,33 @@ class LauncherEngine:
                     kind="toggle_topmost",
                     payload=query,
                     keywords="pin topmost 置顶",
+                    badge="动作",
                 )
             )
+
+        # For directory targets, append all child folders & files for recursive browsing
+        if is_dir_target and folder:
+            actions.extend(self.list_directory_actions(folder))
+
         return actions
 
-    def filter_item_actions(self, actions: list[LauncherAction], filter_q: str) -> list[LauncherAction]:
+    def filter_item_actions(
+        self,
+        actions: list[LauncherAction],
+        filter_q: str,
+        *,
+        limit: int = 300,
+    ) -> list[LauncherAction]:
         fq = filter_q.strip()
         if not fq:
-            return list(actions)
+            return list(actions[:limit])
         scored: list[tuple[int, int, LauncherAction]] = []
         for idx, act in enumerate(actions):
             sc = self._score_fields(fq, act.title, act.keywords, act.subtitle)
             if sc >= MIN_SCORE:
                 scored.append((sc, -idx, act))
         scored.sort(key=lambda t: (-t[0], -t[1]))
-        return [a for _, _, a in scored]
+        return [a for _, _, a in scored[:limit]]
 
     @staticmethod
     def _launch_as_admin_sync(raw_cmd: str, args_text: str = "") -> tuple[bool, str]:
@@ -1181,8 +1339,21 @@ class LauncherEngine:
                 on_done(True, f"已置顶「{item.title}」" if pinned else f"已取消「{item.title}」的置顶")
             return
 
-        if action.kind == "open_dir":
+        if action.kind in ("open_dir", "fs_dir"):
             self.open_folder_with_opener(str(action.payload), on_done=on_done)
+            return
+
+        if action.kind == "fs_file":
+            file_path = str(action.payload)
+            openers_snap = list(self.config.openers)
+
+            def _run_fs_file() -> None:
+                ok, msg = _launch_command_detached(file_path, openers=openers_snap)
+                self._log("ok" if ok else "err", "LAUNCH", msg)
+                if on_done is not None:
+                    on_done(ok, msg)
+
+            threading.Thread(target=_run_fs_file, name="launcher-fs-file", daemon=True).start()
             return
 
         if action.kind == "open_terminal":

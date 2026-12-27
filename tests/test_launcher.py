@@ -392,6 +392,108 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 imgui.destroy_context(ctx)
                 Path("imgui.ini").unlink(missing_ok=True)
 
+    def test_recursive_folder_drilldown(self) -> None:
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME, FontManager
+        from app.launcher.config import FavoriteItem
+        from app.launcher.provider import LauncherResult
+        from app.ui.launcher_view import LauncherOverlayView
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".git").mkdir()
+            sub = root / "sub_alpha"
+            sub.mkdir()
+            (root / ".env").write_text("KEY=1", encoding="utf-8")
+            (root / "readme.md").write_text("hi", encoding="utf-8")
+            (sub / "deep.txt").write_text("hello", encoding="utf-8")
+            (sub / "tool.exe").write_bytes(b"MZ")
+
+            eng = LauncherEngine(REPO_CONFIGS)
+            fav = FavoriteItem(name="RootDir", command=str(root), group="folder")
+            eng.favorites = [fav]
+            fav_res = LauncherResult("fav:root", fav.name, fav.command, "folder", "文件夹", "folder", "amber", "favorite", 100, fav)
+
+            # 1. Folder actions include dot-prefixed entries, dirs before files, and no redundant open_dir
+            acts = eng.get_item_actions(fav_res)
+            self.assertFalse(any(a.kind == "open_dir" for a in acts))
+            fs_entries = [a for a in acts if a.kind in ("fs_dir", "fs_file")]
+            self.assertEqual([a.title for a in fs_entries], [".git", "sub_alpha", ".env", "readme.md"])
+            self.assertEqual([a.kind for a in fs_entries], ["fs_dir", "fs_dir", "fs_file", "fs_file"])
+
+            # 2. Recursive ImGui stack: RootDir -> / -> sub_alpha -> / -> tool.exe -> / (args) -> Esc x3
+            ctx = imgui.create_context()
+            io = imgui.get_io()
+            io.display_size = (900, 700)
+            io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+            try:
+                fonts = FontManager()
+                fonts.register_ui_variant("launcher_input", delta_px=3.0)
+                fonts.load_fonts()
+                view = LauncherOverlayView(
+                    launcher=eng,
+                    on_open_full_ui=lambda: None,
+                    on_dismiss=lambda _r: None,
+                    toast=lambda _m, _t: None,
+                )
+                view.query = "RootDir"
+
+                def _frame() -> None:
+                    io.delta_time = 1 / 60
+                    imgui.new_frame()
+                    imgui.set_next_window_size(ImVec2(760, 560))
+                    imgui.begin("##test_rec_folder")
+                    view.render(DARK_THEME, fonts)
+                    imgui.end()
+                    imgui.end_frame()
+
+                _frame()
+                # Level 1: '/' on folder enters folder browser (actions + children)
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+                self.assertEqual(len(view._drill_stack), 1)
+                self.assertEqual(view._drill_mode, "actions")
+
+                # Filter to 'sub_alpha' and press '/' -> Level 2
+                view._drill_stack[-1].filter_text = "sub_alpha"
+                _frame()
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+                self.assertEqual(len(view._drill_stack), 2)
+                self.assertEqual(view._drill_stack[-1].item.title, "sub_alpha")
+                sub_names = [a.title for a in view._drill_actions if a.kind == "fs_file"]
+                self.assertEqual(sub_names, ["deep.txt", "tool.exe"])
+
+                # Filter to 'tool.exe' and press '/' -> Level 3 direct args mode!
+                view._drill_stack[-1].filter_text = "tool.exe"
+                _frame()
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+                self.assertEqual(len(view._drill_stack), 3)
+                self.assertEqual(view._drill_mode, "args")
+                self.assertIn("sub_alpha", view._format_breadcrumb())
+
+                # Esc pops back to Level 2 -> Level 1 (filter preserved!) -> List
+                for expected_depth in (2, 1, 0):
+                    io.add_key_event(imgui.Key.escape, True)
+                    _frame()
+                    io.add_key_event(imgui.Key.escape, False)
+                    _frame()
+                    self.assertEqual(len(view._drill_stack), expected_depth)
+                    if expected_depth == 1:
+                        self.assertEqual(view._drill_stack[-1].filter_text, "sub_alpha")
+                self.assertEqual(view._drill_mode, "list")
+                self.assertEqual(view.query, "RootDir")
+            finally:
+                imgui.destroy_context(ctx)
+                Path("imgui.ini").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

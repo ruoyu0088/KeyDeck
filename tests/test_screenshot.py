@@ -196,8 +196,9 @@ class TestScreenshotModules(unittest.TestCase):
         self.assertTrue(hist.redo())
         self.assertEqual(len(hist.items), 6)
 
-        # Hit-testing, handle hit-testing, move, resize, and snapshot Undo/Redo
-        self.assertEqual(hit_test_annotation(hist.items, 10, 40), 0)  # rect border
+        # Hit-testing (solid interior for rect/ellipse!), handle hit-testing, move, resize, and snapshot Undo/Redo
+        self.assertEqual(hit_test_annotation(hist.items, 50, 40), 0)  # solid rect interior
+        self.assertEqual(hit_test_annotation(hist.items, 135, 40), 1)  # solid ellipse interior
         self.assertEqual(hit_test_handle(hist.items[0], 90, 70), "se")
         self.assertEqual(hit_test_handle(hist.items[2], 120, 100), "end")
 
@@ -447,6 +448,22 @@ class TestScreenshotModules(unittest.TestCase):
             # Export composites all vector items onto base image cleanly
             exported = view._current_export_image()
             self.assertEqual(exported.size, view._edit_base_img.size)  # type: ignore[union-attr]
+
+            # Keyboard micro-nudge (Right Arrow = +1px) & C hotkey color cycling on selected element
+            view._sel_anno_idx = 0
+            orig_rect = view._history.items[0].rect
+            orig_col = view._history.items[0].color
+            io.add_key_event(imgui.Key.right_arrow, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.right_arrow, False)
+            _run_frame()
+            self.assertEqual(view._history.items[0].rect[0], orig_rect[0] + 1)
+
+            io.add_key_event(imgui.Key.c, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.c, False)
+            _run_frame()
+            self.assertNotEqual(view._history.items[0].color, orig_col)
 
             # Esc first clears selection, second Esc leaves edit stage back to select
             view._sel_anno_idx = 0

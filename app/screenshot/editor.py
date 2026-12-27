@@ -213,22 +213,10 @@ def hit_test_annotation(
     for idx in range(len(items) - 1, -1, -1):
         a = items[idx]
         pad = max(tol_px, a.thickness * 0.6 + 4.0)
-        if a.kind in ("mosaic", "text"):
+        if a.kind in ("rect", "mosaic", "text"):
             x1, y1, x2, y2 = annotation_bbox(a)
             if (x1 - pad) <= px <= (x2 + pad) and (y1 - pad) <= py <= (y2 + pad):
                 return idx
-        elif a.kind == "rect":
-            x1, y1, x2, y2 = annotation_bbox(a)
-            if (x1 - pad) <= px <= (x2 + pad) and (y1 - pad) <= py <= (y2 + pad):
-                # Hit border or small interior
-                near_edge = (
-                    abs(px - x1) <= pad
-                    or abs(px - x2) <= pad
-                    or abs(py - y1) <= pad
-                    or abs(py - y2) <= pad
-                )
-                if near_edge or (x2 - x1) < 28 or (y2 - y1) < 28:
-                    return idx
         elif a.kind == "ellipse":
             x1, y1, x2, y2 = annotation_bbox(a)
             rx = max(1.0, (x2 - x1) * 0.5)
@@ -239,7 +227,7 @@ def hit_test_annotation(
             ny = (py - cy) / ry
             rad = math.hypot(nx, ny)
             tol_r = pad / max(1.0, min(rx, ry))
-            if abs(rad - 1.0) <= tol_r or (rx < 16 and ry < 16 and rad <= 1.2):
+            if rad <= 1.0 + tol_r:
                 return idx
         elif a.kind == "arrow":
             x1, y1, x2, y2 = a.rect

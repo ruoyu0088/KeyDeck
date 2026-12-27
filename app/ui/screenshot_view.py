@@ -126,6 +126,7 @@ class ScreenshotStudioView:
         self._edit_mosaic_size: int = 12
         self._sel_anno_idx: int | None = None
         self._edit_drag_mode: str = "none"  # "none" | "draw" | "move" | "resize"
+        self._edit_drag_btn: int = 0  # 0 = left, 1 = right
         self._edit_drag_handle: str = ""
         self._edit_drag_snapshot_done: bool = False
         self._edit_start_px: tuple[int, int] = (0, 0)
@@ -1116,21 +1117,66 @@ class ScreenshotStudioView:
             ):
                 if self._history.delete(self._sel_anno_idx):
                     self._sel_anno_idx = None
+            elif self._sel_anno_idx is not None and not io.key_ctrl and not io.key_alt:
+                # Keyboard micro-nudge: Arrow keys move 1px (Shift+Arrow moves 10px)
+                step = 10 if io.key_shift else 1
+                ndx, ndy = 0, 0
+                if imgui.is_key_pressed(imgui.Key.left_arrow, True):
+                    ndx = -step
+                elif imgui.is_key_pressed(imgui.Key.right_arrow, True):
+                    ndx = step
+                elif imgui.is_key_pressed(imgui.Key.up_arrow, True):
+                    ndy = -step
+                elif imgui.is_key_pressed(imgui.Key.down_arrow, True):
+                    ndy = step
+                if ndx != 0 or ndy != 0:
+                    sel_n = self._selected_annotation()
+                    if sel_n is not None:
+                        self._history.snapshot()
+                        move_annotation(sel_n, ndx, ndy, bw, bh)
+                elif imgui.is_key_pressed(imgui.Key.c, False):
+                    delta = -1 if io.key_shift else 1
+                    self._edit_color_idx = (self._edit_color_idx + delta) % len(ANNOTATION_COLORS)
+                    sel_c = self._selected_annotation()
+                    if sel_c is not None:
+                        _, rgba_new = ANNOTATION_COLORS[self._edit_color_idx]
+                        if sel_c.color != rgba_new:
+                            self._history.snapshot()
+                            sel_c.color = rgba_new
+                elif not io.key_shift:
+                    for key_enum, tool_id in (
+                        (imgui.Key._0, "select"),
+                        (imgui.Key.v, "select"),
+                        (imgui.Key._1, "rect"),
+                        (imgui.Key._2, "ellipse"),
+                        (imgui.Key._3, "arrow"),
+                        (imgui.Key._4, "pen"),
+                        (imgui.Key._5, "mosaic"),
+                        (imgui.Key._6, "text"),
+                    ):
+                        if imgui.is_key_pressed(key_enum, False):
+                            self._edit_tool = tool_id
+                            self._edit_drag_mode = "none"
+                            break
             elif not io.key_ctrl and not io.key_alt:
-                for key_enum, tool_id in (
-                    (imgui.Key._0, "select"),
-                    (imgui.Key.v, "select"),
-                    (imgui.Key._1, "rect"),
-                    (imgui.Key._2, "ellipse"),
-                    (imgui.Key._3, "arrow"),
-                    (imgui.Key._4, "pen"),
-                    (imgui.Key._5, "mosaic"),
-                    (imgui.Key._6, "text"),
-                ):
-                    if imgui.is_key_pressed(key_enum, False):
-                        self._edit_tool = tool_id
-                        self._edit_drag_mode = "none"
-                        break
+                if imgui.is_key_pressed(imgui.Key.c, False):
+                    delta = -1 if io.key_shift else 1
+                    self._edit_color_idx = (self._edit_color_idx + delta) % len(ANNOTATION_COLORS)
+                elif not io.key_shift:
+                    for key_enum, tool_id in (
+                        (imgui.Key._0, "select"),
+                        (imgui.Key.v, "select"),
+                        (imgui.Key._1, "rect"),
+                        (imgui.Key._2, "ellipse"),
+                        (imgui.Key._3, "arrow"),
+                        (imgui.Key._4, "pen"),
+                        (imgui.Key._5, "mosaic"),
+                        (imgui.Key._6, "text"),
+                    ):
+                        if imgui.is_key_pressed(key_enum, False):
+                            self._edit_tool = tool_id
+                            self._edit_drag_mode = "none"
+                            break
 
         # ---- Top Editor Toolbar (Row 1: Tools + History) ----
         if imgui.small_button("← 返回选区##ed_back"):
@@ -1226,7 +1272,7 @@ class ScreenshotStudioView:
             else:
                 dl_top.add_rect(p0, p1, u32(with_alpha(theme.text, 0.35)), 4.0, 1.0)
             if imgui.is_item_hovered():
-                imgui.set_tooltip(f"颜色：{c_name}")
+                imgui.set_tooltip(f"颜色：{c_name}（快捷键 C / Shift+C 循环切换）")
 
         # Tool or selected-element parameter stepper (wide 120px so input digits are clearly visible)
         active_kind = sel_anno.kind if sel_anno is not None else self._edit_tool
@@ -1317,6 +1363,19 @@ class ScreenshotStudioView:
             tol_px = max(6.0, 9.0 / max(0.25, scale))
 
             # Mouse interactions on vector canvas
+            _handle_cursors = {
+                "n": imgui.MouseCursor_.resize_ns,
+                "s": imgui.MouseCursor_.resize_ns,
+                "e": imgui.MouseCursor_.resize_ew,
+                "w": imgui.MouseCursor_.resize_ew,
+                "nw": imgui.MouseCursor_.resize_nwse,
+                "se": imgui.MouseCursor_.resize_nwse,
+                "ne": imgui.MouseCursor_.resize_nesw,
+                "sw": imgui.MouseCursor_.resize_nesw,
+                "start": imgui.MouseCursor_.hand,
+                "end": imgui.MouseCursor_.hand,
+            }
+
             if hovered and self._text_pos_px is None:
                 if imgui.is_mouse_double_clicked(0):
                     hit_i = hit_test_annotation(self._history.items, cur_px[0], cur_px[1], tol_px=tol_px)
@@ -1329,11 +1388,30 @@ class ScreenshotStudioView:
                         self._text_focus_next = True
                         self._edit_drag_mode = "none"
                 elif imgui.is_mouse_clicked(1):
-                    # Right-click selects any vector element immediately regardless of active tool
-                    hit_i = hit_test_annotation(self._history.items, cur_px[0], cur_px[1], tol_px=tol_px)
-                    self._sel_anno_idx = hit_i
-                    if hit_i is not None:
-                        self._sync_toolbar_from_selected()
+                    # Right-click selects & directly starts dragging any vector element (solid hit)
+                    sel_a = self._selected_annotation()
+                    grabbed_handle = (
+                        hit_test_handle(sel_a, cur_px[0], cur_px[1], tol_px=tol_px)
+                        if sel_a is not None
+                        else None
+                    )
+                    if grabbed_handle is not None:
+                        self._edit_drag_mode = "resize"
+                        self._edit_drag_btn = 1
+                        self._edit_drag_handle = grabbed_handle
+                        self._edit_drag_snapshot_done = False
+                        self._edit_last_px = cur_px
+                    else:
+                        hit_i = hit_test_annotation(self._history.items, cur_px[0], cur_px[1], tol_px=tol_px)
+                        self._sel_anno_idx = hit_i
+                        if hit_i is not None:
+                            self._sync_toolbar_from_selected()
+                            self._edit_drag_mode = "move"
+                            self._edit_drag_btn = 1
+                            self._edit_drag_snapshot_done = False
+                            self._edit_last_px = cur_px
+                        else:
+                            self._edit_drag_mode = "none"
                 elif imgui.is_mouse_clicked(0):
                     # 1. If a vector element is selected and user grabs one of its handles, resize it!
                     sel_a = self._selected_annotation()
@@ -1344,6 +1422,7 @@ class ScreenshotStudioView:
                     )
                     if grabbed_handle is not None:
                         self._edit_drag_mode = "resize"
+                        self._edit_drag_btn = 0
                         self._edit_drag_handle = grabbed_handle
                         self._edit_drag_snapshot_done = False
                         self._edit_last_px = cur_px
@@ -1353,6 +1432,7 @@ class ScreenshotStudioView:
                         if hit_i is not None:
                             self._sync_toolbar_from_selected()
                             self._edit_drag_mode = "move"
+                            self._edit_drag_btn = 0
                             self._edit_drag_snapshot_done = False
                             self._edit_last_px = cur_px
                         else:
@@ -1365,6 +1445,7 @@ class ScreenshotStudioView:
                     else:
                         self._sel_anno_idx = None
                         self._edit_drag_mode = "draw"
+                        self._edit_drag_btn = 0
                         self._edit_start_px = cur_px
                         self._edit_cur_px = cur_px
                         self._edit_pen_pts = [cur_px]
@@ -1372,7 +1453,7 @@ class ScreenshotStudioView:
             # Active drag handling (move / resize / draw)
             if self._edit_drag_mode == "move":
                 sel_a = self._selected_annotation()
-                if sel_a is None or imgui.is_mouse_released(0):
+                if sel_a is None or imgui.is_mouse_released(self._edit_drag_btn):
                     self._edit_drag_mode = "none"
                 else:
                     dx = cur_px[0] - self._edit_last_px[0]
@@ -1385,7 +1466,7 @@ class ScreenshotStudioView:
                         self._edit_last_px = cur_px
             elif self._edit_drag_mode == "resize":
                 sel_a = self._selected_annotation()
-                if sel_a is None or imgui.is_mouse_released(0):
+                if sel_a is None or imgui.is_mouse_released(self._edit_drag_btn):
                     self._edit_drag_mode = "none"
                 else:
                     if cur_px != self._edit_last_px:
@@ -1429,6 +1510,26 @@ class ScreenshotStudioView:
                             )
                         )
                     self._edit_pen_pts = []
+
+            # Dynamic mouse cursor feedback for move / resize handles / text tool
+            if self._edit_drag_mode == "move":
+                imgui.set_mouse_cursor(imgui.MouseCursor_.resize_all)
+            elif self._edit_drag_mode == "resize":
+                imgui.set_mouse_cursor(_handle_cursors.get(self._edit_drag_handle, imgui.MouseCursor_.resize_all))
+            elif hovered and self._text_pos_px is None:
+                sel_a = self._selected_annotation()
+                hov_h = (
+                    hit_test_handle(sel_a, cur_px[0], cur_px[1], tol_px=tol_px)
+                    if sel_a is not None
+                    else None
+                )
+                if hov_h is not None:
+                    imgui.set_mouse_cursor(_handle_cursors.get(hov_h, imgui.MouseCursor_.resize_all))
+                elif self._edit_tool == "select":
+                    if hit_test_annotation(self._history.items, cur_px[0], cur_px[1], tol_px=tol_px) is not None:
+                        imgui.set_mouse_cursor(imgui.MouseCursor_.resize_all)
+                elif self._edit_tool == "text":
+                    imgui.set_mouse_cursor(imgui.MouseCursor_.text_input)
 
             # Draw ALL committed vector annotations live
             for idx_a, anno in enumerate(self._history.items):
@@ -1531,7 +1632,7 @@ class ScreenshotStudioView:
         imgui.spacing()
         summary = (
             f"矢量编辑 · {bw}×{bh} px · {len(self._history.items)} 个图元 · "
-            "0/V选择移动缩放 · 右键选中 · Ctrl+Z/Y撤销重做 · 导出时合成"
+            "右键拖拽移动 · 方向键微调(Shift×10) · C切色 · Ctrl+Z/Y撤销重做"
         )
         lbl_copy = "复制图片 (Enter)"
         lbl_save = "保存并复制路径 (Ctrl+S)"

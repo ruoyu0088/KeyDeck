@@ -21,6 +21,7 @@ _TAB_META: dict[str, tuple[str, str]] = {
 _ICON_BTN_W = 32.0
 _BTN_H = 26.0
 _GAP = 4.0
+_GROUP_GAP = 14.0  # keyboard F1-F4 | F5-F8 | F9-F12 cluster spacing
 
 
 def _draw_nav_icon(dl: imgui.ImDrawList, key: str, cx: float, cy: float, col: int) -> None:
@@ -112,22 +113,40 @@ def _tab_width(tabs: TabControl, key: str) -> float:
     return _ICON_BTN_W
 
 
+def _gap_before(idx: int) -> float:
+    if idx <= 0:
+        return 0.0
+    return _GROUP_GAP if (idx % 4 == 0) else _GAP
+
+
 def measure_icon_tabs(tabs: TabControl) -> float:
     if not tabs.tabs:
         return 0.0
     total = sum(_tab_width(tabs, t.key) for t in tabs.tabs)
-    return total + _GAP * max(0, len(tabs.tabs) - 1)
+    gaps = sum(_gap_before(i) for i in range(1, len(tabs.tabs)))
+    return total + gaps
 
 
 def render_icon_tabs(tabs: TabControl, theme: ThemePalette) -> None:
     dl = imgui.get_window_draw_list()
     for idx, tab in enumerate(tabs.tabs):
         if idx > 0:
-            imgui.same_line(0.0, _GAP)
+            gap = _gap_before(idx)
+            imgui.same_line(0.0, gap)
         active = tabs.active_key == tab.key
         w = _tab_width(tabs, tab.key)
         p0 = imgui.get_cursor_screen_pos()
         p1 = ImVec2(p0.x + w, p0.y + _BTN_H)
+
+        # Subtle vertical divider centered in the F4|F5 and F8|F9 cluster gaps
+        if idx > 0 and idx % 4 == 0:
+            gx = p0.x - _GROUP_GAP * 0.5
+            dl.add_line(
+                ImVec2(gx, p0.y + 6.0),
+                ImVec2(gx, p1.y - 6.0),
+                u32(with_alpha(theme.text_muted, 0.28)),
+                1.0,
+            )
 
         clicked = imgui.invisible_button(f"##nav_tab_{tab.key}", ImVec2(w, _BTN_H))
         hovered = imgui.is_item_hovered()

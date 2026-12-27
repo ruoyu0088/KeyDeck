@@ -352,6 +352,26 @@ def _list_monitor_windows(mon: Rect, exclude_pid: int) -> list[tuple[int, str, s
     return out
 
 
+_UIA_CACHE: list = []
+
+
+def _get_uia_client():
+    """Lazily create and reuse the COM IUIAutomation instance (avoids ~80ms per-window overhead)."""
+    if _UIA_CACHE:
+        return _UIA_CACHE[0]
+    import comtypes
+    import comtypes.client
+
+    comtypes.CoInitialize()
+    uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
+    uia = comtypes.client.CreateObject(
+        "{ff48dba4-60ef-4201-aa87-54103eef594e}",
+        interface=uia_mod.IUIAutomation,
+    )
+    _UIA_CACHE.append(uia)
+    return uia
+
+
 def _collect_uia_children(
     hwnd: int,
     mon: Rect,
@@ -365,15 +385,7 @@ def _collect_uia_children(
     if time.perf_counter() >= deadline or max_depth <= 0:
         return []
     try:
-        import comtypes
-        import comtypes.client
-
-        comtypes.CoInitialize()
-        uia_mod = comtypes.client.GetModule("UIAutomationCore.dll")
-        uia = comtypes.client.CreateObject(
-            "{ff48dba4-60ef-4201-aa87-54103eef594e}",
-            interface=uia_mod.IUIAutomation,
-        )
+        uia = _get_uia_client()
         root_el = uia.ElementFromHandle(hwnd)
         if not root_el:
             return []
@@ -532,20 +544,23 @@ def capture_screenshot_session(
     t_img = (time.perf_counter() - t0) * 1000.0
 
     win_list = _list_monitor_windows(mon, exclude_pid=exclude_pid)
-    deadline = time.perf_counter() + (cfg.uia_timeout_ms / 1000.0)
+    per_win_sec = max(0.12, cfg.uia_timeout_ms / 1000.0)
+    total_deadline = time.perf_counter() + max(0.60, per_win_sec * 3.0)
 
     win_nodes: list[RegionNode] = []
     for idx, (hwnd, title, proc, rect) in enumerate(win_list):
         children: list[RegionNode] = []
         t_w0 = time.perf_counter()
-        # Walk UIA tree for the top 3 visible windows within timeout budget
-        if cfg.enable_uia_tree and idx < 3 and time.perf_counter() < deadline:
+        # Give each of the top 4 visible windows its own UIA budget so one slow window
+        # (like Double Commander) never starves sibling windows (like Windows Terminal).
+        if cfg.enable_uia_tree and idx < 4 and t_w0 < total_deadline:
+            win_deadline = min(total_deadline, t_w0 + per_win_sec)
             children = _collect_uia_children(
                 hwnd,
                 mon,
                 rect,
                 max_depth=cfg.uia_max_depth,
-                deadline=deadline,
+                deadline=win_deadline,
                 id_prefix=f"w{idx}",
             )
         log_event(

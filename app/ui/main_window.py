@@ -140,7 +140,8 @@ class KeyboardStudioApp(DesktopApp):
         self._tray_deferred_done = False
         self._want_listener = start_listener
         self._startup_frame = 0
-        self._overlay_mode: str = "full"  # "full" | "launcher" | "clipboard"
+        self._overlay_mode: str = "full"  # "full" | "launcher" | "clipboard" | "screenshot"
+        self._return_overlay_mode: str | None = None
         self._saved_full_rect: tuple[int, int, int, int] = (120, 90, 1360, 790)
         self._full_min_size: tuple[int, int] = (940, 620)
         self._launcher_opened_ts: float = 0.0
@@ -181,7 +182,7 @@ class KeyboardStudioApp(DesktopApp):
         self.engine.set_launcher_hotkey(self.launcher.config.enabled, self.launcher.config.hotkey)
         self.launcher_view = LauncherOverlayView(
             launcher=self.launcher,
-            on_open_full_ui=self.exit_launcher_to_full,
+            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="launcher", remember_return=True),
             on_dismiss=self.dismiss_launcher,
             toast=self._toast_proxy,
         )
@@ -194,7 +195,7 @@ class KeyboardStudioApp(DesktopApp):
         self.engine.set_clipboard_hotkey(self.clipboard.config.enabled, self.clipboard.config.hotkey)
         self.clipboard_view = ClipboardOverlayView(
             clipboard=self.clipboard,
-            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="clipboard"),
+            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="clipboard", remember_return=True),
             on_dismiss=self.dismiss_launcher,
             on_focus_target=self.focus_clipboard_target,
             toast=self._toast_proxy,
@@ -202,7 +203,7 @@ class KeyboardStudioApp(DesktopApp):
         self.screenshot_view = ScreenshotStudioView(
             get_config=lambda: self.screenshot_cfg,
             on_config_changed=self._save_screenshot_cfg,
-            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="screenshot"),
+            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="screenshot", remember_return=True),
             on_dismiss=lambda: self.dismiss_launcher(False),
             toast=self._toast_proxy,
         )
@@ -358,7 +359,7 @@ class KeyboardStudioApp(DesktopApp):
             tone=self._status_bar_tone,
             right_items=[
                 lambda: f"方案: {self.profile.name}",
-                "Esc 进托盘 · Ctrl+K 命令面板",
+                self._status_bar_esc_hint,
             ],
         )
 
@@ -810,8 +811,69 @@ class KeyboardStudioApp(DesktopApp):
                 if r is not None and r[2] >= self._full_min_size[0]:
                     self._saved_full_rect = r
 
+    def _apply_overlay_window(self, mode: str) -> None:
+        """Position and show the window for *mode* ('launcher' | 'clipboard' | 'screenshot')."""
+        self._overlay_mode = mode
+        self._launcher_opened_ts = time.perf_counter()
+        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
+        self.clear_input_state()
+        if not (self._hwnd and not self._hidden):
+            return
+        if _u32.IsIconic(self._hwnd):
+            _u32.ShowWindow(self._hwnd, _SW_RESTORE)
+        ml, mt, mw, mh = get_active_monitor_work_rect()
+        if mode == "screenshot":
+            self.set_min_size(760, 480)
+            set_window_ime_enabled(self._hwnd, True)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            w = max(840, int(mw * 0.88))
+            h = max(560, int(mh * 0.88))
+            x = ml + (mw - w) // 2
+            y = mt + (mh - h) // 2
+        elif mode == "clipboard":
+            self.set_min_size(300, 320)
+            set_window_ime_enabled(self._hwnd, False)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            cfg = self.clipboard.config
+            w = max(320, min(cfg.width, mw - 24))
+            h = max(360, min(mh, int(mh * cfg.height_percent / 100.0)))
+            x = (ml + 6) if cfg.dock == "left" else (ml + mw - w - 6)
+            y = mt + max(0, (mh - h) // 2)
+        else:  # launcher
+            self.set_min_size(480, 320)
+            set_window_ime_enabled(self._hwnd, False)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            lcfg = self.launcher.config
+            w = max(480, min(int(lcfg.width), mw - 32))
+            h = max(320, min(int(lcfg.height), mh - 48))
+            x = ml + (mw - w) // 2
+            y = mt + max(36, int(mh * 0.16))
+        self._in_tray = False
+        _u32.SetWindowPos(
+            self._hwnd,
+            _HWND_TOPMOST,
+            x,
+            y,
+            w,
+            h,
+            _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+        )
+        _u32.ShowWindow(self._hwnd, _SW_SHOW)
+        force_focus_window(self._hwnd)
+
+    def resume_overlay(self, mode: str) -> None:
+        """Return to a previous overlay ('launcher' | 'clipboard' | 'screenshot') preserving its exact state."""
+        self._return_overlay_mode = None
+        if mode == "screenshot" and self.screenshot_view.session is None:
+            self.hide_to_tray()
+            return
+        log_event("UI", "RESUME_OVERLAY", mode=mode)
+        self._save_full_rect_if_visible()
+        self._apply_overlay_window(mode)
+
     def open_launcher_mode(self, target_win: WindowInfo | None) -> None:
         log_event("UI", "OPEN_LAUNCHER", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
+        self._return_overlay_mode = None
         # Toggle off if Launcher is already visible
         if self._overlay_mode == "launcher" and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
@@ -825,35 +887,7 @@ class KeyboardStudioApp(DesktopApp):
         self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
 
         self.launcher_view.reset_for_open(prev_win)
-        self._overlay_mode = "launcher"
-        self._launcher_opened_ts = time.perf_counter()
-        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
-        self.clear_input_state()
-
-        if self._hwnd and not self._hidden:
-            self.set_min_size(480, 320)
-            if _u32.IsIconic(self._hwnd):
-                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            set_window_ime_enabled(self._hwnd, False)
-            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
-            ml, mt, mw, mh = get_active_monitor_work_rect()
-            lcfg = self.launcher.config
-            lw = max(480, min(int(lcfg.width), mw - 32))
-            lh = max(320, min(int(lcfg.height), mh - 48))
-            lx = ml + (mw - lw) // 2
-            ly = mt + max(36, int(mh * 0.16))
-            self._in_tray = False
-            _u32.SetWindowPos(
-                self._hwnd,
-                _HWND_TOPMOST,
-                lx,
-                ly,
-                lw,
-                lh,
-                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
-            )
-            _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            force_focus_window(self._hwnd)
+        self._apply_overlay_window("launcher")
 
     def _save_screenshot_cfg(self, message: str = "") -> None:
         dst = self.config_store.write_path("screenshot.toml")
@@ -867,6 +901,7 @@ class KeyboardStudioApp(DesktopApp):
             self._toast_proxy("截图工作区已在设置中禁用", "warn")
             return
         log_event("UI", "OPEN_SCREENSHOT", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
+        self._return_overlay_mode = None
         self._save_full_rect_if_visible()
 
         # Briefly hide KeyDeck window if currently visible so it doesn't appear in the screenshot
@@ -879,37 +914,11 @@ class KeyboardStudioApp(DesktopApp):
             exclude_pid=self.engine.own_pid,
         )
         self.screenshot_view.load_session(session)
-        self._overlay_mode = "screenshot"
-        self._launcher_opened_ts = time.perf_counter()
-        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
-        self.clear_input_state()
-
-        if self._hwnd and not self._hidden:
-            self.set_min_size(760, 480)
-            if _u32.IsIconic(self._hwnd):
-                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            set_window_ime_enabled(self._hwnd, True)
-            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
-            ml, mt, mw, mh = get_active_monitor_work_rect()
-            sw = max(840, int(mw * 0.88))
-            sh = max(560, int(mh * 0.88))
-            sx = ml + (mw - sw) // 2
-            sy = mt + (mh - sh) // 2
-            self._in_tray = False
-            _u32.SetWindowPos(
-                self._hwnd,
-                _HWND_TOPMOST,
-                sx,
-                sy,
-                sw,
-                sh,
-                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
-            )
-            _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            force_focus_window(self._hwnd)
+        self._apply_overlay_window("screenshot")
 
     def open_clipboard_mode(self, target_win: WindowInfo | None) -> None:
         log_event("UI", "OPEN_CLIPBOARD", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
+        self._return_overlay_mode = None
         # Toggle off if Clipboard sidebar is already visible
         if self._overlay_mode == "clipboard" and not self.is_in_tray and not self._hidden:
             self.dismiss_launcher(True)
@@ -923,37 +932,19 @@ class KeyboardStudioApp(DesktopApp):
         self._launcher_prev_hwnd = prev_win.hwnd if prev_win else 0
 
         self.clipboard_view.reset_for_open()
-        self._overlay_mode = "clipboard"
-        self._launcher_opened_ts = time.perf_counter()
-        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
-        self.clear_input_state()
+        self._apply_overlay_window("clipboard")
 
-        if self._hwnd and not self._hidden:
-            self.set_min_size(300, 320)
-            if _u32.IsIconic(self._hwnd):
-                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
-            set_window_ime_enabled(self._hwnd, False)
-            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
-            ml, mt, mw, mh = get_active_monitor_work_rect()
-            cfg = self.clipboard.config
-            cw = max(320, min(cfg.width, mw - 24))
-            ch = max(360, min(mh, int(mh * cfg.height_percent / 100.0)))
-            cx = (ml + 6) if cfg.dock == "left" else (ml + mw - cw - 6)
-            cy = mt + max(0, (mh - ch) // 2)
-            self._in_tray = False
-            _u32.SetWindowPos(
-                self._hwnd,
-                _HWND_TOPMOST,
-                cx,
-                cy,
-                cw,
-                ch,
-                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
-            )
-            _u32.ShowWindow(self._hwnd, _SW_SHOW)
-            force_focus_window(self._hwnd)
-
-    def exit_launcher_to_full(self, *, select_tab: str | None = None) -> None:
+    def exit_launcher_to_full(
+        self,
+        *,
+        select_tab: str | None = None,
+        remember_return: bool = False,
+    ) -> None:
+        prev_mode = self._overlay_mode
+        if remember_return and prev_mode in ("launcher", "clipboard", "screenshot"):
+            self._return_overlay_mode = prev_mode
+        else:
+            self._return_overlay_mode = None
         self._overlay_mode = "full"
         if select_tab:
             self.tabs.select(select_tab)
@@ -1008,6 +999,7 @@ class KeyboardStudioApp(DesktopApp):
     def dismiss_launcher(self, restore_prev_focus: bool = True) -> None:
         log_event("UI", "DISMISS_OVERLAY", mode=self._overlay_mode, restore=restore_prev_focus, prev_hwnd=self._launcher_prev_hwnd)
         self._overlay_mode = "full"
+        self._return_overlay_mode = None
         self.clear_input_state()
         self.hide_to_tray()
         if restore_prev_focus and self._launcher_prev_hwnd:
@@ -1049,6 +1041,17 @@ class KeyboardStudioApp(DesktopApp):
 
     def _mode_badge_tone(self) -> str:
         return "info" if self.engine.remapper.mode.is_remote() else "ok"
+
+    def _status_bar_esc_hint(self) -> str:
+        names = {
+            "screenshot": "截图工作区",
+            "launcher": "启动器",
+            "clipboard": "剪贴板",
+        }
+        ret = self._return_overlay_mode
+        if ret in names:
+            return f"Esc 返回{names[ret]} · Ctrl+K 命令面板"
+        return "Esc 进托盘 · Ctrl+K 命令面板"
 
     def _status_bar_text(self) -> str:
         if not self.engine.running:
@@ -1241,14 +1244,17 @@ class KeyboardStudioApp(DesktopApp):
                     self.tabs.select(self.tabs.tabs[idx].key)
                     break
 
-        # Esc hides to system tray ONLY when no modal/popup, text input, or capture is active
+        # Esc returns to the previous overlay (if entered via F1/gear) or hides to system tray
         if (
             imgui.is_key_pressed(imgui.Key.escape, False)
             and no_popup
             and not io.want_text_input
             and self.engine.capture_mode == "none"
         ):
-            self.hide_to_tray()
+            if self._return_overlay_mode:
+                self.resume_overlay(self._return_overlay_mode)
+            else:
+                self.hide_to_tray()
 
         sb_h = self.status_bar.measure_height()
         body_h = max(140.0, imgui.get_content_region_avail().y - sb_h - imgui.get_style().item_spacing.y)

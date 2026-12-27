@@ -1,0 +1,19 @@
+# KeyDeck 截图工作区设置 (TOML)
+# 通用默认保存在 configs/screenshot.toml；本机保存路径等覆盖保存在 configs.local/screenshot.toml
+
+[screenshot]
+enabled = true
+save_dir = "%USERPROFILE%\\Pictures\\KeyDeck"
+filename_template = "KeyDeck_{date:%Y%m%d}_{time:%H%M%S}.png"
+image_format = "png"
+jpg_quality = 92
+enable_uia_tree = true
+uia_max_depth = 4
+uia_timeout_ms = 220
+smart_expand_px = 3
+show_magnifier = true
+magnifier_zoom = 4
+multi_select_mode = "bbox"
+stitch_gap_px = 8
+copy_path_after_save = true
+ocr_language = "auto"

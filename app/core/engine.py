@@ -101,6 +101,7 @@ class KeyboardEngine:
             on_show_window=self.request_show_window,
             on_toggle_launcher=self.request_toggle_launcher,
             on_toggle_clipboard=self.request_toggle_clipboard,
+            on_screenshot=self.request_screenshot,
             on_log=self._emit_log,
         )
 
@@ -275,6 +276,11 @@ class KeyboardEngine:
         self.last_activity_ts = time.perf_counter()
         fg = foreground_info()
         self.events.put(EngineEvent("toggle_clipboard", fg))
+
+    def request_screenshot(self) -> None:
+        self.last_activity_ts = time.perf_counter()
+        fg = foreground_info()
+        self.events.put(EngineEvent("screenshot", fg))
 
     def set_launcher_hotkey(self, enabled: bool, spec: str) -> None:
         # Unified into MainKeyboardEnhancer (configs/enhancements.toml action_type="toggle_launcher")

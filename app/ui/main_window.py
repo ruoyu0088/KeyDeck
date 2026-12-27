@@ -55,8 +55,15 @@ from ..core.toml_config import (
 )
 from ..clipboard.engine import ClipboardEngine
 from ..launcher.provider import LauncherEngine
+from ..screenshot.capture import capture_screenshot_session
+from ..screenshot.config import (
+    ScreenshotConfig,
+    load_screenshot_config_merged,
+    save_screenshot_config_delta,
+)
 from .clipboard_view import ClipboardOverlayView
 from .launcher_view import LauncherOverlayView
+from .screenshot_view import ScreenshotStudioView
 from .tab_clipboard import ClipboardSettingsTab
 from .tab_devices import DevicesAndMonitorTab
 from .tab_enhancer import MainKbEnhancerTab
@@ -64,6 +71,7 @@ from .tab_hotstrings import HotstringsTab
 from .tab_ime import ImeIndicatorTab
 from .tab_launcher import LauncherSettingsTab
 from .tab_remote import RemoteConfigTab
+from .tab_screenshot import ScreenshotSettingsTab
 from .tab_tester import MainKeyboardTesterTab
 from .toml_editor_panel import TomlEditorPanel
 
@@ -123,6 +131,9 @@ class KeyboardStudioApp(DesktopApp):
         self.app_cfg: AppConfig = load_app_config(self.config_store.read_path("app.toml"))
         self.enhancements_cfg: EnhancementsConfig = load_enhancements_merged(
             *self.config_store.read_pair("enhancements.toml")
+        )
+        self.screenshot_cfg: ScreenshotConfig = load_screenshot_config_merged(
+            *self.config_store.read_pair("screenshot.toml")
         )
         self._start_in_tray = start_in_tray
         self._tray_deferred_done = False
@@ -185,6 +196,13 @@ class KeyboardStudioApp(DesktopApp):
             on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="clipboard"),
             on_dismiss=self.dismiss_launcher,
             on_focus_target=self.focus_clipboard_target,
+            toast=self._toast_proxy,
+        )
+        self.screenshot_view = ScreenshotStudioView(
+            get_config=lambda: self.screenshot_cfg,
+            on_config_changed=self._save_screenshot_cfg,
+            on_open_full_ui=lambda: self.exit_launcher_to_full(select_tab="screenshot"),
+            on_dismiss=lambda: self.dismiss_launcher(False),
             toast=self._toast_proxy,
         )
 
@@ -259,6 +277,16 @@ class KeyboardStudioApp(DesktopApp):
             on_open_enhancer=lambda: self.tabs.select("enhancer"),
             toast=self._toast_proxy,
         )
+        self.tab_screenshot = ScreenshotSettingsTab(
+            get_config=lambda: self.screenshot_cfg,
+            on_changed=self._save_screenshot_cfg,
+            on_start_capture=self.open_screenshot_mode,
+            on_open_toml_file=self._open_all_toml_editor,
+            get_toml_path=lambda: self.config_store.read_path("screenshot.toml"),
+            get_hotkey_text=lambda: describe_enhancer_hotkeys(self.enhancements_cfg, "screenshot"),
+            on_open_enhancer=lambda: self.tabs.select("enhancer"),
+            toast=self._toast_proxy,
+        )
         self.toml_panel = TomlEditorPanel(
             configs_dir=self.configs_dir,
             config_store=self.config_store,
@@ -277,6 +305,7 @@ class KeyboardStudioApp(DesktopApp):
                 TabItem("ime", "输入法", lambda: self.tab_ime.render(self.theme, self.fonts)),
                 TabItem("launcher", "启动器", lambda: self.tab_launcher.render(self.theme)),
                 TabItem("clipboard", "剪贴板", lambda: self.tab_clipboard.render(self.theme)),
+                TabItem("screenshot", "截图", lambda: self.tab_screenshot.render(self.theme)),
                 TabItem("toml", "TOML", lambda: self.toml_panel.render(self.theme)),
                 TabItem("devices", "设备", lambda: self.tab_devices.render(self.theme)),
             ],
@@ -337,6 +366,7 @@ class KeyboardStudioApp(DesktopApp):
             [
                 CommandItem("open_launcher", "呼出快速启动器 · Open Quick Launcher", lambda: self.open_launcher_mode(None), category="启动器 / Launcher", shortcut="Pause", keywords="search run"),
                 CommandItem("open_clipboard", "呼出剪贴板侧边栏 · Open Clipboard Manager", lambda: self.open_clipboard_mode(None), category="剪贴板 / Clipboard", shortcut="j+Tab", keywords="ditto copy paste"),
+                CommandItem("open_screenshot", "屏幕截图工作区 · Screenshot Studio", self.open_screenshot_mode, category="截图 / Screenshot", keywords="capture snip ocr"),
                 CommandItem("open_debug_log", "打开运行调试日志 · Open keydeck.log", self._open_debug_log_file, category="调试 / Debug", keywords="log debug keydeck"),
                 CommandItem("restart_app", "重启程序 · Restart KeyDeck", self.request_restart, category="窗口 / Window", keywords="reboot reload relaunch"),
                 CommandItem("hide_tray", "隐藏到系统托盘 · Hide to Tray", self.hide_to_tray, category="窗口 / Window", shortcut="Esc", keywords="minimize"),
@@ -381,6 +411,7 @@ class KeyboardStudioApp(DesktopApp):
             "launcher_topmost.toml",
             "clipboard.toml",
             "clips.toml",
+            "screenshot.toml",
         }
         merged = self.config_store.list_toml_files(
             recursive=False,
@@ -577,6 +608,7 @@ class KeyboardStudioApp(DesktopApp):
             "launcher_topmost.toml",
             "clipboard.toml",
             "clips.toml",
+            "screenshot.toml",
         }
         if "/" not in rel_low and rel_low not in non_profiles:
             repo_p, local_p = self.config_store.read_pair(rel)
@@ -612,6 +644,12 @@ class KeyboardStudioApp(DesktopApp):
             msg = self.clipboard.reload_all()
             self._sync_clipboard_hotkey()
             return msg
+
+        if rel_low == "screenshot.toml":
+            self.screenshot_cfg = load_screenshot_config_merged(
+                *self.config_store.read_pair("screenshot.toml")
+            )
+            return "截图配置 screenshot.toml 已重载"
 
         msg = self.launcher.reload_all()
         self.tab_launcher._hotkey_buf = self.launcher.config.hotkey
@@ -816,6 +854,59 @@ class KeyboardStudioApp(DesktopApp):
             _u32.ShowWindow(self._hwnd, _SW_SHOW)
             force_focus_window(self._hwnd)
 
+    def _save_screenshot_cfg(self, message: str = "") -> None:
+        dst = self.config_store.write_path("screenshot.toml")
+        repo = None if self.config_store.is_direct_repo_mode else self.config_store.repo_path("screenshot.toml")
+        save_screenshot_config_delta(self.screenshot_cfg, repo, dst)
+        if message:
+            self.toast(message, "ok")
+
+    def open_screenshot_mode(self) -> None:
+        if not self.screenshot_cfg.enabled:
+            self._toast_proxy("截图工作区已在设置中禁用", "warn")
+            return
+        log_event("UI", "OPEN_SCREENSHOT", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
+        self._save_full_rect_if_visible()
+
+        # Briefly hide KeyDeck window if currently visible so it doesn't appear in the screenshot
+        if self._hwnd and not self._hidden and not self.is_in_tray:
+            self.hide_to_tray()
+            time.sleep(0.08)
+
+        session = capture_screenshot_session(
+            self.screenshot_cfg,
+            exclude_pid=self.engine.own_pid,
+        )
+        self.screenshot_view.load_session(session)
+        self._overlay_mode = "screenshot"
+        self._launcher_opened_ts = time.perf_counter()
+        self._launcher_focus_retry_until = self._launcher_opened_ts + 0.25
+        self.clear_input_state()
+
+        if self._hwnd and not self._hidden:
+            self.set_min_size(760, 480)
+            if _u32.IsIconic(self._hwnd):
+                _u32.ShowWindow(self._hwnd, _SW_RESTORE)
+            set_window_ime_enabled(self._hwnd, True)
+            set_toolwindow_style(self._hwnd, toolwindow=True, topmost=True)
+            ml, mt, mw, mh = get_active_monitor_work_rect()
+            sw = max(840, int(mw * 0.88))
+            sh = max(560, int(mh * 0.88))
+            sx = ml + (mw - sw) // 2
+            sy = mt + (mh - sh) // 2
+            self._in_tray = False
+            _u32.SetWindowPos(
+                self._hwnd,
+                _HWND_TOPMOST,
+                sx,
+                sy,
+                sw,
+                sh,
+                _SWP_SHOWWINDOW | _SWP_FRAMECHANGED,
+            )
+            _u32.ShowWindow(self._hwnd, _SW_SHOW)
+            force_focus_window(self._hwnd)
+
     def open_clipboard_mode(self, target_win: WindowInfo | None) -> None:
         log_event("UI", "OPEN_CLIPBOARD", prev_mode=self._overlay_mode, in_tray=self.is_in_tray)
         # Toggle off if Clipboard sidebar is already visible
@@ -985,6 +1076,7 @@ class KeyboardStudioApp(DesktopApp):
         return [
             ("呼出快速启动器 (Pause)", lambda: self.open_launcher_mode(None)),
             ("呼出剪贴板侧边栏 (j+Tab)", lambda: self.open_clipboard_mode(None)),
+            ("屏幕截图工作区", self.open_screenshot_mode),
             ("显示完整设置窗口", self.exit_launcher_to_full),
             ("-", None),
             (remap_lbl, self._toggle_remapper),
@@ -1040,6 +1132,8 @@ class KeyboardStudioApp(DesktopApp):
                 self.open_launcher_mode(evt.payload)
             elif evt.kind == "toggle_clipboard":
                 self.open_clipboard_mode(evt.payload)
+            elif evt.kind == "screenshot":
+                self.open_screenshot_mode()
 
         now = time.perf_counter()
         in_overlay = self._overlay_mode in ("launcher", "clipboard")
@@ -1152,6 +1246,8 @@ class KeyboardStudioApp(DesktopApp):
         try:
             if self._overlay_mode == "launcher":
                 self.launcher_view.render(self.theme, self.fonts)
+            elif self._overlay_mode == "screenshot":
+                self.screenshot_view.render(self.theme, self.fonts)
             else:
                 self.clipboard_view.render(self.theme, self.fonts)
             self.toasts.render(theme=self.theme)

@@ -1,0 +1,678 @@
+"""Screenshot Studio overlay view (single-screen capture -> UIA tree / OpenCV smart select / manual + magnifier -> export/OCR)."""
+
+from __future__ import annotations
+
+import tempfile
+import threading
+from pathlib import Path
+from typing import Callable
+
+from imgui_bundle import ImVec2, imgui
+from imgui_kit import (
+    FontManager,
+    GLTexture,
+    ThemePalette,
+    accent_button,
+    copy_text,
+    danger_button,
+    draw_gear_icon,
+    int_stepper,
+    teal_button,
+    u32,
+    with_alpha,
+)
+
+from ..clipboard.win32_clip import write_clipboard_image_file
+from ..core.app_log import log_event
+from ..screenshot.capture import (
+    CaptureSession,
+    Rect,
+    RegionNode,
+    compose_selected_regions,
+    find_smart_region_at,
+    save_screenshot_image,
+)
+from ..screenshot.config import ScreenshotConfig
+from ..screenshot.ocr import ocr_pil_image
+
+_MERGE_MODES: tuple[tuple[str, str], ...] = (
+    ("bbox", "外接矩形"),
+    ("stitch_v", "纵向拼图"),
+    ("stitch_h", "横向拼图"),
+)
+
+
+class ScreenshotStudioView:
+    """Post-capture Screenshot Studio: left UI region tree + right interactive canvas + pipeline bar."""
+
+    def __init__(
+        self,
+        *,
+        get_config: Callable[[], ScreenshotConfig],
+        on_config_changed: Callable[[], None],
+        on_open_full_ui: Callable[[], None],
+        on_dismiss: Callable[[], None],
+        toast: Callable[[str, str], None],
+    ) -> None:
+        self.get_config = get_config
+        self.on_config_changed = on_config_changed
+        self.on_open_full_ui = on_open_full_ui
+        self.on_dismiss = on_dismiss
+        self.toast = toast
+
+        self.session: CaptureSession | None = None
+        self._tex: GLTexture | None = None
+        self._tex_dirty: bool = False
+
+        # Selection state: node IDs in UI tree + custom (smart/manual) regions
+        self._selected_ids: list[str] = []
+        self._custom_nodes: list[RegionNode] = []
+        self._custom_seq: int = 0
+        self._tree_filter: str = ""
+        self._hover_tree_rect: Rect | None = None
+
+        # Canvas interaction state
+        self._pick_mode: str = "smart"  # "smart" (UIA + OpenCV) | "manual" (drag only)
+        self._hover_level: int = 0
+        self._last_hover_xy: tuple[int, int] = (-1, -1)
+        self._dragging_new: bool = False
+        self._drag_start_px: tuple[int, int] = (0, 0)
+        self._drag_cur_px: tuple[int, int] = (0, 0)
+        self._ocr_busy: bool = False
+
+    def load_session(self, session: CaptureSession) -> None:
+        self.session = session
+        self._tex_dirty = True
+        self._selected_ids = []
+        self._custom_nodes = []
+        self._custom_seq = 0
+        self._tree_filter = ""
+        self._hover_tree_rect = None
+        self._hover_level = 0
+        self._dragging_new = False
+        self._ocr_busy = False
+
+    def destroy(self) -> None:
+        if self._tex is not None:
+            try:
+                self._tex.destroy()
+            except Exception:
+                pass
+            self._tex = None
+
+    def _ensure_texture(self) -> int:
+        if self.session is None:
+            return 0
+        if self._tex is None:
+            self._tex = GLTexture(nearest=False)
+            self._tex_dirty = True
+        if self._tex_dirty:
+            self._tex.update_from_pil(self.session.image)
+            self._tex_dirty = False
+        return self._tex.tex_id
+
+    def _all_node_map(self) -> dict[str, RegionNode]:
+        out: dict[str, RegionNode] = {}
+        if self.session is not None:
+            for n in self.session.iter_all_nodes():
+                out[n.id] = n
+        for n in self._custom_nodes:
+            out[n.id] = n
+        return out
+
+    def _selected_rects(self) -> list[Rect]:
+        nmap = self._all_node_map()
+        rects: list[Rect] = []
+        for nid in self._selected_ids:
+            n = nmap.get(nid)
+            if n is not None:
+                rects.append(n.rect)
+        return rects
+
+    def _toggle_select(self, nid: str, *, multi: bool) -> None:
+        if multi:
+            if nid in self._selected_ids:
+                self._selected_ids.remove(nid)
+            else:
+                self._selected_ids.append(nid)
+        else:
+            self._selected_ids = [nid]
+
+    def _add_custom_region(self, rect: Rect, *, kind: str, multi: bool) -> None:
+        self._custom_seq += 1
+        w = max(1, rect[2] - rect[0])
+        h = max(1, rect[3] - rect[1])
+        prefix = "智能区域" if kind == "smart" else "手工选区"
+        node = RegionNode(
+            id=f"{kind}_{self._custom_seq}",
+            name=f"{prefix} #{self._custom_seq} ({w}×{h})",
+            kind=kind,
+            rect=rect,
+            control_type=prefix,
+        )
+        self._custom_nodes.append(node)
+        self._toggle_select(node.id, multi=multi)
+
+    def _find_uia_candidates_at(self, px: int, py: int) -> list[RegionNode]:
+        """Return UIA/window nodes containing (px, py), sorted smallest area first (excluding full screen)."""
+        if self.session is None:
+            return []
+        hits: list[RegionNode] = []
+        for n in self.session.iter_all_nodes():
+            if n.kind == "screen":
+                continue
+            r = n.rect
+            if r[0] <= px <= r[2] and r[1] <= py <= r[3]:
+                hits.append(n)
+        hits.sort(key=lambda n: (n.rect[2] - n.rect[0]) * (n.rect[3] - n.rect[1]))
+        return hits
+
+    def _composed_image(self):
+        assert self.session is not None
+        cfg = self.get_config()
+        rects = self._selected_rects()
+        return compose_selected_regions(
+            self.session.image,
+            rects,
+            mode=cfg.multi_select_mode,
+            gap_px=cfg.stitch_gap_px,
+        )
+
+    def _action_copy_image(self) -> None:
+        if self.session is None:
+            return
+        img = self._composed_image()
+        w, h = img.size
+
+        def _worker() -> None:
+            tmp = Path(tempfile.gettempdir()) / "keydeck_shot_clip.png"
+            try:
+                img.save(tmp, format="PNG")
+                ok = write_clipboard_image_file(str(tmp))
+                log_event("SHOT", "COPY_IMG", ok=ok, size=f"{w}x{h}")
+                self.toast(
+                    f"已复制截图到剪贴板 ({w}×{h})" if ok else "复制截图失败",
+                    "ok" if ok else "err",
+                )
+            except Exception as exc:
+                log_event("SHOT", "COPY_IMG_ERR", level="err", err=str(exc))
+                self.toast(f"复制截图失败: {exc}", "err")
+
+        self.on_dismiss()
+        threading.Thread(target=_worker, daemon=True, name="shot-copy").start()
+
+    def _action_save_image(self) -> None:
+        if self.session is None:
+            return
+        cfg = self.get_config()
+        img = self._composed_image()
+
+        def _worker() -> None:
+            try:
+                dst = save_screenshot_image(img, cfg)
+                if cfg.copy_path_after_save:
+                    copy_text(str(dst))
+                log_event("SHOT", "SAVE_IMG", path=str(dst), copied_path=cfg.copy_path_after_save)
+                msg = (
+                    f"已保存并复制路径: {dst.name}"
+                    if cfg.copy_path_after_save
+                    else f"已保存截图: {dst.name}"
+                )
+                self.toast(msg, "ok")
+            except Exception as exc:
+                log_event("SHOT", "SAVE_IMG_ERR", level="err", err=str(exc))
+                self.toast(f"保存截图失败: {exc}", "err")
+
+        self.on_dismiss()
+        threading.Thread(target=_worker, daemon=True, name="shot-save").start()
+
+    def _action_ocr(self) -> None:
+        if self.session is None or self._ocr_busy:
+            return
+        cfg = self.get_config()
+        img = self._composed_image()
+        self._ocr_busy = True
+
+        def _worker() -> None:
+            ok, text_or_err = ocr_pil_image(img, language=cfg.ocr_language)
+            self._ocr_busy = False
+            if ok:
+                copy_text(text_or_err)
+                preview = text_or_err.replace("\n", " ")[:40]
+                log_event("SHOT", "OCR_OK", chars=len(text_or_err))
+                self.toast(f"OCR 已复制 ({len(text_or_err)} 字): {preview}", "ok")
+            else:
+                log_event("SHOT", "OCR_FAIL", level="warn", detail=text_or_err)
+                self.toast(text_or_err, "warn")
+
+        self.on_dismiss()
+        threading.Thread(target=_worker, daemon=True, name="shot-ocr").start()
+
+    def _draw_magnifier(
+        self,
+        dl: imgui.ImDrawList,
+        tex_id: int,
+        px: int,
+        py: int,
+        mouse_pos: ImVec2,
+        cur_rect: Rect | None,
+        theme: ThemePalette,
+    ) -> None:
+        assert self.session is not None
+        cfg = self.get_config()
+        if not cfg.show_magnifier or tex_id <= 0:
+            return
+        w, h = self.session.width, self.session.height
+        zoom = max(2, min(8, int(cfg.magnifier_zoom)))
+        box_sz = 128.0
+        half_src = (box_sz / zoom) * 0.5
+
+        u0 = max(0.0, (px - half_src) / max(1, w))
+        v0 = max(0.0, (py - half_src) / max(1, h))
+        u1 = min(1.0, (px + half_src) / max(1, w))
+        v1 = min(1.0, (py + half_src) / max(1, h))
+
+        vp = imgui.get_main_viewport()
+        mx = mouse_pos.x + 22.0
+        my = mouse_pos.y + 22.0
+        info_h = 44.0
+        if mx + box_sz + 10.0 > vp.work_pos.x + vp.work_size.x:
+            mx = mouse_pos.x - box_sz - 22.0
+        if my + box_sz + info_h + 10.0 > vp.work_pos.y + vp.work_size.y:
+            my = mouse_pos.y - box_sz - info_h - 22.0
+
+        p0 = ImVec2(mx, my)
+        p1 = ImVec2(mx + box_sz, my + box_sz)
+        p_bot = ImVec2(mx + box_sz, my + box_sz + info_h)
+
+        dl.add_rect_filled(p0, p_bot, u32(theme.panel_bg), 6.0)
+        dl.add_image(imgui.ImTextureRef(tex_id), p0, p1, ImVec2(u0, v0), ImVec2(u1, v1))
+        # Crosshair
+        cx = mx + box_sz * 0.5
+        cy = my + box_sz * 0.5
+        dl.add_line(ImVec2(mx, cy), ImVec2(mx + box_sz, cy), u32(with_alpha(theme.accent, 0.8)), 1.0)
+        dl.add_line(ImVec2(cx, my), ImVec2(cx, my + box_sz), u32(with_alpha(theme.accent, 0.8)), 1.0)
+        dl.add_rect(p0, p_bot, u32(theme.accent), 6.0, 1.5)
+
+        r_c, g_c, b_c = self.session.image.getpixel((max(0, min(w - 1, px)), max(0, min(h - 1, py))))
+        hex_col = f"#{r_c:02X}{g_c:02X}{b_c:02X}"
+        if cur_rect is not None:
+            rw = abs(cur_rect[2] - cur_rect[0])
+            rh = abs(cur_rect[3] - cur_rect[1])
+            ln1 = f"{rw}×{rh} px  ({px},{py})"
+        else:
+            ln1 = f"({px}, {py})"
+        ln2 = f"{hex_col}  [C复制色值]"
+        dl.add_text(ImVec2(mx + 6.0, my + box_sz + 4.0), u32(theme.text), ln1)
+        dl.add_text(ImVec2(mx + 6.0, my + box_sz + 22.0), u32(theme.teal), ln2)
+
+    def _render_tree_node(self, node: RegionNode, filter_low: str, theme: ThemePalette) -> None:
+        # Check if node or any descendant matches filter
+        def _matches(n: RegionNode) -> bool:
+            if not filter_low:
+                return True
+            if filter_low in n.name.lower() or filter_low in n.process.lower() or filter_low in n.control_type.lower():
+                return True
+            return any(_matches(c) for c in n.children)
+
+        if not _matches(node):
+            return
+
+        sel = node.id in self._selected_ids
+        ch, nv = imgui.checkbox(f"##chk_{node.id}", sel)
+        if ch:
+            self._toggle_select(node.id, multi=True)
+        imgui.same_line(0.0, 4.0)
+
+        flags = (
+            imgui.TreeNodeFlags_.span_avail_width
+            | imgui.TreeNodeFlags_.open_on_arrow
+            | (imgui.TreeNodeFlags_.leaf if not node.children else imgui.TreeNodeFlags_.default_open if node.kind == "screen" else 0)
+            | (imgui.TreeNodeFlags_.selected if sel else 0)
+        )
+        rw = node.rect[2] - node.rect[0]
+        rh = node.rect[3] - node.rect[1]
+        opened = imgui.tree_node_ex(f"{node.name}##tn_{node.id}", flags)
+        if imgui.is_item_hovered():
+            self._hover_tree_rect = node.rect
+            imgui.set_tooltip(f"{node.name}\n类型: {node.control_type or node.kind}\n区域: {rw}×{rh} ({node.rect[0]},{node.rect[1]})")
+        if imgui.is_item_clicked() and not imgui.is_item_toggled_open():
+            self._toggle_select(node.id, multi=bool(imgui.get_io().key_ctrl))
+        if opened:
+            for child in node.children:
+                self._render_tree_node(child, filter_low, theme)
+            imgui.tree_pop()
+
+    def render(self, theme: ThemePalette, fonts: FontManager) -> None:
+        if self.session is None:
+            imgui.text_colored(theme.text_muted, "暂无截屏数据，请按截图热键重新抓屏。")
+            if imgui.button("关闭"):
+                self.on_dismiss()
+            return
+
+        cfg = self.get_config()
+        tex_id = self._ensure_texture()
+        io = imgui.get_io()
+        no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
+
+        # Global shortcuts inside Screenshot Studio
+        if no_popup and not io.want_text_input:
+            if imgui.is_key_pressed(imgui.Key.escape, False):
+                if self._selected_ids:
+                    self._selected_ids.clear()
+                else:
+                    self.on_dismiss()
+                    return
+            elif imgui.is_key_pressed(imgui.Key.f1, False):
+                self.on_open_full_ui()
+                return
+            elif imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False):
+                self._action_copy_image()
+                return
+            elif io.key_ctrl and imgui.is_key_pressed(imgui.Key.s, False):
+                self._action_save_image()
+                return
+            elif imgui.is_key_pressed(imgui.Key.o, False) and not io.key_ctrl:
+                self._action_ocr()
+                return
+
+        # ---- Top Toolbar ----
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.accent, "截图工作区")
+        imgui.same_line(0.0, 14.0)
+
+        if self._pick_mode == "smart":
+            with accent_button(theme):
+                imgui.small_button("智能点选 (UIA+图像)##sh_m_smart")
+        else:
+            if imgui.small_button("智能点选 (UIA+图像)##sh_m_smart"):
+                self._pick_mode = "smart"
+        imgui.same_line()
+        if self._pick_mode == "manual":
+            with accent_button(theme):
+                imgui.small_button("自由框选##sh_m_man")
+        else:
+            if imgui.small_button("自由框选##sh_m_man"):
+                self._pick_mode = "manual"
+
+        imgui.same_line(0.0, 14.0)
+        imgui.text("描边外扩:")
+        imgui.same_line()
+        ch_pad, nv_pad = int_stepper("##sh_pad", cfg.smart_expand_px, step=1, min_val=0, max_val=16, width=88.0)
+        if ch_pad:
+            cfg.smart_expand_px = nv_pad
+            self.on_config_changed()
+
+        imgui.same_line(0.0, 14.0)
+        imgui.text("多选合成:")
+        imgui.same_line()
+        mode_keys = [k for k, _ in _MERGE_MODES]
+        mode_lbls = [lbl for _, lbl in _MERGE_MODES]
+        m_idx = mode_keys.index(cfg.multi_select_mode) if cfg.multi_select_mode in mode_keys else 0
+        imgui.set_next_item_width(96.0)
+        ch_m, nm = imgui.combo("##sh_merge", m_idx, mode_lbls)
+        if ch_m:
+            cfg.multi_select_mode = mode_keys[nm]
+            self.on_config_changed()
+
+        imgui.same_line(0.0, 12.0)
+        if imgui.small_button("清空选区##sh_clr"):
+            self._selected_ids.clear()
+        imgui.same_line()
+        if imgui.small_button("选全屏##sh_full"):
+            self._selected_ids = [self.session.root_node.id]
+
+        # Right-aligned Settings gear
+        gear_w = 30.0
+        rx = imgui.get_window_width() - imgui.get_style().window_padding.x - gear_w
+        if rx > imgui.get_cursor_pos_x() + 8.0:
+            imgui.same_line()
+            imgui.set_cursor_pos_x(rx)
+            gpos = imgui.get_cursor_screen_pos()
+            fh = imgui.get_frame_height()
+            if imgui.button("##sh_gear", ImVec2(gear_w, fh)):
+                self.on_open_full_ui()
+                return
+            draw_gear_icon(
+                imgui.get_window_draw_list(),
+                gpos.x + gear_w * 0.5,
+                gpos.y + fh * 0.5,
+                min(gear_w, fh) * 0.55,
+                u32(theme.text if imgui.is_item_hovered() else theme.text_muted),
+            )
+            if imgui.is_item_hovered():
+                imgui.set_tooltip("打开截图设置 (F1)")
+
+        imgui.separator()
+
+        # ---- Main Split: Left Tree + Right Canvas ----
+        footer_h = imgui.get_frame_height() + 18.0
+        avail = imgui.get_content_region_avail()
+        body_h = max(160.0, avail.y - footer_h)
+        gap = imgui.get_style().item_spacing.x
+        left_w = max(230.0, min(300.0, avail.x * 0.24))
+        right_w = max(300.0, avail.x - left_w - gap)
+
+        self._hover_tree_rect = None
+        imgui.begin_child("##shot_tree_pane", ImVec2(left_w, body_h), imgui.ChildFlags_.borders)
+        try:
+            imgui.set_next_item_width(-1.0)
+            _, self._tree_filter = imgui.input_text_with_hint("##sh_flt", "过滤窗口或控件...", self._tree_filter)
+            imgui.separator()
+            self._render_tree_node(self.session.root_node, self._tree_filter.strip().lower(), theme)
+
+            if self._custom_nodes:
+                imgui.spacing()
+                imgui.separator()
+                imgui.text_colored(theme.teal, f"自定义 / 智能选区 ({len(self._custom_nodes)})")
+                for cnode in list(self._custom_nodes):
+                    sel = cnode.id in self._selected_ids
+                    ch, _ = imgui.checkbox(f"##cchk_{cnode.id}", sel)
+                    if ch:
+                        self._toggle_select(cnode.id, multi=True)
+                    imgui.same_line(0.0, 4.0)
+                    if imgui.selectable(f"{cnode.name}##csel_{cnode.id}", sel, 0, ImVec2(left_w - 76.0, 0.0))[0]:
+                        self._toggle_select(cnode.id, multi=bool(io.key_ctrl))
+                    if imgui.is_item_hovered():
+                        self._hover_tree_rect = cnode.rect
+                    imgui.same_line()
+                    if imgui.small_button(f"×##cdel_{cnode.id}"):
+                        self._custom_nodes.remove(cnode)
+                        if cnode.id in self._selected_ids:
+                            self._selected_ids.remove(cnode.id)
+        finally:
+            imgui.end_child()
+
+        imgui.same_line()
+
+        # ---- Right Interactive Canvas ----
+        imgui.begin_child(
+            "##shot_canvas_pane",
+            ImVec2(right_w, body_h),
+            imgui.ChildFlags_.borders,
+            imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+        )
+        try:
+            ca = imgui.get_content_region_avail()
+            img_w, img_h = float(self.session.width), float(self.session.height)
+            scale = min(max(0.05, ca.x / max(1.0, img_w)), max(0.05, ca.y / max(1.0, img_h)))
+            disp_w = img_w * scale
+            disp_h = img_h * scale
+            ox = (ca.x - disp_w) * 0.5
+            oy = (ca.y - disp_h) * 0.5
+
+            imgui.set_cursor_pos(ImVec2(max(0.0, ox), max(0.0, oy)))
+            img_p0 = imgui.get_cursor_screen_pos()
+            img_p1 = ImVec2(img_p0.x + disp_w, img_p0.y + disp_h)
+
+            dl = imgui.get_window_draw_list()
+            if tex_id > 0:
+                dl.add_image(imgui.ImTextureRef(tex_id), img_p0, img_p1)
+
+            imgui.invisible_button("##shot_canvas_hit", ImVec2(disp_w, disp_h))
+            hovered = imgui.is_item_hovered()
+
+            def _to_screen(r: Rect) -> tuple[ImVec2, ImVec2]:
+                return (
+                    ImVec2(img_p0.x + r[0] * scale, img_p0.y + r[1] * scale),
+                    ImVec2(img_p0.x + r[2] * scale, img_p0.y + r[3] * scale),
+                )
+
+            def _to_img(pos: ImVec2) -> tuple[int, int]:
+                px = int(round((pos.x - img_p0.x) / scale))
+                py = int(round((pos.y - img_p0.y) / scale))
+                return (max(0, min(self.session.width - 1, px)), max(0, min(self.session.height - 1, py)))
+
+            # Hover candidate detection & mouse interactions
+            hover_rect: Rect | None = self._hover_tree_rect
+            hover_node: RegionNode | None = None
+            hover_is_smart = False
+            mpos = imgui.get_mouse_pos()
+            cur_px, cur_py = _to_img(mpos)
+
+            if hovered:
+                if abs(cur_px - self._last_hover_xy[0]) > 6 or abs(cur_py - self._last_hover_xy[1]) > 6:
+                    self._hover_level = 0
+                    self._last_hover_xy = (cur_px, cur_py)
+                if io.mouse_wheel != 0.0:
+                    self._hover_level = max(0, self._hover_level + (1 if io.mouse_wheel > 0 else -1))
+
+                # Copy pixel HEX on 'C'
+                if not io.want_text_input and not io.key_ctrl and imgui.is_key_pressed(imgui.Key.c, False):
+                    rc, gc, bc = self.session.image.getpixel((cur_px, cur_py))
+                    hx = f"#{rc:02X}{gc:02X}{bc:02X}"
+                    copy_text(hx)
+                    self.toast(f"已复制颜色 {hx}", "ok")
+
+                if self._pick_mode == "smart" and not self._dragging_new:
+                    uia_hits = self._find_uia_candidates_at(cur_px, cur_py)
+                    cv_hit = find_smart_region_at(
+                        cur_px,
+                        cur_py,
+                        self.session.cv_regions,
+                        self.session.width,
+                        self.session.height,
+                        expand_px=cfg.smart_expand_px,
+                        level_offset=self._hover_level,
+                    )
+                    if uia_hits and (self._hover_level < len(uia_hits)):
+                        hover_node = uia_hits[self._hover_level]
+                        hover_rect = hover_node.rect
+                    elif cv_hit is not None:
+                        hover_rect = cv_hit
+                        hover_is_smart = True
+
+                if imgui.is_mouse_clicked(0):
+                    self._drag_start_px = (cur_px, cur_py)
+                    self._drag_cur_px = (cur_px, cur_py)
+                    self._dragging_new = True
+
+            if self._dragging_new:
+                self._drag_cur_px = (cur_px, cur_py)
+                dx = abs(self._drag_cur_px[0] - self._drag_start_px[0])
+                dy = abs(self._drag_cur_px[1] - self._drag_start_px[1])
+                if imgui.is_mouse_released(0):
+                    self._dragging_new = False
+                    if dx >= 8 or dy >= 8:
+                        # Completed manual box drag
+                        r = (
+                            min(self._drag_start_px[0], self._drag_cur_px[0]),
+                            min(self._drag_start_px[1], self._drag_cur_px[1]),
+                            max(self._drag_start_px[0], self._drag_cur_px[0]),
+                            max(self._drag_start_px[1], self._drag_cur_px[1]),
+                        )
+                        self._add_custom_region(r, kind="manual", multi=bool(io.key_ctrl))
+                    elif hover_node is not None:
+                        self._toggle_select(hover_node.id, multi=bool(io.key_ctrl))
+                    elif hover_is_smart and hover_rect is not None:
+                        self._add_custom_region(hover_rect, kind="smart", multi=bool(io.key_ctrl))
+
+            # Draw dim mask & selected regions
+            sel_rects = self._selected_rects()
+            if sel_rects:
+                if len(sel_rects) == 1 or cfg.multi_select_mode == "bbox":
+                    ux1 = min(r[0] for r in sel_rects)
+                    uy1 = min(r[1] for r in sel_rects)
+                    ux2 = max(r[2] for r in sel_rects)
+                    uy2 = max(r[3] for r in sel_rects)
+                    sp0, sp1 = _to_screen((ux1, uy1, ux2, uy2))
+                    mask = u32(with_alpha((0.0, 0.0, 0.0, 1.0), 0.48))
+                    dl.add_rect_filled(img_p0, ImVec2(img_p1.x, sp0.y), mask)
+                    dl.add_rect_filled(ImVec2(img_p0.x, sp1.y), img_p1, mask)
+                    dl.add_rect_filled(ImVec2(img_p0.x, sp0.y), ImVec2(sp0.x, sp1.y), mask)
+                    dl.add_rect_filled(ImVec2(sp1.x, sp0.y), ImVec2(img_p1.x, sp1.y), mask)
+                else:
+                    dl.add_rect_filled(img_p0, img_p1, u32(with_alpha((0.0, 0.0, 0.0, 1.0), 0.35)))
+
+                for idx_r, r in enumerate(sel_rects, start=1):
+                    sp0, sp1 = _to_screen(r)
+                    dl.add_rect(sp0, sp1, u32(theme.accent), 0.0, 2.2)
+                    if len(sel_rects) > 1:
+                        dl.add_rect_filled(sp0, ImVec2(sp0.x + 20.0, sp0.y + 18.0), u32(theme.accent), 3.0)
+                        dl.add_text(ImVec2(sp0.x + 6.0, sp0.y + 1.0), u32((1.0, 1.0, 1.0, 1.0)), str(idx_r))
+
+            # Draw hover preview
+            if hover_rect is not None and not (self._dragging_new and (abs(self._drag_cur_px[0] - self._drag_start_px[0]) >= 8 or abs(self._drag_cur_px[1] - self._drag_start_px[1]) >= 8)):
+                hp0, hp1 = _to_screen(hover_rect)
+                col = theme.teal if hover_is_smart else theme.amber
+                dl.add_rect_filled(hp0, hp1, u32(with_alpha(col, 0.14)))
+                dl.add_rect(hp0, hp1, u32(col), 0.0, 1.8)
+
+            # Draw active manual drag box + auto pixel magnifier
+            drag_rect: Rect | None = None
+            if self._dragging_new:
+                dx = abs(self._drag_cur_px[0] - self._drag_start_px[0])
+                dy = abs(self._drag_cur_px[1] - self._drag_start_px[1])
+                if dx >= 4 or dy >= 4:
+                    drag_rect = (
+                        min(self._drag_start_px[0], self._drag_cur_px[0]),
+                        min(self._drag_start_px[1], self._drag_cur_px[1]),
+                        max(self._drag_start_px[0], self._drag_cur_px[0]),
+                        max(self._drag_start_px[1], self._drag_cur_px[1]),
+                    )
+                    dp0, dp1 = _to_screen(drag_rect)
+                    dl.add_rect_filled(dp0, dp1, u32(with_alpha(theme.accent, 0.16)))
+                    dl.add_rect(dp0, dp1, u32(theme.accent), 0.0, 2.0)
+
+            if self._dragging_new or (self._pick_mode == "manual" and hovered):
+                self._draw_magnifier(dl, tex_id, cur_px, cur_py, mpos, drag_rect, theme)
+        finally:
+            imgui.end_child()
+
+        # ---- Bottom Action Pipeline Bar ----
+        imgui.spacing()
+        sel_rects = self._selected_rects()
+        if not sel_rects:
+            summary = f"未选局部（将输出全屏 {self.session.width}×{self.session.height}）· 单击吸附 / Ctrl+单击多选 / 拖拽框选 / 滚轮切层级"
+        else:
+            out_img = self._composed_image()
+            summary = f"已选 {len(sel_rects)} 个区域 · 输出尺寸 {out_img.width}×{out_img.height} px"
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.text_muted, summary)
+
+        # Right-aligned primary action buttons
+        btn_area_w = 430.0
+        bx = max(imgui.get_cursor_pos_x() + 12.0, imgui.get_window_width() - btn_area_w - 16.0)
+        imgui.same_line()
+        imgui.set_cursor_pos_x(bx)
+
+        with accent_button(theme):
+            if imgui.button("复制图片 (Enter)##sh_copy"):
+                self._action_copy_image()
+                return
+        imgui.same_line()
+        with teal_button(theme):
+            if imgui.button("保存并复制路径 (Ctrl+S)##sh_save"):
+                self._action_save_image()
+                return
+        imgui.same_line()
+        imgui.begin_disabled(self._ocr_busy)
+        if imgui.button("OCR 复制文字 (O)##sh_ocr"):
+            self._action_ocr()
+            return
+        imgui.end_disabled()
+        imgui.same_line()
+        with danger_button(theme):
+            if imgui.button("取消##sh_cancel"):
+                self.on_dismiss()
+                return

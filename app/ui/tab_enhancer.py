@@ -47,6 +47,7 @@ ACTION_TYPES: tuple[tuple[str, str], ...] = (
     ("show_window", "恢复 KeyDeck 窗口显示"),
     ("toggle_launcher", "呼出 / 隐藏快速启动器"),
     ("toggle_clipboard", "呼出 / 隐藏剪贴板侧边栏"),
+    ("screenshot", "屏幕截图工作区 (抓当前屏 + 区域树)"),
     ("layout", "切换系统键盘语言 (0804/0409/0411)"),
     ("ime_toggle", "切换中英 / 日文输入法"),
     ("vscode_search", "VS Code 双击选词并全局搜索"),
@@ -60,6 +61,7 @@ ACTION_TYPE_LABELS: dict[str, str] = {
     "show_window": "恢复窗口",
     "toggle_launcher": "启动器",
     "toggle_clipboard": "剪贴板",
+    "screenshot": "屏幕截图",
     "layout": "切语言",
     "ime_toggle": "切输入法",
     "vscode_search": "双击全局搜索",
@@ -435,7 +437,7 @@ class MainKbEnhancerTab:
         if ch_a:
             self._ed_atype = keys[n_idx]
 
-        if self._ed_atype not in ("ime_toggle", "vscode_search", "show_window", "toggle_launcher", "toggle_clipboard"):
+        if self._ed_atype not in ("ime_toggle", "vscode_search", "show_window", "toggle_launcher", "toggle_clipboard", "screenshot"):
             imgui.spacing()
             imgui.text("程序路径与参数:" if self._ed_atype == "launch" else "目标输出:")
             if self._ed_atype == "launch":

@@ -82,6 +82,8 @@ class ScreenshotStudioView:
         self._dragging_new: bool = False
         self._drag_start_px: tuple[int, int] = (0, 0)
         self._drag_cur_px: tuple[int, int] = (0, 0)
+        self._down_hover_node: RegionNode | None = None
+        self._down_hover_smart_rect: Rect | None = None
         self._ocr_busy: bool = False
 
     def load_session(self, session: CaptureSession) -> None:
@@ -624,6 +626,8 @@ class ScreenshotStudioView:
                 if imgui.is_mouse_clicked(0):
                     self._drag_start_px = (cur_px, cur_py)
                     self._drag_cur_px = (cur_px, cur_py)
+                    self._down_hover_node = hover_node
+                    self._down_hover_smart_rect = hover_rect if hover_is_smart else None
                     self._dragging_new = True
                 elif imgui.is_mouse_clicked(1):
                     # Right-click directly toggles multi-select on hovered UIA or OpenCV region
@@ -639,6 +643,10 @@ class ScreenshotStudioView:
                 if imgui.is_mouse_released(0):
                     self._dragging_new = False
                     use_multi = self._multi_mode or bool(io.key_ctrl)
+                    picked_node = self._down_hover_node
+                    picked_smart = self._down_hover_smart_rect
+                    self._down_hover_node = None
+                    self._down_hover_smart_rect = None
                     if dx >= 8 or dy >= 8:
                         # Completed manual box drag
                         r = (
@@ -648,10 +656,10 @@ class ScreenshotStudioView:
                             max(self._drag_start_px[1], self._drag_cur_px[1]),
                         )
                         self._add_custom_region(r, kind="manual", multi=use_multi)
-                    elif hover_node is not None:
-                        self._toggle_select(hover_node.id, multi=use_multi, reveal=True)
-                    elif hover_is_smart and hover_rect is not None:
-                        self._add_custom_region(hover_rect, kind="smart", multi=use_multi)
+                    elif picked_node is not None:
+                        self._toggle_select(picked_node.id, multi=use_multi, reveal=True)
+                    elif picked_smart is not None:
+                        self._add_custom_region(picked_smart, kind="smart", multi=use_multi)
 
             # Draw dim mask & selected regions
             sel_rects = self._selected_rects()

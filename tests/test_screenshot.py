@@ -171,9 +171,41 @@ class TestScreenshotModules(unittest.TestCase):
             view._drag_cur_px = (240, 180)
             view._hover_tree_rect = (20, 20, 320, 260)
             _run_frame()
-            # 5. Settings tab in JPG mode + reveal in tree + compact icon tabs
+            # 5. Simulate real canvas click (down frame -> up frame) & multi-select & tree reveal
+            view._selected_ids.clear()
+            view._dragging_new = False
+            nested_child = RegionNode("w0_c1", "InnerBtn", "uia", (40, 40, 120, 100), control_type="按钮")
+            root.children[0].children.append(nested_child)
+            # Mouse down records hovered UIA node; mouse up at same pos selects & reveals it in tree
+            view._down_hover_node = nested_child
+            view._drag_start_px = (0, 0)
+            view._drag_cur_px = (0, 0)
+            view._dragging_new = True
+            io.add_mouse_button_event(0, True)
+            _run_frame()
+            io.add_mouse_button_event(0, False)
+            _run_frame()
+            self.assertEqual(view._selected_ids, ["w0_c1"])
+            self.assertIn("w0", view._expand_ids)
+            self.assertEqual(view._reveal_node_id, "w0_c1")
+            # Next frame consumes expand & reveal cleanly in the left tree
+            _run_frame()
+            self.assertEqual(view._expand_ids, set())
+            self.assertIsNone(view._reveal_node_id)
+
+            # Multi-select mode adds second region without Ctrl
+            view._multi_mode = True
+            view._down_hover_node = root.children[1]
+            view._drag_start_px = (0, 0)
+            view._drag_cur_px = (0, 0)
+            view._dragging_new = True
+            io.add_mouse_button_event(0, True)
+            _run_frame()
+            io.add_mouse_button_event(0, False)
+            _run_frame()
+            self.assertEqual(view._selected_ids, ["w0_c1", "w1"])
+
             cfg.image_format = "jpg"
-            view._toggle_select("w0", multi=False, reveal=True)
             _run_frame()
 
             from imgui_kit import TabControl, TabItem

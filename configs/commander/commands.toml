@@ -269,6 +269,15 @@ exe = "WinMergeU"
   subtitle = "@menu:57664 → wait → Esc"
   keys = ["@menu:57664", 0.8, "escape"]
 
+# ── Antigravity ────────────────────────────────────────────────
+[[rules]]
+exe = "antigravity"
+
+  [[rules.commands]]
+  name = "查看用量"
+  subtitle = "Check Antigravity usage / quota (Ctrl+Shift+P → 用量 → Enter)"
+  keys = ["ctrl+shift+p", 0.25, "@paste:用量", 0.2, "enter"]
+
 # ── Global commands (match every window) ───────────────────────
 [[rules]]
 

@@ -52,15 +52,16 @@ from ..screenshot.editor import (
     sample_mosaic_grid,
 )
 from ..screenshot.ocr import ocr_pil_image_detailed
+from .shot_icons import shot_icon_button, shot_toolbar_sep
 
-_EDIT_TOOLS: tuple[tuple[str, str, str], ...] = (
-    ("select", "0 选择", "快捷键 0 / V：点选、拖拽移动、拉控制点缩放、双击编辑文字、Delete 删除"),
-    ("rect", "1 矩形", "快捷键 1：拖拽绘制矩形框"),
-    ("ellipse", "2 椭圆", "快捷键 2：拖拽绘制椭圆/圆框"),
-    ("arrow", "3 箭头", "快捷键 3：拖拽绘制指向箭头"),
-    ("pen", "4 画笔", "快捷键 4：自由涂鸦画笔"),
-    ("mosaic", "5 马赛克", "快捷键 5：拖拽对敏感区域打马赛克"),
-    ("text", "6 文字", "快捷键 6：点击画布放置文字标注"),
+_EDIT_TOOLS: tuple[tuple[str, str, str, str], ...] = (
+    ("select", "0", "选择", "选择 / 移动 / 缩放 (0 / V)\n拖拽移动，拉控制点缩放，双击改字，Delete 删除"),
+    ("rect", "1", "矩形", "矩形框 (1)"),
+    ("ellipse", "2", "椭圆", "椭圆框 (2)"),
+    ("arrow", "3", "箭头", "指向箭头 (3)"),
+    ("pen", "4", "画笔", "自由画笔 (4)"),
+    ("mosaic", "5", "马赛克", "马赛克遮挡 (5)"),
+    ("text", "6", "文字", "文字标注 (6)"),
 )
 
 _MERGE_MODES: tuple[tuple[str, str], ...] = (
@@ -455,10 +456,13 @@ class ScreenshotStudioView:
         io = imgui.get_io()
         no_popup = not imgui.is_popup_open("", imgui.PopupFlags_.any_popup_id)
 
-        # Second press of O copies OCR text & closes; Esc returns to selection/editor
+        # Second press of O copies OCR text & closes; R reruns; Esc returns to selection/editor
         if no_popup and not io.want_text_input:
             if imgui.is_key_pressed(imgui.Key.escape, False):
                 self._ocr_result_open = False
+                return
+            elif not self._ocr_busy and not io.key_ctrl and not io.key_alt and imgui.is_key_pressed(imgui.Key.r, False):
+                self._action_ocr(force_rerun=True)
                 return
             elif (
                 not self._ocr_busy
@@ -472,14 +476,38 @@ class ScreenshotStudioView:
                 self._action_copy_ocr_and_close()
                 return
 
-        # ---- Top Header ----
-        if imgui.small_button("← 返回选区##ocr_back"):
+        # ---- Top Vector-Icon Header ----
+        if shot_icon_button("##ocr_back", "back", theme, tooltip="返回选区 (Esc)"):
             self._ocr_result_open = False
             return
-        imgui.same_line(0.0, 12.0)
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##ocr_rerun_top",
+            "rerun",
+            theme,
+            disabled=self._ocr_busy,
+            badge="R",
+            tooltip="重新识别 (R)",
+        ):
+            self._action_ocr(force_rerun=True)
+            return
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##ocr_copy_top",
+            "copy",
+            theme,
+            active=not self._ocr_busy and bool(self._ocr_text.strip()),
+            disabled=self._ocr_busy or not self._ocr_text.strip(),
+            badge="O",
+            tooltip="复制文字并关闭 (O / Enter)",
+        ):
+            self._action_copy_ocr_and_close()
+            return
+
+        shot_toolbar_sep(theme)
         imgui.align_text_to_frame_padding()
         imgui.text_colored(theme.accent, "OCR 识别结果")
-        imgui.same_line(0.0, 12.0)
+        imgui.same_line(0.0, 10.0)
         if self._ocr_busy:
             imgui.text_colored(theme.amber, "正在识别中，请稍候...")
         elif self._ocr_err:
@@ -753,64 +781,94 @@ class ScreenshotStudioView:
                     self._pick_mode = "manual"
                     self._hover_level = 0
                     log_event("SHOT_UI", "MODE", mode="manual")
+                elif imgui.is_key_pressed(imgui.Key.m, False):
+                    self._multi_mode = not self._multi_mode
+                    log_event("SHOT_UI", "MULTI_MODE", enabled=self._multi_mode)
+                elif imgui.is_key_pressed(imgui.Key.a, False):
+                    self._selected_ids = [self.session.root_node.id]
+                    log_event("SHOT_UI", "SELECT_ALL")
+                elif imgui.is_key_pressed(imgui.Key.x, False):
+                    self._selected_ids.clear()
+                    log_event("SHOT_UI", "CLEAR_SEL")
 
-        # ---- Top Toolbar ----
-        imgui.align_text_to_frame_padding()
-        imgui.text_colored(theme.accent, "截图工作区")
-        imgui.same_line(0.0, 12.0)
-
+        # ---- Top Vector-Icon Toolbar ----
         has_cv = is_opencv_available()
-        for m_key, m_lbl, m_tip in (
-            ("uia", "1 UIA选择", "快捷键 1：识别窗口与 UI Automation 控件树，滚轮切换父/子层级"),
+        for m_key, m_badge, m_lbl, m_tip in (
+            ("uia", "1", "UIA", "UIA 区域树选择 (1)\n识别窗口与控件树，滚轮切换父/子层级"),
             (
                 "cv",
-                "2 智能选择",
-                "快捷键 2：通过 OpenCV 识图自动吸附面板/卡片区域并外扩描边，滚轮切换内外轮廓"
+                "2",
+                "智能",
+                "OpenCV 智能选择 (2)\n自动吸附面板/卡片区域并外扩描边，滚轮切换内外轮廓"
                 if has_cv
-                else "未安装 opencv-python，智能选择不可用（可使用 1 UIA选择 或 3 鼠标框选）",
+                else "未安装 opencv-python，智能选择不可用 (可使用 1 UIA 或 3 框选)",
             ),
-            ("manual", "3 鼠标框选", "快捷键 3：纯手工拖拽框选，自动显示像素放大镜与取色器"),
+            ("manual", "3", "框选", "鼠标自由框选 (3)\n纯手工拖拽框选，自动显示像素放大镜与取色器"),
         ):
             if m_key != "uia":
-                imgui.same_line()
-            is_disabled = m_key == "cv" and not has_cv
-            if is_disabled:
-                imgui.begin_disabled(True)
-            if self._pick_mode == m_key and not is_disabled:
-                with accent_button(theme):
-                    imgui.small_button(f"{m_lbl}##sh_m_{m_key}")
-            else:
-                if imgui.small_button(f"{m_lbl}##sh_m_{m_key}"):
-                    self._pick_mode = m_key
-                    self._hover_level = 0
-                    log_event("SHOT_UI", "MODE", mode=m_key)
-            if is_disabled:
-                imgui.end_disabled()
-            if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-                imgui.set_tooltip(m_tip)
+                imgui.same_line(0.0, 4.0)
+            is_dis = m_key == "cv" and not has_cv
+            is_act = self._pick_mode == m_key and not is_dis
+            if shot_icon_button(
+                f"##sh_m_{m_key}",
+                m_key,
+                theme,
+                active=is_act,
+                disabled=is_dis,
+                badge="" if is_act else m_badge,
+                label=f"{m_badge} {m_lbl}" if is_act else "",
+                tooltip=m_tip,
+            ):
+                self._pick_mode = m_key
+                self._hover_level = 0
+                log_event("SHOT_UI", "MODE", mode=m_key)
 
-        imgui.same_line(0.0, 10.0)
-        if self._multi_mode:
-            with teal_button(theme):
-                if imgui.small_button("多选: 开##sh_multi"):
-                    self._multi_mode = False
-        else:
-            if imgui.small_button("多选: 关##sh_multi"):
-                self._multi_mode = True
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("开启后每次左键点击都会追加/切换多选（关闭时可用 Ctrl+左键 或 右键 多选）")
+        shot_toolbar_sep(theme)
 
-        imgui.same_line(0.0, 14.0)
-        imgui.text("描边外扩:")
-        imgui.same_line()
-        ch_pad, nv_pad = int_stepper("##sh_pad", cfg.smart_expand_px, step=1, min_val=0, max_val=16, width=112.0)
+        if shot_icon_button(
+            "##sh_multi",
+            "multi",
+            theme,
+            active=self._multi_mode,
+            tone="teal",
+            badge="M",
+            tooltip="多选模式: 开/关 (M)\n开启后左键点击追加/切换多选（关闭时可用 Ctrl+左键 或 右键）",
+        ):
+            self._multi_mode = not self._multi_mode
+            log_event("SHOT_UI", "MULTI_MODE", enabled=self._multi_mode)
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##sh_full",
+            "fullscreen",
+            theme,
+            badge="A",
+            tooltip="选中当前全屏 (A)",
+        ):
+            self._selected_ids = [self.session.root_node.id]
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##sh_clr",
+            "clear",
+            theme,
+            disabled=not self._selected_ids,
+            badge="X",
+            tooltip="清空当前选区 (X)",
+        ):
+            self._selected_ids.clear()
+
+        shot_toolbar_sep(theme)
+
+        imgui.align_text_to_frame_padding()
+        imgui.text_colored(theme.text_muted, "外扩:")
+        imgui.same_line(0.0, 4.0)
+        ch_pad, nv_pad = int_stepper("##sh_pad", cfg.smart_expand_px, step=1, min_val=0, max_val=16, width=108.0)
         if ch_pad:
             cfg.smart_expand_px = nv_pad
             self.on_config_changed()
 
-        imgui.same_line(0.0, 14.0)
-        imgui.text("多选合成:")
-        imgui.same_line()
+        imgui.same_line(0.0, 10.0)
+        imgui.text_colored(theme.text_muted, "合成:")
+        imgui.same_line(0.0, 4.0)
         mode_keys = [k for k, _ in _MERGE_MODES]
         mode_lbls = [lbl for _, lbl in _MERGE_MODES]
         m_idx = mode_keys.index(cfg.multi_select_mode) if cfg.multi_select_mode in mode_keys else 0
@@ -819,13 +877,6 @@ class ScreenshotStudioView:
         if ch_m:
             cfg.multi_select_mode = mode_keys[nm]
             self.on_config_changed()
-
-        imgui.same_line(0.0, 12.0)
-        if imgui.small_button("清空选区##sh_clr"):
-            self._selected_ids.clear()
-        imgui.same_line()
-        if imgui.small_button("选全屏##sh_full"):
-            self._selected_ids = [self.session.root_node.id]
 
         # Right-aligned Settings gear
         gear_w = 30.0
@@ -1304,57 +1355,72 @@ class ScreenshotStudioView:
             elif io.key_ctrl and imgui.is_key_pressed(imgui.Key.y, False):
                 if self._history.redo():
                     self._sel_anno_idx = None
+            elif io.key_ctrl and io.key_shift and imgui.is_key_pressed(imgui.Key.x, False):
+                if self._history.items:
+                    self._history.clear(record_undo=True)
+                    self._sel_anno_idx = None
             elif (
                 self._sel_anno_idx is not None
                 and (imgui.is_key_pressed(imgui.Key.delete, False) or imgui.is_key_pressed(imgui.Key.backspace, False))
             ):
                 if self._history.delete(self._sel_anno_idx):
                     self._sel_anno_idx = None
-            elif self._sel_anno_idx is not None and not io.key_ctrl and not io.key_alt:
-                # Keyboard micro-nudge: Arrow keys move 1px (Shift+Arrow moves 10px)
-                step = 10 if io.key_shift else 1
-                ndx, ndy = 0, 0
-                if imgui.is_key_pressed(imgui.Key.left_arrow, True):
-                    ndx = -step
-                elif imgui.is_key_pressed(imgui.Key.right_arrow, True):
-                    ndx = step
-                elif imgui.is_key_pressed(imgui.Key.up_arrow, True):
-                    ndy = -step
-                elif imgui.is_key_pressed(imgui.Key.down_arrow, True):
-                    ndy = step
-                if ndx != 0 or ndy != 0:
-                    sel_n = self._selected_annotation()
-                    if sel_n is not None:
-                        self._history.snapshot()
-                        move_annotation(sel_n, ndx, ndy, bw, bh)
+            elif not io.key_ctrl and not io.key_alt:
+                sel_now = self._selected_annotation()
+                # F2 edits selected text annotation in-place
+                if sel_now is not None and sel_now.kind == "text" and imgui.is_key_pressed(imgui.Key.f2, False):
+                    self._text_pos_px = (sel_now.rect[0], sel_now.rect[1])
+                    self._text_edit_idx = self._sel_anno_idx
+                    self._text_buf = sel_now.text
+                    self._text_focus_next = True
+                # '[' / ']' decreases / increases thickness, font_size, or mosaic_size
+                elif imgui.is_key_pressed(imgui.Key.left_bracket, True) or imgui.is_key_pressed(imgui.Key.right_bracket, True):
+                    inc = 1 if imgui.is_key_pressed(imgui.Key.right_bracket, True) else -1
+                    ak = sel_now.kind if sel_now is not None else self._edit_tool
+                    if ak == "text":
+                        nv = max(12, min(72, (sel_now.font_size if sel_now else self._edit_font_size) + inc * 2))
+                        self._edit_font_size = nv
+                        if sel_now is not None and sel_now.font_size != nv:
+                            self._history.snapshot()
+                            sel_now.font_size = nv
+                    elif ak == "mosaic":
+                        nv = max(6, min(36, (sel_now.mosaic_size if sel_now else self._edit_mosaic_size) + inc * 2))
+                        self._edit_mosaic_size = nv
+                        if sel_now is not None and sel_now.mosaic_size != nv:
+                            self._history.snapshot()
+                            sel_now.mosaic_size = nv
+                    else:
+                        nv = max(1, min(16, (sel_now.thickness if sel_now else self._edit_thickness) + inc))
+                        self._edit_thickness = nv
+                        if sel_now is not None and sel_now.thickness != nv:
+                            self._history.snapshot()
+                            sel_now.thickness = nv
+                # C / Shift+C cycles color palette
                 elif imgui.is_key_pressed(imgui.Key.c, False):
                     delta = -1 if io.key_shift else 1
                     self._edit_color_idx = (self._edit_color_idx + delta) % len(ANNOTATION_COLORS)
-                    sel_c = self._selected_annotation()
-                    if sel_c is not None:
+                    if sel_now is not None:
                         _, rgba_new = ANNOTATION_COLORS[self._edit_color_idx]
-                        if sel_c.color != rgba_new:
+                        if sel_now.color != rgba_new:
                             self._history.snapshot()
-                            sel_c.color = rgba_new
-                elif not io.key_shift:
-                    for key_enum, tool_id in (
-                        (imgui.Key._0, "select"),
-                        (imgui.Key.v, "select"),
-                        (imgui.Key._1, "rect"),
-                        (imgui.Key._2, "ellipse"),
-                        (imgui.Key._3, "arrow"),
-                        (imgui.Key._4, "pen"),
-                        (imgui.Key._5, "mosaic"),
-                        (imgui.Key._6, "text"),
-                    ):
-                        if imgui.is_key_pressed(key_enum, False):
-                            self._edit_tool = tool_id
-                            self._edit_drag_mode = "none"
-                            break
-            elif not io.key_ctrl and not io.key_alt:
-                if imgui.is_key_pressed(imgui.Key.c, False):
-                    delta = -1 if io.key_shift else 1
-                    self._edit_color_idx = (self._edit_color_idx + delta) % len(ANNOTATION_COLORS)
+                            sel_now.color = rgba_new
+                # Arrow keys micro-nudge selected element (1px, Shift = 10px)
+                elif sel_now is not None and (
+                    imgui.is_key_pressed(imgui.Key.left_arrow, True)
+                    or imgui.is_key_pressed(imgui.Key.right_arrow, True)
+                    or imgui.is_key_pressed(imgui.Key.up_arrow, True)
+                    or imgui.is_key_pressed(imgui.Key.down_arrow, True)
+                ):
+                    step = 10 if io.key_shift else 1
+                    ndx = (-step if imgui.is_key_pressed(imgui.Key.left_arrow, True) else 0) + (
+                        step if imgui.is_key_pressed(imgui.Key.right_arrow, True) else 0
+                    )
+                    ndy = (-step if imgui.is_key_pressed(imgui.Key.up_arrow, True) else 0) + (
+                        step if imgui.is_key_pressed(imgui.Key.down_arrow, True) else 0
+                    )
+                    if ndx != 0 or ndy != 0:
+                        self._history.snapshot()
+                        move_annotation(sel_now, ndx, ndy, bw, bh)
                 elif not io.key_shift:
                     for key_enum, tool_id in (
                         (imgui.Key._0, "select"),
@@ -1371,79 +1437,42 @@ class ScreenshotStudioView:
                             self._edit_drag_mode = "none"
                             break
 
-        # ---- Top Editor Toolbar (Row 1: Tools + History) ----
-        if imgui.small_button("← 返回选区##ed_back"):
+        # ---- Top Unified Vector-Icon Editor Toolbar ----
+        if shot_icon_button("##ed_back", "back", theme, tooltip="返回区域选择 (Esc)"):
             self._leave_edit_stage()
             return
-        if imgui.is_item_hovered():
-            imgui.set_tooltip("返回区域选择界面 (Esc)")
 
-        imgui.same_line(0.0, 8.0)
-        for t_id, t_lbl, t_tip in _EDIT_TOOLS:
-            if t_id != "select":
-                imgui.same_line()
-            if self._edit_tool == t_id:
-                with accent_button(theme):
-                    imgui.small_button(f"{t_lbl}##ed_t_{t_id}")
-            else:
-                if imgui.small_button(f"{t_lbl}##ed_t_{t_id}"):
-                    self._edit_tool = t_id
-                    self._edit_drag_mode = "none"
-                    if t_id != "text":
-                        self._text_pos_px = None
-                        self._text_edit_idx = None
-            if imgui.is_item_hovered():
-                imgui.set_tooltip(t_tip)
+        shot_toolbar_sep(theme)
 
-        # Undo / Redo / Delete / Clear
-        imgui.same_line(0.0, 12.0)
-        imgui.begin_disabled(not self._history.can_undo())
-        do_undo = imgui.small_button("撤销##ed_undo")
-        imgui.end_disabled()
-        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-            imgui.set_tooltip("撤销上一步操作 (Ctrl+Z)")
-        if do_undo and self._history.undo():
-            self._sel_anno_idx = None
+        for idx_t, (t_id, t_badge, t_name, t_tip) in enumerate(_EDIT_TOOLS):
+            if idx_t > 0:
+                imgui.same_line(0.0, 4.0)
+            is_act = self._edit_tool == t_id
+            if shot_icon_button(
+                f"##ed_t_{t_id}",
+                t_id,
+                theme,
+                active=is_act,
+                badge=t_badge,
+                tooltip=t_tip,
+            ):
+                self._edit_tool = t_id
+                self._edit_drag_mode = "none"
+                if t_id != "text":
+                    self._text_pos_px = None
+                    self._text_edit_idx = None
 
-        imgui.same_line()
-        imgui.begin_disabled(not self._history.can_redo())
-        do_redo = imgui.small_button("重做##ed_redo")
-        imgui.end_disabled()
-        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-            imgui.set_tooltip("重做操作 (Ctrl+Y)")
-        if do_redo and self._history.redo():
-            self._sel_anno_idx = None
+        shot_toolbar_sep(theme)
 
+        # Color swatches
         sel_anno = self._selected_annotation()
-        imgui.same_line()
-        imgui.begin_disabled(sel_anno is None)
-        do_del = imgui.small_button("删除图元##ed_del")
-        imgui.end_disabled()
-        if imgui.is_item_hovered(imgui.HoveredFlags_.allow_when_disabled):
-            imgui.set_tooltip("删除当前选中的矢量图元 (Delete)")
-        if do_del and self._sel_anno_idx is not None:
-            if self._history.delete(self._sel_anno_idx):
-                self._sel_anno_idx = None
-                sel_anno = None
-
-        imgui.same_line()
-        imgui.begin_disabled(not self._history.items)
-        do_clr = imgui.small_button("清空##ed_clr")
-        imgui.end_disabled()
-        if do_clr:
-            self._history.clear(record_undo=True)
-            self._sel_anno_idx = None
-            sel_anno = None
-
-        # ---- Top Editor Toolbar (Row 2: Color Swatches + Wide Size Stepper + Selection Hint) ----
-        imgui.align_text_to_frame_padding()
-        imgui.text_colored(theme.text_muted, "属性:" if sel_anno is None else "选中图元属性:")
-        imgui.same_line(0.0, 8.0)
         dl_top = imgui.get_window_draw_list()
-        sw_sz = 20.0
+        sw_sz = 18.0
+        cur_y_base = imgui.get_cursor_pos_y()
         for c_idx, (c_name, rgba) in enumerate(ANNOTATION_COLORS):
             if c_idx > 0:
-                imgui.same_line(0.0, 5.0)
+                imgui.same_line(0.0, 4.0)
+            imgui.set_cursor_pos_y(cur_y_base + 4.0)
             p0 = imgui.get_cursor_screen_pos()
             p1 = ImVec2(p0.x + sw_sz, p0.y + sw_sz)
             if imgui.invisible_button(f"##ed_col_{c_idx}", ImVec2(sw_sz, sw_sz)):
@@ -1465,45 +1494,103 @@ class ScreenshotStudioView:
             else:
                 dl_top.add_rect(p0, p1, u32(with_alpha(theme.text, 0.35)), 4.0, 1.0)
             if imgui.is_item_hovered():
-                imgui.set_tooltip(f"颜色：{c_name}（快捷键 C / Shift+C 循环切换）")
+                imgui.set_tooltip(f"颜色：{c_name} (C / Shift+C 循环切换)")
 
-        # Tool or selected-element parameter stepper (wide 120px so input digits are clearly visible)
+        # Size stepper (wide 114px so digits are clearly visible; [ / ] hotkey)
         active_kind = sel_anno.kind if sel_anno is not None else self._edit_tool
-        imgui.same_line(0.0, 14.0)
+        imgui.same_line(0.0, 10.0)
+        imgui.set_cursor_pos_y(cur_y_base + 1.0)
         if active_kind == "text":
-            imgui.text("字号:")
-            imgui.same_line()
+            imgui.text_colored(theme.text_muted, "字号")
+            imgui.same_line(0.0, 4.0)
             cur_sz = sel_anno.font_size if sel_anno is not None else self._edit_font_size
-            ch_sz, nv_sz = int_stepper("##ed_fsz", cur_sz, step=2, min_val=12, max_val=72, width=120.0)
+            ch_sz, nv_sz = int_stepper("##ed_fsz", cur_sz, step=2, min_val=12, max_val=72, width=114.0)
             if ch_sz:
                 self._edit_font_size = nv_sz
                 if sel_anno is not None and sel_anno.font_size != nv_sz:
                     self._history.snapshot()
                     sel_anno.font_size = nv_sz
         elif active_kind == "mosaic":
-            imgui.text("块大小:")
-            imgui.same_line()
+            imgui.text_colored(theme.text_muted, "块")
+            imgui.same_line(0.0, 4.0)
             cur_ms = sel_anno.mosaic_size if sel_anno is not None else self._edit_mosaic_size
-            ch_ms, nv_ms = int_stepper("##ed_msz", cur_ms, step=2, min_val=6, max_val=36, width=120.0)
+            ch_ms, nv_ms = int_stepper("##ed_msz", cur_ms, step=2, min_val=6, max_val=36, width=114.0)
             if ch_ms:
                 self._edit_mosaic_size = nv_ms
                 if sel_anno is not None and sel_anno.mosaic_size != nv_ms:
                     self._history.snapshot()
                     sel_anno.mosaic_size = nv_ms
         else:
-            imgui.text("线宽:")
-            imgui.same_line()
+            imgui.text_colored(theme.text_muted, "线宽")
+            imgui.same_line(0.0, 4.0)
             cur_th = sel_anno.thickness if sel_anno is not None else self._edit_thickness
-            ch_th, nv_th = int_stepper("##ed_thk", cur_th, step=1, min_val=1, max_val=16, width=120.0)
+            ch_th, nv_th = int_stepper("##ed_thk", cur_th, step=1, min_val=1, max_val=16, width=114.0)
             if ch_th:
                 self._edit_thickness = nv_th
                 if sel_anno is not None and sel_anno.thickness != nv_th:
                     self._history.snapshot()
                     sel_anno.thickness = nv_th
+        if imgui.is_item_hovered():
+            imgui.set_tooltip("调节大小（快捷键 [ 减小 / ] 增大）")
+
+        shot_toolbar_sep(theme)
+
+        # History & Element actions (vector icon buttons)
+        imgui.set_cursor_pos_y(cur_y_base)
+        if shot_icon_button(
+            "##ed_undo",
+            "undo",
+            theme,
+            disabled=not self._history.can_undo(),
+            tooltip="撤销 (Ctrl+Z)",
+        ):
+            if self._history.undo():
+                self._sel_anno_idx = None
+                sel_anno = None
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##ed_redo",
+            "redo",
+            theme,
+            disabled=not self._history.can_redo(),
+            tooltip="重做 (Ctrl+Y / Ctrl+Shift+Z)",
+        ):
+            if self._history.redo():
+                self._sel_anno_idx = None
+                sel_anno = None
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##ed_del",
+            "trash",
+            theme,
+            disabled=sel_anno is None,
+            tooltip="删除选中图元 (Delete)",
+        ):
+            if self._sel_anno_idx is not None and self._history.delete(self._sel_anno_idx):
+                self._sel_anno_idx = None
+                sel_anno = None
+        imgui.same_line(0.0, 4.0)
+        if shot_icon_button(
+            "##ed_clr",
+            "clear",
+            theme,
+            disabled=not self._history.items,
+            tooltip="清空全部图元 (Ctrl+Shift+X)",
+        ):
+            self._history.clear(record_undo=True)
+            self._sel_anno_idx = None
+            sel_anno = None
 
         if sel_anno is not None and sel_anno.kind == "text":
-            imgui.same_line(0.0, 10.0)
-            if imgui.small_button("修改文字##ed_etxt"):
+            imgui.same_line(0.0, 4.0)
+            if shot_icon_button(
+                "##ed_etxt",
+                "edit_text",
+                theme,
+                active=True,
+                tone="teal",
+                tooltip="修改选中文字内容 (F2 或双击)",
+            ):
                 self._text_pos_px = (sel_anno.rect[0], sel_anno.rect[1])
                 self._text_edit_idx = self._sel_anno_idx
                 self._text_buf = sel_anno.text

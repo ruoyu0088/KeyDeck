@@ -417,13 +417,32 @@ class TestScreenshotModules(unittest.TestCase):
             _run_frame()
             self.assertEqual(view._selected_ids, ["w0_c1", "w1"])
 
-            # Switch through all 3 modes via keys 1 / 2 / 3
+            # Switch through all 3 modes via keys 1 / 2 / 3 + M/A/X toolbar shortcuts
             for key, expected in ((imgui.Key._2, "cv"), (imgui.Key._3, "manual"), (imgui.Key._1, "uia")):
                 io.add_key_event(key, True)
                 _run_frame()
                 io.add_key_event(key, False)
                 _run_frame()
                 self.assertEqual(view._pick_mode, expected)
+
+            prev_multi = view._multi_mode
+            io.add_key_event(imgui.Key.m, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.m, False)
+            _run_frame()
+            self.assertNotEqual(view._multi_mode, prev_multi)
+
+            io.add_key_event(imgui.Key.a, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.a, False)
+            _run_frame()
+            self.assertEqual(view._selected_ids, [root.id])
+
+            io.add_key_event(imgui.Key.x, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.x, False)
+            _run_frame()
+            self.assertEqual(view._selected_ids, [])
 
             # Verify OCR busy state & clicking OCR button does not break begin_disabled/end_disabled
             ocr_called = [0]
@@ -541,6 +560,14 @@ class TestScreenshotModules(unittest.TestCase):
             io.add_key_event(imgui.Key.c, False)
             _run_frame()
             self.assertNotEqual(view._history.items[0].color, orig_col)
+
+            # '[' / ']' thickness hotkeys on selected element
+            orig_th = view._history.items[0].thickness
+            io.add_key_event(imgui.Key.right_bracket, True)
+            _run_frame()
+            io.add_key_event(imgui.Key.right_bracket, False)
+            _run_frame()
+            self.assertEqual(view._history.items[0].thickness, orig_th + 1)
 
             # Esc first clears selection, second Esc leaves edit stage back to select
             view._sel_anno_idx = 0

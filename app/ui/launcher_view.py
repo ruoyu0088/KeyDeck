@@ -155,9 +155,9 @@ class LauncherOverlayView:
         return [
             ("all", "全部"),
             ("windows", f"窗口 {cfg.windows_prefix}"),
-            ("external", f"应用命令 {cfg.external_prefix}"),
+            ("external", f"接口 {cfg.external_prefix}"),
             ("commander", f"命令 {cfg.commander_prefix}"),
-            ("win_settings", f"系统设置 {cfg.win_settings_prefix}"),
+            ("win_settings", f"设置 {cfg.win_settings_prefix}"),
             ("app", f"程序 {cfg.apps_prefix}"),
             ("favorites", f"收藏 {cfg.favorites_prefix}"),
         ]

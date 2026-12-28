@@ -465,16 +465,34 @@ class LauncherEngine:
         except Exception:
             pass
 
-    def _score_fields(self, query: str, *fields: str) -> int:
+    def _score_single_token(self, token: str, fields: tuple[str, ...]) -> int:
         best = 0
         for idx, text in enumerate(fields):
             if not text:
                 continue
-            s = fuzzy_pinyin_score(query, text)
+            s = fuzzy_pinyin_score(token, text)
             if idx > 0 and s > 0:
                 s = max(MIN_SCORE, int(s * 0.88))
             if s > best:
                 best = s
+        return best
+
+    def _score_fields(self, query: str, *fields: str) -> int:
+        best = self._score_single_token(query, fields)
+        tokens = query.split()
+        if len(tokens) > 1:
+            total = 0
+            all_ok = True
+            for tok in tokens:
+                ts = self._score_single_token(tok, fields)
+                if ts < MIN_SCORE:
+                    all_ok = False
+                    break
+                total += ts
+            if all_ok:
+                multi_sc = max(MIN_SCORE, int((total / len(tokens)) * 0.96))
+                if multi_sc > best:
+                    best = multi_sc
         return best
 
     def parse_query_prefix(self, raw_query: str) -> tuple[str | None, str]:

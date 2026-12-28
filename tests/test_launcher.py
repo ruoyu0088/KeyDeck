@@ -592,6 +592,14 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
             self.assertIn("静默", res_a[0].subtitle)
             self.assertTrue(eng.supports_direct_args(res_a[0])[0])
 
+            # Cross-field multi-token search (app_name + title/pinyin)
+            res_multi = eng.search("ai kokoro tts")
+            self.assertTrue(any(r.id == "ext:ai_onnx_gui:model.tts" for r in res_multi))
+            res_multi_py = eng.search("ai yuyin")
+            self.assertTrue(any(r.id == "ext:ai_onnx_gui:model.tts" for r in res_multi_py))
+            res_miss = eng.search("ai kokoro nonexistentxyz")
+            self.assertFalse(any(r.id == "ext:ai_onnx_gui:model.tts" for r in res_miss))
+
             done_ev = threading.Event()
             done_res: list[tuple[bool, str]] = []
             eng.execute_with_args(

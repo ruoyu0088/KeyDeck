@@ -794,6 +794,29 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 self.assertEqual(len(received_exec), 1)
                 self.assertEqual(received_exec[0]["command_id"], "music.play")
                 self.assertEqual(received_exec[0]["args"], "D:\\Music\\yequ.flac")
+
+                # 3. Render clipboard image thumbnail + right-side larger preview panel
+                class _FakeTex:
+                    tex_id = 42
+                    width = 640
+                    height = 480
+
+                    def destroy(self) -> None:
+                        pass
+
+                view.reset_for_open(None)
+                view._img_thumb_cache[r"C:\tmp\shot.png"] = _FakeTex()  # type: ignore[assignment]
+                view.query = "a 语音合成"
+                _frame()
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+                self.assertEqual(view._drill_stack[-1].choices_source, "clipboard")
+                # Move selection to the image entry (index 1) -> renders thumbnail + right preview pane
+                view._drill_stack[-1].selected_idx = 1
+                _frame()
+                view.destroy()
             finally:
                 imgui.destroy_context(ctx)
                 Path("imgui.ini").unlink(missing_ok=True)

@@ -11,6 +11,7 @@ from imgui_bundle import ImVec2, imgui
 from imgui_kit import (
     CommandArgChoice,
     FontManager,
+    GLTexture,
     ThemePalette,
     accent_button,
     copy_text,
@@ -19,6 +20,8 @@ from imgui_kit import (
     u32,
     with_alpha,
 )
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 
 from ..core.app_log import log_event
 from ..core.keymap import WindowInfo
@@ -70,10 +73,42 @@ class LauncherOverlayView:
         self._scroll_to_selected: bool = False
         self.target_win: WindowInfo | None = None
         self.icon_cache = AppIconCache()
+        self._img_thumb_cache: dict[str, GLTexture | None] = {}
 
         # Recursive drill-down navigation stack (empty => top-level search list)
         self._drill_stack: list[_DrillFrame] = []
         self._swallow_leading_slash: bool = False
+
+    def _get_image_thumb(self, path_str: str) -> GLTexture | None:
+        """Load and cache a GLTexture for an image file path (clipboard images or image files)."""
+        p_clean = (path_str or "").strip().strip('"')
+        if not p_clean or "\n" in p_clean or ";" in p_clean:
+            return None
+        if Path(p_clean).suffix.lower() not in _IMAGE_EXTS:
+            return None
+        if p_clean in self._img_thumb_cache:
+            return self._img_thumb_cache[p_clean]
+        if not Path(p_clean).is_file():
+            self._img_thumb_cache[p_clean] = None
+            return None
+        if len(self._img_thumb_cache) >= 64:
+            old_k, old_v = next(iter(self._img_thumb_cache.items()))
+            del self._img_thumb_cache[old_k]
+            if old_v is not None:
+                try:
+                    old_v.destroy()
+                except Exception:
+                    pass
+        try:
+            tex = GLTexture(nearest=False)
+            if tex.update_from_file(p_clean) and tex.tex_id > 0:
+                self._img_thumb_cache[p_clean] = tex
+                return tex
+            tex.destroy()
+        except Exception:
+            pass
+        self._img_thumb_cache[p_clean] = None
+        return None
 
     @property
     def _drill_mode(self) -> str:
@@ -85,6 +120,13 @@ class LauncherOverlayView:
 
     def destroy(self) -> None:
         self.icon_cache.destroy()
+        for tex in self._img_thumb_cache.values():
+            if tex is not None:
+                try:
+                    tex.destroy()
+                except Exception:
+                    pass
+        self._img_thumb_cache.clear()
 
     def reset_for_open(self, target_win: WindowInfo | None) -> None:
         self.target_win = target_win
@@ -913,10 +955,26 @@ class LauncherOverlayView:
         imgui.spacing()
         imgui.separator()
 
-        # ---- 2. Body: Action / Directory Cards or Argument Preview ----
+        # ---- 2. Body: Action / Directory / Choices Cards (+ Right Image Preview when selected is image) ----
         footer_h = max(22.0, sub_sz + 10.0)
         body_h = max(80.0, imgui.get_content_region_avail().y - footer_h - 6.0)
-        imgui.begin_child("##kd_drill_body", ImVec2(0.0, body_h), imgui.ChildFlags_.none)
+        sel_img_tex: GLTexture | None = None
+        sel_img_choice: CommandArgChoice | None = None
+        if is_args and has_choices_ui and filtered_choices:
+            sel_ch = filtered_choices[frame.selected_idx]
+            if frame.choices_source == "clipboard" or Path(sel_ch.value).suffix.lower() in _IMAGE_EXTS:
+                sel_img_tex = self._get_image_thumb(sel_ch.value)
+                if sel_img_tex is not None and sel_img_tex.tex_id > 0:
+                    sel_img_choice = sel_ch
+
+        avail_w = imgui.get_content_region_avail().x
+        preview_w = 0.0
+        list_w = 0.0
+        if sel_img_tex is not None and avail_w >= 460.0:
+            preview_w = max(200.0, min(300.0, avail_w * 0.38))
+            list_w = max(220.0, avail_w - preview_w - 10.0)
+
+        imgui.begin_child("##kd_drill_body", ImVec2(list_w, body_h), imgui.ChildFlags_.none)
         try:
             if is_args and has_choices_ui:
                 if not filtered_choices:
@@ -958,7 +1016,7 @@ class LauncherOverlayView:
                         if imgui.is_item_hovered() and not sel:
                             dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 7.0)
 
-                        icon_sz = min(32.0, max(24.0, base_sz * 1.85))
+                        icon_sz = min(34.0, max(24.0, base_sz * 1.95))
                         ix = p0.x + 12.0
                         iy = p0.y + (row_h - icon_sz) * 0.5
                         if frame.choices_source == "clipboard":
@@ -967,7 +1025,39 @@ class LauncherOverlayView:
                         else:
                             ikey = "play"
                             ckey = "purple" if frame.choices_source == "dynamic_live" else "cyan"
-                        draw_launcher_icon(dl, ix, iy, icon_sz, ikey, ckey, theme)
+
+                        thumb_tex = (
+                            self._get_image_thumb(ch_item.value)
+                            if (frame.choices_source == "clipboard" or Path(ch_item.value).suffix.lower() in _IMAGE_EXTS)
+                            else None
+                        )
+                        if thumb_tex is not None and thumb_tex.tex_id > 0:
+                            tw = max(1, int(thumb_tex.width or 1))
+                            th = max(1, int(thumb_tex.height or 1))
+                            sc = min(icon_sz / tw, icon_sz / th)
+                            dw, dh = tw * sc, th * sc
+                            dx = ix + (icon_sz - dw) * 0.5
+                            dy = iy + (icon_sz - dh) * 0.5
+                            dl.add_rect_filled(
+                                ImVec2(ix, iy),
+                                ImVec2(ix + icon_sz, iy + icon_sz),
+                                u32(with_alpha(theme.text, 0.08)),
+                                4.0,
+                            )
+                            dl.add_image(
+                                imgui.ImTextureRef(thumb_tex.tex_id),
+                                ImVec2(dx, dy),
+                                ImVec2(dx + dw, dy + dh),
+                            )
+                            dl.add_rect(
+                                ImVec2(ix, iy),
+                                ImVec2(ix + icon_sz, iy + icon_sz),
+                                u32(with_alpha(theme.border, 0.75)),
+                                4.0,
+                                1.0,
+                            )
+                        else:
+                            draw_launcher_icon(dl, ix, iy, icon_sz, ikey, ckey, theme)
 
                         right_edge = p1.x - 10.0
                         if ch_item.badge:
@@ -1076,6 +1166,36 @@ class LauncherOverlayView:
                         dl.add_text(ImVec2(tx, p0.y + row_h * 0.55), u32(theme.text_muted), trim_label(act.subtitle, max_tw))
         finally:
             imgui.end_child()
+
+        if sel_img_tex is not None and sel_img_choice is not None and preview_w > 0.0:
+            imgui.same_line(0.0, 10.0)
+            imgui.begin_child(
+                "##kd_drill_img_preview",
+                ImVec2(preview_w, body_h),
+                imgui.ChildFlags_.borders,
+                imgui.WindowFlags_.no_scrollbar | imgui.WindowFlags_.no_scroll_with_mouse,
+            )
+            try:
+                inner_w = max(40.0, imgui.get_content_region_avail().x)
+                caption_h = sub_sz * 2.6 + 12.0
+                max_img_h = max(60.0, imgui.get_content_region_avail().y - caption_h)
+                tw = max(1, int(sel_img_tex.width or 1))
+                th = max(1, int(sel_img_tex.height or 1))
+                sc = min(inner_w / tw, max_img_h / th, 1.0)
+                dw, dh = max(1.0, tw * sc), max(1.0, th * sc)
+                pad_x = max(0.0, (inner_w - dw) * 0.5)
+                pad_y = max(0.0, (max_img_h - dh) * 0.5)
+                if pad_y > 0.0:
+                    imgui.set_cursor_pos_y(imgui.get_cursor_pos_y() + pad_y)
+                if pad_x > 0.0:
+                    imgui.set_cursor_pos_x(imgui.get_cursor_pos_x() + pad_x)
+                imgui.image(imgui.ImTextureRef(sel_img_tex.tex_id), ImVec2(dw, dh))
+                imgui.spacing()
+                with fonts.use_ui(sub_sz):
+                    imgui.text_colored(theme.text, trim_label(sel_img_choice.title, inner_w))
+                    imgui.text_colored(theme.text_muted, f"{tw} × {th}")
+            finally:
+                imgui.end_child()
 
         # ---- 3. Footer ----
         with fonts.use_ui(sub_sz):

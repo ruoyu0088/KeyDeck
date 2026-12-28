@@ -249,6 +249,8 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
             self.assertTrue(pinned_res[0].is_topmost)
 
     def test_fuzzy_pinyin_and_bilingual_win_settings(self) -> None:
+        from app.launcher.pinyin_match import fuzzy_pinyin_score
+
         eng = LauncherEngine(REPO_CONFIGS)
         for q in ("sb", "subiao", "shubiao", "mouse", "鼠标"):
             res = eng.search(f"s {q}")
@@ -256,6 +258,12 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 any("ms-settings:mousetouchpad" in r.subtitle for r in res),
                 f"Expected mouse setting to match query {q!r}, got {[r.title for r in res[:5]]}",
             )
+        # Cross-syllable fuzzy pinyin: wange matches both 网格 (wan+ge) and 网额 (wang+e) with high scores
+        sc_grid = fuzzy_pinyin_score("wange", "推送仪表盘: 智能网格排版")
+        sc_quota = fuzzy_pinyin_score("wange", "推送仪表盘: 智能网额统计")
+        self.assertGreaterEqual(sc_grid, 60)
+        self.assertGreaterEqual(sc_quota, 60)
+        self.assertGreaterEqual(fuzzy_pinyin_score("wange", "网格"), 85)
 
     def test_opener_rules_resolution(self) -> None:
         from app.launcher.config import OpenerRule

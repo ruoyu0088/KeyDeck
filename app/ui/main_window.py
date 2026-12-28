@@ -77,6 +77,19 @@ from .tab_tester import MainKeyboardTesterTab
 from .toml_editor_panel import TomlEditorPanel
 
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
+_comctl32 = ctypes.WinDLL("comctl32", use_last_error=True)
+_LRESULT = ctypes.c_ssize_t
+_SUBCLASSPROC = ctypes.WINFUNCTYPE(
+    _LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, ctypes.c_size_t, ctypes.c_size_t
+)
+_comctl32.SetWindowSubclass.argtypes = [wt.HWND, _SUBCLASSPROC, ctypes.c_size_t, ctypes.c_size_t]
+_comctl32.SetWindowSubclass.restype = wt.BOOL
+_comctl32.RemoveWindowSubclass.argtypes = [wt.HWND, _SUBCLASSPROC, ctypes.c_size_t]
+_comctl32.RemoveWindowSubclass.restype = wt.BOOL
+_comctl32.DefSubclassProc.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+_comctl32.DefSubclassProc.restype = _LRESULT
+_WNDPROC_DIAG_ID = 0x4B4401
+
 _HWND_TOPMOST = -1
 _HWND_NOTOPMOST = -2
 _SWP_FRAMECHANGED = 0x0020
@@ -816,9 +829,57 @@ class KeyboardStudioApp(DesktopApp):
             rp.app_window_params.hidden = True
         return rp
 
+    def _install_wndproc_diag(self) -> None:
+        """Install a passive Win32 subclass on KeyDeck's HWND to trace Enter/Focus delivery in Launcher."""
+        if not self._hwnd or getattr(self, "_wndproc_diag_cb", None) is not None:
+            return
+        _MSG_NAMES = {
+            0x0100: "WM_KEYDOWN",
+            0x0101: "WM_KEYUP",
+            0x0102: "WM_CHAR",
+            0x0104: "WM_SYSKEYDOWN",
+        }
+
+        def _proc(hwnd: int, msg: int, wp: int, lp: int, _uid: int, _ref: int) -> int:
+            try:
+                if self._overlay_mode == "launcher":
+                    mname = _MSG_NAMES.get(msg)
+                    if mname is not None and wp in (0x0D, 0xE5):
+                        log_event(
+                            "WNDPROC",
+                            mname,
+                            wp=hex(int(wp)),
+                            scan=hex((int(lp) >> 16) & 0xFF),
+                            ext=bool((int(lp) >> 24) & 1),
+                            prev_down=bool((int(lp) >> 30) & 1),
+                            hwnd=int(hwnd),
+                        )
+                    elif msg == 0x0007:
+                        log_event("WNDPROC", "WM_SETFOCUS", from_hwnd=int(wp), hwnd=int(hwnd))
+                    elif msg == 0x0008:
+                        log_event("WNDPROC", "WM_KILLFOCUS", to_hwnd=int(wp), hwnd=int(hwnd))
+            except Exception:
+                pass
+            return _comctl32.DefSubclassProc(hwnd, msg, wp, lp)
+
+        cb = _SUBCLASSPROC(_proc)
+        if _comctl32.SetWindowSubclass(self._hwnd, cb, _WNDPROC_DIAG_ID, 0):
+            self._wndproc_diag_cb = cb
+
+    def _remove_wndproc_diag(self) -> None:
+        cb = getattr(self, "_wndproc_diag_cb", None)
+        if cb is not None and self._hwnd:
+            try:
+                _comctl32.RemoveWindowSubclass(self._hwnd, cb, _WNDPROC_DIAG_ID)
+            except Exception:
+                pass
+            self._wndproc_diag_cb = None
+
     def on_post_init(self) -> None:
         self._launcher_focus_retry_until: float = 0.0
+        self._wndproc_diag_cb = None
         if self._hwnd and not self._hidden:
+            self._install_wndproc_diag()
             set_toolwindow_style(self._hwnd, toolwindow=True, topmost=False)
             if self._start_in_tray:
                 self._tray_deferred_done = True
@@ -1239,6 +1300,7 @@ class KeyboardStudioApp(DesktopApp):
         )
 
     def on_before_exit(self) -> None:
+        self._remove_wndproc_diag()
         save_app_config(self.app_cfg, self.app_toml_path)
         self.launcher_view.destroy()
         self.clipboard_view.destroy()

@@ -398,9 +398,28 @@ def reconstruct_ocr_paragraphs(boxes, txts) -> str:
     return "\n".join(paragraphs)
 
 
+def _pad_for_ppocrv5(img: Image.Image) -> Image.Image:
+    """Add seamless background-color margin so DBNet detects tightly-cropped / single-line text."""
+    rgb_img = img.convert("RGB")
+    arr = np.asarray(rgb_img, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    if h == 0 or w == 0:
+        return rgb_img
+    border_pixels = np.concatenate(
+        [arr[0, :, :], arr[-1, :, :], arr[:, 0, :], arr[:, -1, :]],
+        axis=0,
+    )
+    med = np.median(border_pixels, axis=0).astype(np.uint8)
+    fill = (int(med[0]), int(med[1]), int(med[2]))
+    pad_x = max(48, (160 - w + 1) // 2)
+    pad_y = max(48, (160 - h + 1) // 2)
+    return ImageOps.expand(rgb_img, border=(pad_x, pad_y, pad_x, pad_y), fill=fill)
+
+
 def _ocr_rapidocr_ppocrv5(img: Image.Image, m: OcrModelConfig) -> tuple[bool, str]:
     engine = _get_rapidocr_engine(m)
-    rgb = np.asarray(img.convert("RGB"), dtype=np.uint8)
+    padded = _pad_for_ppocrv5(img)
+    rgb = np.asarray(padded, dtype=np.uint8)
     bgr = np.ascontiguousarray(rgb[:, :, ::-1])
     res = engine(
         bgr,

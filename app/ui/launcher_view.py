@@ -8,7 +8,17 @@ from pathlib import Path
 from typing import Callable
 
 from imgui_bundle import ImVec2, imgui
-from imgui_kit import FontManager, ThemePalette, accent_button, copy_text, draw_gear_icon, trim_label, u32, with_alpha
+from imgui_kit import (
+    CommandArgChoice,
+    FontManager,
+    ThemePalette,
+    accent_button,
+    copy_text,
+    draw_gear_icon,
+    trim_label,
+    u32,
+    with_alpha,
+)
 
 from ..core.app_log import log_event
 from ..core.keymap import WindowInfo
@@ -30,6 +40,9 @@ class _DrillFrame:
     args_hint: str = ""
     args_action: LauncherAction | None = None
     query_ctx: str = ""
+    choices: list[CommandArgChoice] = field(default_factory=list)
+    choices_source: str = ""  # "" | "clipboard" | "dynamic_live" | "dynamic_cache" | "static"
+    allow_custom_args: bool = True
 
 
 class LauncherOverlayView:
@@ -152,14 +165,28 @@ class LauncherOverlayView:
         query_ctx: str | None = None,
     ) -> None:
         q_ctx = self.query if query_ctx is None else query_ctx
+        choices_src = ""
+        choices_list: list[CommandArgChoice] = []
+        allow_custom = True
+        eff_hint = hint or f"输入 {item.title} 的参数，回车运行…"
+        if item.kind == "external_cmd" and (action is None or action.kind == "run_args"):
+            ext_app, ext_cmd = item.payload
+            choices_src, choices_list, allow_custom = self.launcher.get_external_arg_choices(ext_app, ext_cmd)
+            if choices_src == "clipboard":
+                eff_hint = "搜索最近剪贴板历史（支持拼音），回车传入；或直接输入文本…"
+            elif choices_src in ("dynamic_live", "dynamic_cache", "static"):
+                eff_hint = "搜索候选项（支持拼音），回车执行…"
         self._drill_stack.append(
             _DrillFrame(
                 mode="args",
                 item=item,
                 args_text="",
-                args_hint=hint or f"输入 {item.title} 的参数，回车运行…",
+                args_hint=eff_hint,
                 args_action=action,
                 query_ctx=q_ctx,
+                choices=choices_list,
+                choices_source=choices_src,
+                allow_custom_args=allow_custom,
             )
         )
         self._input_ver += 1
@@ -172,6 +199,8 @@ class LauncherOverlayView:
             id=item.id,
             depth=len(self._drill_stack),
             action=action.id if action else "direct",
+            choices_src=choices_src,
+            choices_n=len(choices_list),
         )
 
     def _enter_slash_drill(self, item: LauncherResult, *, query_ctx: str | None = None) -> None:
@@ -687,12 +716,40 @@ class LauncherOverlayView:
         for idx, fr in enumerate(self._drill_stack):
             if idx == len(self._drill_stack) - 1 and fr.mode == "args":
                 segs.append(fr.item.title)
-                segs.append(fr.args_action.title if fr.args_action else "带参数运行")
+                if fr.choices_source == "clipboard":
+                    segs.append("选择剪贴板")
+                elif fr.choices_source == "dynamic_live":
+                    segs.append("实时列表")
+                elif fr.choices_source == "dynamic_cache":
+                    segs.append("离线缓存列表")
+                elif fr.choices_source == "static":
+                    segs.append("选择候选项")
+                else:
+                    segs.append(fr.args_action.title if fr.args_action else "带参数运行")
             else:
                 segs.append(fr.item.title)
         if len(segs) > 4:
             segs = [segs[0], "…", segs[-2], segs[-1]]
         return "  ›  ".join(segs)
+
+    def _submit_args_value(self, frame: _DrillFrame, args_val: str) -> None:
+        item = frame.item
+        if frame.args_action is not None:
+            self._execute_drill_action(frame, frame.args_action, args_text=args_val)
+            return
+        restore_prev = False
+        if item.kind == "external_cmd":
+            ext_app, ext_cmd = item.payload
+            restore_prev = not self.launcher.should_focus_external(ext_app.app_id, ext_cmd.id)
+        self.on_dismiss(restore_prev)
+        self.launcher.execute_with_args(
+            item,
+            args_val,
+            on_done=lambda ok, res_msg: (
+                log_event("LAUNCH", "ARGS_DONE", level="ok" if ok else "err", id=item.id, ok=ok, detail=res_msg),
+                self.toast(res_msg, "ok" if ok else "err"),
+            ),
+        )
 
     def _render_drill_view(self, theme: ThemePalette, fonts: FontManager) -> None:
         """Render the top frame of the recursive drill-down stack (actions / folder browser / args)."""
@@ -707,13 +764,20 @@ class LauncherOverlayView:
         pill_sz = float(max(11, base_sz - 3))
 
         is_args = frame.mode == "args"
+        has_choices_ui = is_args and bool(frame.choices_source)
         filtered_actions = (
             []
             if is_args
             else self.launcher.filter_item_actions(frame.actions, frame.filter_text)
         )
-        if filtered_actions:
-            frame.selected_idx = max(0, min(frame.selected_idx, len(filtered_actions) - 1))
+        filtered_choices = (
+            self.launcher.filter_arg_choices(frame.choices, frame.args_text)
+            if has_choices_ui
+            else []
+        )
+        active_list_len = len(filtered_choices) if has_choices_ui else len(filtered_actions)
+        if active_list_len > 0:
+            frame.selected_idx = max(0, min(frame.selected_idx, active_list_len - 1))
         else:
             frame.selected_idx = 0
 
@@ -760,24 +824,27 @@ class LauncherOverlayView:
                 self._execute_drill_action(frame, filtered_actions[frame.selected_idx])
                 return
         else:
+            if has_choices_ui:
+                if imgui.is_key_pressed(imgui.Key.down_arrow, True) and filtered_choices:
+                    frame.selected_idx = (frame.selected_idx + 1) % len(filtered_choices)
+                    self._scroll_to_selected = True
+                elif imgui.is_key_pressed(imgui.Key.up_arrow, True) and filtered_choices:
+                    frame.selected_idx = (frame.selected_idx - 1) % len(filtered_choices)
+                    self._scroll_to_selected = True
             if imgui.is_key_pressed(imgui.Key.enter, False) or imgui.is_key_pressed(imgui.Key.keypad_enter, False):
-                if frame.args_action is not None:
-                    self._execute_drill_action(frame, frame.args_action, args_text=frame.args_text)
-                else:
-                    args_val = frame.args_text
-                    restore_prev = False
-                    if item.kind == "external_cmd":
-                        ext_app, ext_cmd = item.payload
-                        restore_prev = not self.launcher.should_focus_external(ext_app.app_id, ext_cmd.id)
-                    self.on_dismiss(restore_prev)
-                    self.launcher.execute_with_args(
-                        item,
-                        args_val,
-                        on_done=lambda ok, res_msg: (
-                            log_event("LAUNCH", "ARGS_DONE", level="ok" if ok else "err", id=item.id, ok=ok, detail=res_msg),
-                            self.toast(res_msg, "ok" if ok else "err"),
-                        ),
-                    )
+                if has_choices_ui:
+                    if io.key_shift and frame.allow_custom_args:
+                        self._submit_args_value(frame, frame.args_text)
+                        return
+                    if filtered_choices:
+                        self._submit_args_value(frame, filtered_choices[frame.selected_idx].value)
+                        return
+                    if frame.allow_custom_args:
+                        self._submit_args_value(frame, frame.args_text)
+                        return
+                    self.toast("没有匹配的候选项", "info")
+                    return
+                self._submit_args_value(frame, frame.args_text)
                 return
 
         # ---- 1. Breadcrumb Header + Sub-Input ----
@@ -821,6 +888,8 @@ class LauncherOverlayView:
                     else:
                         self._swallow_leading_slash = False
                     frame.args_text = nv
+                    if has_choices_ui:
+                        frame.selected_idx = 0
             else:
                 has_fs = any(a.kind in ("fs_dir", "fs_file") for a in frame.actions)
                 hint_str = "搜索文件、子文件夹或动作（支持拼音/英文）…" if has_fs else "搜索动作（支持中文拼音/英文）…"
@@ -849,7 +918,78 @@ class LauncherOverlayView:
         body_h = max(80.0, imgui.get_content_region_avail().y - footer_h - 6.0)
         imgui.begin_child("##kd_drill_body", ImVec2(0.0, body_h), imgui.ChildFlags_.none)
         try:
-            if is_args:
+            if is_args and has_choices_ui:
+                if not filtered_choices:
+                    imgui.spacing()
+                    with fonts.use_ui(title_sz):
+                        if frame.allow_custom_args and frame.args_text.strip():
+                            imgui.text_colored(theme.teal, f"  无匹配候选项，按 Enter 将直接传入文本：「{frame.args_text.strip()[:48]}」")
+                        elif frame.choices_source == "clipboard":
+                            imgui.text_colored(theme.text_muted, "  暂无匹配的剪贴板历史。")
+                        else:
+                            imgui.text_colored(theme.text_muted, "  没有匹配的候选项。")
+                else:
+                    dl = imgui.get_window_draw_list()
+                    row_h = max(46.0, base_sz * 2.95)
+                    for idx, ch_item in enumerate(filtered_choices):
+                        sel = idx == frame.selected_idx
+                        p0 = imgui.get_cursor_screen_pos()
+                        row_w = imgui.get_content_region_avail().x
+                        p1 = ImVec2(p0.x + row_w, p0.y + row_h)
+
+                        if sel:
+                            bg = with_alpha(theme.accent, 0.20 if theme.is_dark else 0.13)
+                            dl.add_rect_filled(p0, p1, u32(bg), 7.0)
+                            dl.add_rect_filled(
+                                ImVec2(p0.x, p0.y + 6.0),
+                                ImVec2(p0.x + 3.0, p1.y - 6.0),
+                                u32(theme.accent),
+                                2.0,
+                            )
+                            if self._scroll_to_selected:
+                                imgui.set_scroll_here_y(0.5)
+                                self._scroll_to_selected = False
+
+                        if imgui.invisible_button(f"##l_ch_{idx}", ImVec2(row_w, row_h)):
+                            frame.selected_idx = idx
+                            self._submit_args_value(frame, ch_item.value)
+                            break
+
+                        if imgui.is_item_hovered() and not sel:
+                            dl.add_rect_filled(p0, p1, u32(with_alpha(theme.text, 0.05)), 7.0)
+
+                        icon_sz = min(32.0, max(24.0, base_sz * 1.85))
+                        ix = p0.x + 12.0
+                        iy = p0.y + (row_h - icon_sz) * 0.5
+                        if frame.choices_source == "clipboard":
+                            ikey = "copy" if "文本" in ch_item.badge else ("folder" if "文件" in ch_item.badge else "device")
+                            ckey = "teal" if "图片" in ch_item.badge else ("amber" if "文件" in ch_item.badge else "accent")
+                        else:
+                            ikey = "play"
+                            ckey = "purple" if frame.choices_source == "dynamic_live" else "cyan"
+                        draw_launcher_icon(dl, ix, iy, icon_sz, ikey, ckey, theme)
+
+                        right_edge = p1.x - 10.0
+                        if ch_item.badge:
+                            col_vec = resolve_icon_color(theme, ckey)
+                            with fonts.use_ui(pill_sz):
+                                bsz = imgui.calc_text_size(ch_item.badge)
+                                bw = bsz.x + 12.0
+                                bh = bsz.y + 5.0
+                                bx1 = right_edge
+                                bx0 = bx1 - bw
+                                by0 = p0.y + (row_h - bh) * 0.5
+                                dl.add_rect_filled(ImVec2(bx0, by0), ImVec2(bx1, by0 + bh), u32(with_alpha(col_vec, 0.16)), 4.0)
+                                dl.add_text(ImVec2(bx0 + 6.0, by0 + 2.5), u32(col_vec), ch_item.badge)
+                                right_edge = bx0 - 6.0
+
+                        tx = ix + icon_sz + 12.0
+                        max_tw = max(80.0, right_edge - tx - 8.0)
+                        with fonts.use_ui(title_sz):
+                            dl.add_text(ImVec2(tx, p0.y + row_h * 0.13), u32(theme.text), trim_label(ch_item.title, max_tw))
+                        with fonts.use_ui(sub_sz):
+                            dl.add_text(ImVec2(tx, p0.y + row_h * 0.55), u32(theme.text_muted), trim_label(ch_item.subtitle or ch_item.value, max_tw))
+            elif is_args:
                 imgui.spacing()
                 with fonts.use_ui(title_sz):
                     imgui.text_colored(theme.teal, "即将执行的命令：")
@@ -939,7 +1079,18 @@ class LauncherOverlayView:
 
         # ---- 3. Footer ----
         with fonts.use_ui(sub_sz):
-            if is_args:
+            if is_args and has_choices_ui:
+                n_ch = len(filtered_choices)
+                custom_tip = " · Shift+Enter 传自由文本" if frame.allow_custom_args else ""
+                if frame.choices_source == "clipboard":
+                    hint_txt = f"↑↓ 选择剪贴板 · Enter 传入{custom_tip} · Esc 返回 · 共 {n_ch} 条"
+                elif frame.choices_source == "dynamic_live":
+                    hint_txt = f"实时列表 · ↑↓ 选择 · Enter 执行{custom_tip} · Esc 返回 · 共 {n_ch} 项"
+                elif frame.choices_source == "dynamic_cache":
+                    hint_txt = f"离线缓存列表 · ↑↓ 选择 · Enter 启动并执行{custom_tip} · Esc 返回 · 共 {n_ch} 项"
+                else:
+                    hint_txt = f"↑↓ 选择候选项 · Enter 执行{custom_tip} · Esc 返回 · 共 {n_ch} 项"
+            elif is_args:
                 hint_txt = "Enter 带参数运行 · Esc / Backspace 返回上一级"
             else:
                 has_fs = any(a.kind in ("fs_dir", "fs_file") for a in frame.actions)

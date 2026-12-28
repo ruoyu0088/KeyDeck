@@ -650,6 +650,154 @@ class TestLnkDescriptionAndSearch(unittest.TestCase):
                 imgui.destroy_context(ctx)
                 Path("imgui.ini").unlink(missing_ok=True)
 
+    def test_external_arg_choices_clipboard_and_dynamic_playlist(self) -> None:
+        import json
+        import os
+        import socket
+        import threading
+        from imgui_bundle import ImVec2, imgui
+        from imgui_kit import DARK_THEME, FontManager
+        from app.clipboard.store import HistoryEntry
+        from app.ui.launcher_view import LauncherOverlayView
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            reg_dir = root / "registry"
+            reg_dir.mkdir()
+
+            # Simulate a live music player IPC server supporting op="choices" and op="execute"
+            received_exec: list[dict] = []
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            srv.listen(4)
+            port = srv.getsockname()[1]
+
+            def _serve() -> None:
+                try:
+                    for _ in range(2):
+                        conn, _ = srv.accept()
+                        with conn:
+                            raw = conn.recv(4096).decode("utf-8").strip()
+                            req = json.loads(raw)
+                            if req.get("op") == "choices":
+                                resp = {
+                                    "ok": True,
+                                    "choices": [
+                                        {"value": "D:\\Music\\yequ.flac", "title": "夜曲", "subtitle": "周杰伦", "badge": ".flac"},
+                                        {"value": "D:\\Music\\qingtian.mp3", "title": "晴天", "subtitle": "周杰伦", "badge": ".mp3"},
+                                    ],
+                                }
+                            else:
+                                received_exec.append(req)
+                                resp = {"ok": True, "message": f"playing {req.get('args')}"}
+                            conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                finally:
+                    srv.close()
+
+            threading.Thread(target=_serve, daemon=True).start()
+
+            manifest = {
+                "schema_version": 1,
+                "app_id": "demo_apps",
+                "app_name": "Demo Suite",
+                "launch_argv": ["python", "demo.py"],
+                "cwd": str(root),
+                "ipc": {"host": "127.0.0.1", "port": port, "pid": os.getpid(), "token": "tok_c"},
+                "commands": [
+                    {
+                        "id": "ai.tts",
+                        "title": "语音合成 TTS",
+                        "category": "AI",
+                        "accepts_args": True,
+                        "args_source": "clipboard",
+                        "allow_custom_args": True,
+                    },
+                    {
+                        "id": "music.play",
+                        "title": "切换播放歌曲",
+                        "category": "音乐",
+                        "accepts_args": True,
+                        "args_source": "dynamic",
+                        "allow_custom_args": False,
+                    },
+                ],
+            }
+            (reg_dir / "demo_apps.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+            eng = LauncherEngine(REPO_CONFIGS)
+            eng.external_registry_dir = reg_dir
+            eng.clipboard_provider = lambda _n: [
+                HistoryEntry(1, "text", "h1", "你好世界，这是测试语音文本", source_app="notepad.exe", pinned=True),
+                HistoryEntry(2, "image", "h2", "[Image]", image_path=r"C:\tmp\shot.png", image_w=800, image_h=600),
+                HistoryEntry(3, "files", "h3", "demo.wav", files=(r"C:\tmp\demo.wav",)),
+            ]
+            eng.refresh_external_apps()
+
+            # 1. Clipboard choices for ai.tts
+            app0 = eng.external_apps[0]
+            tts_cmd = app0.find_command("ai.tts")
+            assert tts_cmd is not None
+            src_kind, clip_choices, allow_custom = eng.get_external_arg_choices(app0, tts_cmd)
+            self.assertEqual(src_kind, "clipboard")
+            self.assertTrue(allow_custom)
+            self.assertEqual(len(clip_choices), 3)
+            self.assertEqual(clip_choices[0].value, "你好世界，这是测试语音文本")
+            self.assertEqual(clip_choices[1].value, r"C:\tmp\shot.png")
+            self.assertEqual(clip_choices[2].value, r"C:\tmp\demo.wav")
+
+            # 2. Headless ImGui '/' on music.play -> live dynamic playlist -> filter 'yequ' -> Enter!
+            ctx = imgui.create_context()
+            io = imgui.get_io()
+            io.display_size = (900, 700)
+            io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+            try:
+                fonts = FontManager()
+                fonts.register_ui_variant("launcher_input", delta_px=3.0)
+                fonts.load_fonts()
+                done_ev = threading.Event()
+                view = LauncherOverlayView(
+                    launcher=eng,
+                    on_open_full_ui=lambda: None,
+                    on_dismiss=lambda _r: None,
+                    toast=lambda _m, _t: done_ev.set() if "playing" in _m else None,
+                )
+                view.query = "a 切换播放歌曲"
+
+                def _frame() -> None:
+                    io.delta_time = 1 / 60
+                    imgui.new_frame()
+                    imgui.set_next_window_size(ImVec2(760, 560))
+                    imgui.begin("##test_arg_choices")
+                    view.render(DARK_THEME, fonts)
+                    imgui.end()
+                    imgui.end_frame()
+
+                _frame()
+                io.add_key_event(imgui.Key.slash, True)
+                _frame()
+                io.add_key_event(imgui.Key.slash, False)
+                _frame()
+
+                self.assertEqual(view._drill_mode, "args")
+                self.assertEqual(view._drill_stack[-1].choices_source, "dynamic_live")
+                self.assertEqual(len(view._drill_stack[-1].choices), 2)
+
+                # Filter playlist with pinyin 'yequ' -> selects '夜曲' -> press Enter
+                view._drill_stack[-1].args_text = "yequ"
+                _frame()
+                io.add_key_event(imgui.Key.enter, True)
+                _frame()
+                io.add_key_event(imgui.Key.enter, False)
+                _frame()
+
+                self.assertTrue(done_ev.wait(3.0))
+                self.assertEqual(len(received_exec), 1)
+                self.assertEqual(received_exec[0]["command_id"], "music.play")
+                self.assertEqual(received_exec[0]["args"], "D:\\Music\\yequ.flac")
+            finally:
+                imgui.destroy_context(ctx)
+                Path("imgui.ini").unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

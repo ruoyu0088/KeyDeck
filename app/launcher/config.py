@@ -131,6 +131,7 @@ class LauncherConfig:
     mix_commander_without_prefix: bool = True
     mix_windows_without_prefix: bool = True
     mix_external_without_prefix: bool = True
+    clipboard_args_limit: int = 30
     auto_hide_on_blur: bool = True
     max_results: int = 30
     font_size: int = 0  # 0 = follow KeyDeck global UI font size; 12..28 = custom px
@@ -200,6 +201,7 @@ def _parse_launcher_config_dict(data: dict) -> LauncherConfig:
         mix_commander_without_prefix=bool(sec.get("mix_commander_without_prefix", True)),
         mix_windows_without_prefix=bool(sec.get("mix_windows_without_prefix", True)),
         mix_external_without_prefix=bool(sec.get("mix_external_without_prefix", True)),
+        clipboard_args_limit=max(5, min(200, int(sec.get("clipboard_args_limit", 30)))),
         auto_hide_on_blur=bool(sec.get("auto_hide_on_blur", True)),
         max_results=max(8, min(100, int(sec.get("max_results", 30)))),
         font_size=max(0, min(28, int(sec.get("font_size", 0)))),
@@ -284,6 +286,7 @@ def save_launcher_config_delta(cfg: LauncherConfig, repo_path: Path | None, loca
         ("mix_commander_without_prefix", bool(cfg.mix_commander_without_prefix), bool(base.mix_commander_without_prefix)),
         ("mix_windows_without_prefix", bool(cfg.mix_windows_without_prefix), bool(base.mix_windows_without_prefix)),
         ("mix_external_without_prefix", bool(cfg.mix_external_without_prefix), bool(base.mix_external_without_prefix)),
+        ("clipboard_args_limit", int(cfg.clipboard_args_limit), int(base.clipboard_args_limit)),
         ("auto_hide_on_blur", bool(cfg.auto_hide_on_blur), bool(base.auto_hide_on_blur)),
         ("max_results", int(cfg.max_results), int(base.max_results)),
         ("font_size", int(cfg.font_size), int(base.font_size)),
@@ -376,6 +379,7 @@ def save_launcher_config(cfg: LauncherConfig, path: Path) -> None:
         f"mix_commander_without_prefix = {_toml_val(bool(cfg.mix_commander_without_prefix))}",
         f"mix_windows_without_prefix = {_toml_val(bool(cfg.mix_windows_without_prefix))}",
         f"mix_external_without_prefix = {_toml_val(bool(cfg.mix_external_without_prefix))}",
+        f"clipboard_args_limit = {_toml_val(int(cfg.clipboard_args_limit))}",
         f"auto_hide_on_blur = {_toml_val(bool(cfg.auto_hide_on_blur))}",
         f"max_results = {_toml_val(int(cfg.max_results))}",
         f"font_size = {_toml_val(int(cfg.font_size))}",

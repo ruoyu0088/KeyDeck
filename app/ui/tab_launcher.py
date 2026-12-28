@@ -1214,6 +1214,15 @@ class LauncherSettingsTab:
             cfg.mix_external_without_prefix = nv_mix
             self.launcher.save_config()
 
+        imgui.same_line(0.0, 12.0)
+        imgui.align_text_to_frame_padding()
+        imgui.text("/ 剪贴板条数:")
+        imgui.same_line(0.0, 4.0)
+        ch_cl, nv_cl = int_stepper("##ext_clip_n", cfg.clipboard_args_limit, step=5, min_val=5, max_val=200, width=104.0)
+        if ch_cl:
+            cfg.clipboard_args_limit = nv_cl
+            self.launcher.save_config()
+
         imgui.same_line(0.0, 14.0)
         with teal_button(theme):
             if imgui.button("刷新注册表##ext_ref"):

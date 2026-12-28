@@ -195,6 +195,7 @@ class KeyboardStudioApp(DesktopApp):
             config_store=self.config_store,
             on_log=self.engine._emit_log,
         )
+        self.launcher.clipboard_provider = self.clipboard.store.list_recent
         self.engine.set_clipboard_hotkey(self.clipboard.config.enabled, self.clipboard.config.hotkey)
         self.clipboard_view = ClipboardOverlayView(
             clipboard=self.clipboard,

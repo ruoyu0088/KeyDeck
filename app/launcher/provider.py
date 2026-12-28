@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from imgui_kit import (
+    CommandArgChoice,
     RegisteredApp,
     RegisteredCommand,
     command_registry_dir,
     discover_registered_apps,
     invoke_registered_command,
+    query_registered_command_choices,
 )
 
 from ..core.config_store import ConfigStore
@@ -288,6 +290,7 @@ class LauncherEngine:
         self.open_windows: list[OpenWindowInfo] = []
         self._which_cache: dict[str, str] = {}
         self.external_registry_dir: Path | str | None = None
+        self.clipboard_provider: Callable[[int], list[Any]] | None = None
         self.external_overrides_path = self.config_store.write_path("external_commands.toml")
         self.external_overrides: ExternalCommandsOverrides = load_external_command_overrides(
             self.external_overrides_path
@@ -315,6 +318,128 @@ class LauncherEngine:
 
     def should_focus_external(self, app_id: str, cmd_id: str) -> bool:
         return self.external_overrides.get_command(app_id, cmd_id).focus
+
+    def get_external_arg_choices(
+        self,
+        app: RegisteredApp,
+        cmd: RegisteredCommand,
+    ) -> tuple[str, list[CommandArgChoice], bool]:
+        """Resolve ``/`` argument choices for an external app command.
+
+        Returns ``(source_kind, choices, allow_custom_args)`` where ``source_kind`` is one of:
+        ``"clipboard"``, ``"dynamic_live"``, ``"dynamic_cache"``, ``"static"``, or ``""``.
+        """
+        src = str(getattr(cmd, "args_source", "") or "").strip().lower()
+        allow_custom = bool(getattr(cmd, "allow_custom_args", True))
+
+        if src.startswith("clipboard"):
+            allowed_kinds: set[str] | None = None
+            if ":" in src:
+                parts = {p.strip() for p in src.split(":", 1)[1].split(",") if p.strip()}
+                if parts:
+                    allowed_kinds = set()
+                    if "text" in parts:
+                        allowed_kinds.update(("text", "rich"))
+                    if "image" in parts:
+                        allowed_kinds.add("image")
+                    if "file" in parts or "files" in parts:
+                        allowed_kinds.add("files")
+            limit = max(5, int(getattr(self.config, "clipboard_args_limit", 30) or 30))
+            entries = self.clipboard_provider(limit) if self.clipboard_provider is not None else []
+            out: list[CommandArgChoice] = []
+            for e in entries:
+                ek = str(getattr(e, "kind", "text"))
+                if allowed_kinds is not None and ek not in allowed_kinds:
+                    continue
+                pinned = bool(getattr(e, "pinned", False))
+                src_app = str(getattr(e, "source_app", "") or "")
+                if ek in ("text", "rich"):
+                    raw_txt = str(getattr(e, "text", "") or "")
+                    if not raw_txt:
+                        continue
+                    one_line = " ".join(raw_txt.split())
+                    title = one_line[:96] + ("…" if len(one_line) > 96 else "")
+                    sub = f"{src_app} · {len(raw_txt)} 字符" if src_app else f"{len(raw_txt)} 字符"
+                    out.append(
+                        CommandArgChoice(
+                            value=raw_txt,
+                            title=title,
+                            subtitle=sub,
+                            keywords=f"{src_app} text 文本",
+                            badge="置顶·文本" if pinned else "文本",
+                        )
+                    )
+                elif ek == "image":
+                    img_p = str(getattr(e, "image_path", "") or "")
+                    if not img_p:
+                        continue
+                    w = int(getattr(e, "image_w", 0) or 0)
+                    h = int(getattr(e, "image_h", 0) or 0)
+                    dim = f"{w}×{h}" if (w and h) else "图片"
+                    out.append(
+                        CommandArgChoice(
+                            value=img_p,
+                            title=Path(img_p).name,
+                            subtitle=f"{dim} · {src_app + ' · ' if src_app else ''}{img_p}",
+                            keywords=f"{src_app} image png 图片 截图",
+                            badge="置顶·图片" if pinned else "图片",
+                        )
+                    )
+                elif ek == "files":
+                    files = tuple(getattr(e, "files", ()) or ())
+                    if not files:
+                        continue
+                    val = files[0] if len(files) == 1 else ";".join(files)
+                    first_name = Path(files[0]).name or files[0]
+                    title = first_name if len(files) == 1 else f"{first_name} 等 {len(files)} 个文件"
+                    out.append(
+                        CommandArgChoice(
+                            value=val,
+                            title=title,
+                            subtitle=files[0],
+                            keywords=f"{src_app} file 文件 {' '.join(Path(f).name for f in files[:5])}",
+                            badge="置顶·文件" if pinned else "文件",
+                        )
+                    )
+            return "clipboard", out, allow_custom
+
+        if src == "dynamic":
+            fresh_app = app
+            try:
+                for cand in discover_registered_apps(self.external_registry_dir, check_online=True):
+                    if cand.app_id == app.app_id:
+                        fresh_app = cand
+                        break
+            except Exception:
+                pass
+            is_live, choices = query_registered_command_choices(
+                fresh_app, cmd.id, query="", limit=200, timeout=1.0
+            )
+            return ("dynamic_live" if is_live else "dynamic_cache"), list(choices), allow_custom
+
+        static_choices = list(getattr(cmd, "arg_choices", ()) or ())
+        if src == "static" or static_choices:
+            return "static", static_choices, allow_custom
+
+        return "", [], True
+
+    def filter_arg_choices(
+        self,
+        choices: list[CommandArgChoice],
+        filter_q: str,
+        *,
+        limit: int = 200,
+    ) -> list[CommandArgChoice]:
+        fq = filter_q.strip()
+        if not fq:
+            return list(choices[:limit])
+        scored: list[tuple[int, int, CommandArgChoice]] = []
+        for idx, ch in enumerate(choices):
+            sc = self._score_fields(fq, ch.title, ch.keywords, ch.subtitle, ch.value)
+            if sc >= MIN_SCORE:
+                scored.append((sc, -idx, ch))
+        scored.sort(key=lambda t: (-t[0], -t[1]))
+        return [c for _, _, c in scored[:limit]]
 
     def invoke_external_command(
         self,
@@ -1109,7 +1234,8 @@ class LauncherEngine:
             return False, ""
         if item.kind == "external_cmd":
             ext_app, ext_cmd = item.payload
-            if ext_cmd.accepts_args or ext_cmd.ask_args:
+            src = str(getattr(ext_cmd, "args_source", "") or "").strip()
+            if ext_cmd.accepts_args or ext_cmd.ask_args or src:
                 return True, ext_cmd.args_hint or f"输入「{ext_cmd.title}」的参数，回车传给 {ext_app.app_name}…"
             return False, ""
         if item.kind == "fs_file":

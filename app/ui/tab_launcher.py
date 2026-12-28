@@ -113,6 +113,8 @@ class LauncherSettingsTab:
         self._reopen_modal: ModalDialog | None = None
         self._ext_app_filter: str = "all"
         self._ext_search_buf: str = ""
+        self._ext_sort_col: int = -1
+        self._ext_sort_desc: bool = False
 
         self.fav_table = DataTable[FavoriteItem](
             "##fav_tbl",
@@ -1321,6 +1323,8 @@ class LauncherSettingsTab:
             | imgui.TableFlags_.resizable
             | imgui.TableFlags_.scroll_y
             | imgui.TableFlags_.sizing_stretch_prop
+            | imgui.TableFlags_.sortable
+            | imgui.TableFlags_.sort_tristate
         )
         if imgui.begin_table("##ext_cmds_tbl", 6, tbl_flags, ImVec2(0.0, 0.0)):
             imgui.table_setup_scroll_freeze(0, 1)
@@ -1331,6 +1335,36 @@ class LauncherSettingsTab:
             imgui.table_setup_column("切焦点", imgui.TableColumnFlags_.width_fixed, 64.0)
             imgui.table_setup_column("操作 / ID", imgui.TableColumnFlags_.width_stretch, 1.1)
             imgui.table_headers_row()
+
+            sort_specs = imgui.table_get_sort_specs()
+            if sort_specs is not None and sort_specs.specs_dirty:
+                if sort_specs.specs_count > 0:
+                    sp = sort_specs.get_specs(0)
+                    self._ext_sort_col = int(sp.column_index)
+                    self._ext_sort_desc = sp.sort_direction == imgui.SortDirection.descending
+                else:
+                    self._ext_sort_col = -1
+                    self._ext_sort_desc = False
+                sort_specs.specs_dirty = False
+
+            if self._ext_sort_col >= 0:
+                col_i = self._ext_sort_col
+
+                def _sort_key(pair):
+                    a_it, c_it = pair
+                    if col_i == 0:
+                        return (a_it.app_name.lower(), not a_it.is_online, c_it.title.lower())
+                    if col_i == 1:
+                        return (c_it.title.lower(), a_it.app_name.lower())
+                    if col_i == 2:
+                        return ((c_it.category or "").lower(), c_it.title.lower())
+                    if col_i == 3:
+                        return (int(ov.get_command(a_it.app_id, c_it.id).enabled), a_it.app_name.lower(), c_it.title.lower())
+                    if col_i == 4:
+                        return (int(ov.get_command(a_it.app_id, c_it.id).focus), a_it.app_name.lower(), c_it.title.lower())
+                    return (c_it.id.lower(), a_it.app_name.lower())
+
+                rows.sort(key=_sort_key, reverse=self._ext_sort_desc)
 
             for idx, (a, c) in enumerate(rows):
                 app_en = ov.is_app_enabled(a.app_id)
